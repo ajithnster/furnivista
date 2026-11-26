@@ -1,0 +1,797 @@
+{
+  "id": "plan-mwwaax5m-37jht",
+  "name": "A-2-bedroom-apartment-floor-plan-with-two-bathrooms-1024x1018",
+  "activeFloorId": "ground",
+  "floors": [
+    {
+      "id": "ground",
+      "name": "Ground Floor",
+      "level": 0,
+      "elevation": 0,
+      "walls": [
+        {
+          "id": "w1",
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 0,
+            "y": 941.3
+          },
+          "thickness": 32.5,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w2",
+          "start": {
+            "x": 373.8,
+            "y": 0
+          },
+          "end": {
+            "x": 373.8,
+            "y": 395.3
+          },
+          "thickness": 20.7,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w3",
+          "start": {
+            "x": 661.3,
+            "y": 0
+          },
+          "end": {
+            "x": 661.3,
+            "y": 114.5
+          },
+          "thickness": 16.3,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w4",
+          "start": {
+            "x": 774.3,
+            "y": 0
+          },
+          "end": {
+            "x": 774.3,
+            "y": 693.8
+          },
+          "thickness": 20.7,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w5",
+          "start": {
+            "x": 1124.5,
+            "y": 0
+          },
+          "end": {
+            "x": 1124.5,
+            "y": 941.3
+          },
+          "thickness": 32.5,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w6",
+          "start": {
+            "x": 234.9,
+            "y": 395.3
+          },
+          "end": {
+            "x": 234.9,
+            "y": 531.2
+          },
+          "thickness": 20.7,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w7",
+          "start": {
+            "x": 857.8,
+            "y": 411.5
+          },
+          "end": {
+            "x": 857.8,
+            "y": 693.8
+          },
+          "thickness": 19.2,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w8",
+          "start": {
+            "x": 305.1,
+            "y": 531.2
+          },
+          "end": {
+            "x": 305.1,
+            "y": 941.3
+          },
+          "thickness": 19.2,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w9",
+          "start": {
+            "x": 886.6,
+            "y": 693.8
+          },
+          "end": {
+            "x": 886.6,
+            "y": 941.3
+          },
+          "thickness": 20.7,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w10",
+          "start": {
+            "x": 755.1,
+            "y": 693.8
+          },
+          "end": {
+            "x": 755.1,
+            "y": 941.3
+          },
+          "thickness": 20.7,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w11",
+          "start": {
+            "x": 1058.7,
+            "y": 837.1
+          },
+          "end": {
+            "x": 1058.7,
+            "y": 941.3
+          },
+          "thickness": 13.3,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w12",
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 1124.5,
+            "y": 0
+          },
+          "thickness": 23.6,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w13",
+          "start": {
+            "x": 0,
+            "y": 395.3
+          },
+          "end": {
+            "x": 373.8,
+            "y": 395.3
+          },
+          "thickness": 16.3,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w14",
+          "start": {
+            "x": 0,
+            "y": 735.1
+          },
+          "end": {
+            "x": 305.1,
+            "y": 735.1
+          },
+          "thickness": 31,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w15",
+          "start": {
+            "x": 0,
+            "y": 941.3
+          },
+          "end": {
+            "x": 1124.5,
+            "y": 941.3
+          },
+          "thickness": 26.6,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w16",
+          "start": {
+            "x": 200.2,
+            "y": 531.2
+          },
+          "end": {
+            "x": 305.1,
+            "y": 531.2
+          },
+          "thickness": 19.2,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w17",
+          "start": {
+            "x": 200.2,
+            "y": 588.8
+          },
+          "end": {
+            "x": 305.1,
+            "y": 588.8
+          },
+          "thickness": 16.3,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w18",
+          "start": {
+            "x": 755.1,
+            "y": 693.8
+          },
+          "end": {
+            "x": 916.9,
+            "y": 693.8
+          },
+          "thickness": 19.2,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w19",
+          "start": {
+            "x": 774.3,
+            "y": 411.5
+          },
+          "end": {
+            "x": 1124.5,
+            "y": 411.5
+          },
+          "thickness": 19.2,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w20",
+          "start": {
+            "x": 774.3,
+            "y": 557.1
+          },
+          "end": {
+            "x": 857.8,
+            "y": 557.1
+          },
+          "thickness": 14.8,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w21",
+          "start": {
+            "x": 857.8,
+            "y": 591.1
+          },
+          "end": {
+            "x": 1124.5,
+            "y": 591.1
+          },
+          "thickness": 14.8,
+          "height": 270,
+          "color": "#444444"
+        },
+        {
+          "id": "w22",
+          "start": {
+            "x": 1058.7,
+            "y": 837.1
+          },
+          "end": {
+            "x": 1124.5,
+            "y": 837.1
+          },
+          "thickness": 13.3,
+          "height": 270,
+          "color": "#444444"
+        }
+      ],
+      "doors": [
+        {
+          "id": "oA",
+          "wallId": "w4",
+          "position": 0.5005,
+          "width": 110.8,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "right",
+          "flipSide": true
+        },
+        {
+          "id": "oB",
+          "wallId": "w4",
+          "position": 0.7007,
+          "width": 127.1,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "right",
+          "flipSide": true
+        },
+        {
+          "id": "oC",
+          "wallId": "w4",
+          "position": 0.901,
+          "width": 118.2,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "right",
+          "flipSide": false
+        },
+        {
+          "id": "oD",
+          "wallId": "w9",
+          "position": 0.2657,
+          "width": 113.8,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "left",
+          "flipSide": true
+        },
+        {
+          "id": "oE",
+          "wallId": "w10",
+          "position": 0.2776,
+          "width": 119.7,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "left",
+          "flipSide": true
+        },
+        {
+          "id": "oG",
+          "wallId": "w12",
+          "position": 0.4612,
+          "width": 252.7,
+          "height": 210,
+          "type": "sliding",
+          "swingDirection": "left",
+          "flipSide": false
+        },
+        {
+          "id": "oI",
+          "wallId": "w13",
+          "position": 0.4585,
+          "width": 107.9,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "right",
+          "flipSide": false
+        },
+        {
+          "id": "oJ",
+          "wallId": "w13",
+          "position": 0.8162,
+          "width": 116.7,
+          "height": 210,
+          "type": "opening",
+          "swingDirection": "left",
+          "flipSide": false
+        },
+        {
+          "id": "oK",
+          "wallId": "w14",
+          "position": 0.477,
+          "width": 106.4,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "left",
+          "flipSide": true
+        },
+        {
+          "id": "oL",
+          "wallId": "w15",
+          "position": 0.6091,
+          "width": 106.4,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "left",
+          "flipSide": true
+        },
+        {
+          "id": "oM",
+          "wallId": "w19",
+          "position": 0.6034,
+          "width": 107.9,
+          "height": 210,
+          "type": "double",
+          "swingDirection": "left",
+          "flipSide": false
+        },
+        {
+          "id": "oN",
+          "wallId": "w21",
+          "position": 0.4792,
+          "width": 107.9,
+          "height": 210,
+          "type": "single",
+          "swingDirection": "left",
+          "flipSide": true
+        }
+      ],
+      "windows": [
+        {
+          "id": "oF",
+          "wallId": "w12",
+          "position": 0.159,
+          "width": 184.7,
+          "height": 120,
+          "sillHeight": 90,
+          "type": "standard"
+        },
+        {
+          "id": "oH",
+          "wallId": "w12",
+          "position": 0.8384,
+          "width": 187.7,
+          "height": 120,
+          "sillHeight": 90,
+          "type": "standard"
+        }
+      ],
+      "furniture": [
+        {
+          "id": "gxb12oqu",
+          "catalogId": "verona_nash_sofa",
+          "position": {
+            "x": 475,
+            "y": 875
+          },
+          "rotation": -180,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "3qbd0z02",
+          "catalogId": "verona_wallace_chair",
+          "position": {
+            "x": 403.6470484596354,
+            "y": 694.9905274379095
+          },
+          "rotation": -180,
+          "scale": {
+            "x": 0.8829495636218524,
+            "y": 0.9412750731136486,
+            "z": 1
+          }
+        },
+        {
+          "id": "ntbt3fbx",
+          "catalogId": "fridge",
+          "position": {
+            "x": 1025,
+            "y": 633.5
+          },
+          "rotation": 0,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "b0zwiqvu",
+          "catalogId": "sink_k",
+          "position": {
+            "x": 1050,
+            "y": 725
+          },
+          "rotation": 0,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "ozohxvkh",
+          "catalogId": "curtain",
+          "position": {
+            "x": 300,
+            "y": 408.45
+          },
+          "rotation": 0,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "ov9lx7hn",
+          "catalogId": "toilet",
+          "position": {
+            "x": 100,
+            "y": 850
+          },
+          "rotation": -180,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "q4tfg74l",
+          "catalogId": "verona_menlo_park_bed",
+          "position": {
+            "x": 200,
+            "y": 175
+          },
+          "rotation": 0,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "x8jf38a3",
+          "catalogId": "verona_carmet_bed",
+          "position": {
+            "x": 995.75,
+            "y": 125
+          },
+          "rotation": 90,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "lsikwq1x",
+          "catalogId": "toilet",
+          "position": {
+            "x": 825,
+            "y": 895.5
+          },
+          "rotation": 180,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        },
+        {
+          "id": "41g5ajmk",
+          "catalogId": "curtain",
+          "position": {
+            "x": 150,
+            "y": 0
+          },
+          "rotation": 0,
+          "scale": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          }
+        }
+      ],
+      "rooms": [
+        {
+          "id": "r1",
+          "name": "Bedroom",
+          "walls": [
+            "w1",
+            "w12",
+            "w2",
+            "w13"
+          ],
+          "area": 14.78,
+          "roomType": "indoor",
+          "floorTexture": "carpet-beige",
+          "details": {
+            "roomType": "bedroom"
+          }
+        },
+        {
+          "id": "r2",
+          "name": "Bathroom",
+          "walls": [
+            "w1",
+            "w13",
+            "w6",
+            "w16",
+            "w8",
+            "w17",
+            "w14"
+          ],
+          "area": 9.41,
+          "roomType": "indoor",
+          "floorTexture": "ceramic-white",
+          "details": {
+            "roomType": "bathroom"
+          }
+        },
+        {
+          "id": "r3",
+          "name": "Closet",
+          "walls": [
+            "w1",
+            "w14",
+            "w8",
+            "w15"
+          ],
+          "area": 6.29,
+          "roomType": "indoor",
+          "floorTexture": "light-oak",
+          "details": {
+            "roomType": "closet"
+          }
+        },
+        {
+          "id": "r4",
+          "name": "Living / Kitchen",
+          "walls": [
+            "w2",
+            "w12",
+            "w3",
+            "w4",
+            "w18",
+            "w10",
+            "w15",
+            "w8",
+            "w16",
+            "w6",
+            "w13"
+          ],
+          "area": 41.93,
+          "roomType": "indoor",
+          "floorTexture": "light-oak",
+          "details": {
+            "roomType": "livingRoom"
+          }
+        },
+        {
+          "id": "r5",
+          "name": "Bedroom",
+          "walls": [
+            "w4",
+            "w12",
+            "w5",
+            "w19"
+          ],
+          "area": 14.41,
+          "roomType": "indoor",
+          "floorTexture": "carpet-beige",
+          "details": {
+            "roomType": "bedroom"
+          }
+        },
+        {
+          "id": "r6",
+          "name": "Storage",
+          "walls": [
+            "w4",
+            "w19",
+            "w7",
+            "w20"
+          ],
+          "area": 1.22,
+          "roomType": "indoor",
+          "floorTexture": "light-oak"
+        },
+        {
+          "id": "r7",
+          "name": "Storage",
+          "walls": [
+            "w4",
+            "w20",
+            "w7",
+            "w18"
+          ],
+          "area": 1.14,
+          "roomType": "indoor",
+          "floorTexture": "light-oak"
+        },
+        {
+          "id": "r8",
+          "name": "Closet",
+          "walls": [
+            "w5",
+            "w21",
+            "w7",
+            "w19"
+          ],
+          "area": 4.79,
+          "roomType": "indoor",
+          "floorTexture": "light-oak",
+          "details": {
+            "roomType": "closet"
+          }
+        },
+        {
+          "id": "r9",
+          "name": "Room",
+          "walls": [
+            "w5",
+            "w22",
+            "w11",
+            "w15",
+            "w9",
+            "w18",
+            "w7",
+            "w21"
+          ],
+          "area": 7.94,
+          "roomType": "indoor",
+          "floorTexture": "light-oak"
+        },
+        {
+          "id": "r10",
+          "name": "Storage",
+          "walls": [
+            "w5",
+            "w15",
+            "w11",
+            "w22"
+          ],
+          "area": 0.69,
+          "roomType": "indoor",
+          "floorTexture": "light-oak"
+        },
+        {
+          "id": "r11",
+          "name": "Bathroom",
+          "walls": [
+            "w9",
+            "w15",
+            "w10",
+            "w18"
+          ],
+          "area": 3.25,
+          "roomType": "indoor",
+          "floorTexture": "ceramic-white",
+          "details": {
+            "roomType": "bathroom"
+          }
+        }
+      ],
+      "stairs": [],
+      "columns": [],
+      "guides": [],
+      "measurements": [],
+      "annotations": [],
+      "textAnnotations": [],
+      "groups": []
+    }
+  ],
+  "createdAt": "2026-11-25T15:34:28.186Z",
+  "updatedAt": "2026-11-25T16:30:56.334Z",
+  "description": "Imported from an image. Check walls, doors and windows against the original."
+}
