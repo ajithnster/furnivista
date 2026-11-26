@@ -92,7 +92,10 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const money = (n, cur = 'USD') => new Intl.NumberFormat('en-US', { style: 'currency', currency: cur, maximumFractionDigits: n % 1 ? 2 : 0 }).format(n);
+const money = (n, cur = 'USD') => new Intl.NumberFormat(cur === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency: cur, maximumFractionDigits: n % 1 ? 2 : 0 }).format(n);
+// The PDF's built-in Helvetica has no ₹ glyph.
+const pdfMoney = (n, cur) => money(n, cur).replace('₹', 'Rs. ');
+const priceSource = c => c.priceNote || `Prices from veronahomefurniture.com`;
 let catalog = null, lines = [], confirmed = null;
 
 // Items arrive as #items=<handle or House plan id>:<qty>,…&from=composer|houseplan
@@ -206,8 +209,8 @@ function downloadPdf() {
     if (y > 760) { doc.addPage(); y = 60; }
     const opt = doc.splitTextToSize(l.variant || '—', 122), name = doc.splitTextToSize(l.name, 180);
     doc.setTextColor(40); doc.text(name, cols[0], y); doc.text(opt, cols[1], y);
-    doc.text(money(l.unitPrice, q.currency), cols[2], y, { align: 'right' }); doc.text(String(l.qty), cols[3], y, { align: 'right' });
-    doc.text(money(l.lineTotal, q.currency), cols[4], y, { align: 'right' });
+    doc.text(pdfMoney(l.unitPrice, q.currency), cols[2], y, { align: 'right' }); doc.text(String(l.qty), cols[3], y, { align: 'right' });
+    doc.text(pdfMoney(l.lineTotal, q.currency), cols[4], y, { align: 'right' });
     const h = Math.max(name.length, opt.length) * 11;
     doc.setFontSize(8); doc.setTextColor(120);
     doc.text(`${l.code} · Product ${l.productId} · Variant ${l.variantId}${l.sku ? ' · SKU ' + l.sku : ''}`, cols[0], y + h + 1);
@@ -215,9 +218,9 @@ function downloadPdf() {
   }
   y += 6; doc.line(M, y, W - M, y); y += 18;
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(40);
-  doc.text('Total', cols[3], y, { align: 'right' }); doc.text(money(q.subtotal, q.currency), cols[4], y, { align: 'right' });
+  doc.text('Total', cols[3], y, { align: 'right' }); doc.text(pdfMoney(q.subtotal, q.currency), cols[4], y, { align: 'right' });
   y += 26; doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(110);
-  const fine = `Prices in ${q.currency} from veronahomefurniture.com as of ${q.pricesAsOf}, excluding tax and delivery. ` +
+  const fine = `${priceSource(q)} in ${q.currency} as of ${q.pricesAsOf}, excluding tax and delivery. ` +
     `This quote is valid until ${q.validUntil}; the Verona team will confirm availability and final pricing.` +
     (q.contact.notes ? `\nYour notes: ${q.contact.notes}` : '');
   doc.text(doc.splitTextToSize(fine, W - 2 * M), M, y);
@@ -236,7 +239,7 @@ $('#pdf').onclick = downloadPdf;
     const same = lines.find(l => l.product === p); if (same) same.qty = Math.min(50, same.qty + r.qty); else lines.push(newLine(p, r.qty));
   }
   $('#addSel').replaceChildren(...catalog.products.map(p => new Option(`${p.name} — from ${money(p.priceFrom, catalog.currency)}`, p.handle)));
-  $('#priceNote').textContent = `Prices in ${catalog.currency} as of ${catalog.pricesAsOf}, excluding tax and delivery.`;
+  $('#priceNote').textContent = `${priceSource(catalog)} in ${catalog.currency} as of ${catalog.pricesAsOf}, excluding tax and delivery.`;
   if (source) $('#sub').textContent = `Furniture from your ${source === 'houseplan' ? 'house plan' : 'room design'}. Choose size and finish for each piece, then confirm.`;
   render();
 })();

@@ -24,6 +24,21 @@ PLAN_IDS = {
 }
 STORE = 'https://veronahomefurniture.com'
 
+# Showroom prices are Indian-market retail prices, not a currency conversion: a straight USD→INR
+# conversion (~₹85/$) prices these pieces far above comparable premium furniture sold in India.
+# Each category gets an "INR per US$" factor for the Indian market, e.g. a $5k 3-seater sofa →
+# ~₹50k, a $2.6k upholstered queen bed → ~₹26k, a $340 dining chair → ~₹3.4k.
+# Variants keep their relative price steps, and prices end in 999 as Indian stores price them.
+CURRENCY = 'INR'
+INR_PER_USD = {'sofa': 10, 'chair': 26 / 3, 'bed': 10, 'dining-table': 32 / 3, 'dining-chair': 10, 'coffee-table': 10}
+INR_PER_USD_DEFAULT = 10
+
+
+def india_price(usd: float, category: str) -> int:
+    inr = float(usd) * INR_PER_USD.get(category, INR_PER_USD_DEFAULT)
+    step = 1000 if inr >= 10_000 else 100
+    return max(step - 1, round(inr / step) * step - 1)      # ₹1,49,640 → ₹1,49,999; ₹9,520 → ₹9,499
+
 
 def build(out_dir: Path = OUT / 'showroom') -> Path:
     handles = {p.parent.name: json.loads(p.read_text()) for p in sorted((OUT / 'assets').glob('*/asset.json'))}
@@ -44,7 +59,7 @@ def build(out_dir: Path = OUT / 'showroom') -> Path:
             'id': str(v['id']),
             'title': v.get('title', ''),
             'options': [v.get(f'option{i + 1}') for i in range(len(options))],
-            'price': round(float(v['price']), 2),
+            'price': india_price(v['price'], asset.get('category', '')),
             'sku': v.get('sku') or None,
             'available': v.get('available', True),
         } for v in p.get('variants', [])]
@@ -66,7 +81,8 @@ def build(out_dir: Path = OUT / 'showroom') -> Path:
         })
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / 'products.json'
-    path.write_text(json.dumps({'currency': 'USD', 'store': STORE,
+    path.write_text(json.dumps({'currency': CURRENCY, 'store': STORE,
+                                'priceNote': 'Indicative Indian market prices',
                                 'pricesAsOf': time.strftime('%Y-%m-%d', time.localtime(max(
                                     f.stat().st_mtime for f in (CACHE / 'shopify').glob('*.json')))),
                                 'products': products}, indent=1))

@@ -223,6 +223,7 @@ def make_quote(body: dict) -> dict:
         "number": number, "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", now),
         "validUntil": time.strftime("%Y-%m-%d", time.gmtime(time.time() + 30 * 86400)),
         "currency": catalog.get("currency", "USD"), "pricesAsOf": catalog.get("pricesAsOf"),
+        "priceNote": catalog.get("priceNote"),
         "source": str(body.get("source", ""))[:20], "status": "new",
         "contact": {"name": name, "email": email, "phone": phone, "notes": notes},
         "lines": lines, "subtotal": round(sum(l["lineTotal"] for l in lines), 2),

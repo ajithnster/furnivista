@@ -160,7 +160,7 @@ const FLOOR = 0.86, OBJ_W = 0.88;      // asset geometry: floor line at 86% heig
 const HORIZON = 0.45, FOCAL = 2.2;     // camera model for turning pieces
 
 const $ = s => document.querySelector(s);
-const money = n => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+const money = n => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
 const stage = $("#stage"), ctx = stage.getContext("2d");
 const load = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 const imgs = {}; const getImg = async src => imgs[src] ??= await load(src);
