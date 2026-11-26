@@ -1,0 +1,24 @@
+[Unit]
+Description=openPlan3D house plan editor (medharank.com/showroomin/plan)
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/openplan3d-in
+ExecStart=/usr/bin/node /opt/openplan3d-in/build
+Environment=PORT=8095
+Environment=HOST=127.0.0.1
+Environment=ORIGIN=https://medharank.com
+# Don't send visitors' usage to the upstream openPlan3D project's Firebase analytics.
+Environment=PUBLIC_ENABLE_ANALYTICS=false
+# AI Render, plan import and quotes all go through the /showroomin API.
+Environment=PUBLIC_RENDER_ENDPOINT=/showroomin/api/render
+Environment=PUBLIC_PLAN_IMPORT_ENDPOINT=/showroomin/api/plan-import
+Environment=PUBLIC_QUOTE_URL=/showroomin/quote/
+Environment=PUBLIC_PRODUCTS_URL=/showroomin/products.json
+Environment=NODE_ENV=production
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
