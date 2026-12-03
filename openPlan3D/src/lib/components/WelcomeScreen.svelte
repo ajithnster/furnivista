@@ -10,6 +10,7 @@
   import { base } from '$app/paths';
   import { createDefaultProject } from '$lib/stores/project';
   import { houseTemplates, workplaceTemplatesSubtitle } from '$lib/utils/houseTemplates';
+  import { isWorkplace } from '$lib/utils/siteMode';
   import { convertPlanImage, planImportEndpoint } from '$lib/services/planImageImport';
   import { modalDialog, reconcileNativeClose } from '$lib/utils/modalDialog';
 
@@ -179,7 +180,7 @@
   {:else}
     <!-- Main welcome card -->
     <div class="bg-white rounded-2xl shadow-2xl p-10 max-w-md w-full mx-4 text-center">
-      <div class="text-5xl mb-4">🏠</div>
+      {#if !isWorkplace()}<div class="text-5xl mb-4">🏠</div>{/if}
       <h1 class="text-3xl font-bold text-gray-800 mb-2">{$t('welcome.title')}</h1>
       <p class="text-gray-500 mb-8">{$t('welcome.subtitle')}</p>
 

@@ -1,4 +1,79 @@
 @import "tailwindcss";
+@import "@fontsource-variable/dm-sans";
+
+/* ── Rockworth look (office showroom, data-brand="rockworth" set by hooks.server.ts) ──────────
+   After shop.rockworthindia.com: white surfaces, near-black ink (#111), warm grey hairlines
+   (#E3E1DE), muted grey text (#6E6E73), one orange accent (#FF4A1A), black pill buttons and a
+   geometric sans (DM Sans, a free stand-in for its Circular). Tailwind's blue becomes the accent
+   (light shades) and the ink (600 and darker, so primary buttons are black); grey and slate
+   become its warm neutrals. */
+html[data-brand="rockworth"] {
+  --brand-accent: #ff4a1a;
+  --color-blue-50: #fff0ec;
+  --color-blue-100: #ffe2d8;
+  --color-blue-200: #ffc6b3;
+  --color-blue-300: #ffa184;
+  --color-blue-400: #ff7650;
+  --color-blue-500: #ff4a1a;
+  --color-blue-600: #111111;
+  --color-blue-700: #000000;
+  --color-blue-800: #000000;
+  --color-blue-900: #000000;
+  --color-indigo-50: #fff0ec;
+  --color-indigo-100: #ffe2d8;
+  --color-indigo-500: #ff4a1a;
+  --color-indigo-600: #111111;
+  --color-indigo-700: #000000;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --radius-2xl: 1.5rem;
+}
+html[data-brand="rockworth"]:not(.dark) {
+  --color-gray-50: #f8f8f7;
+  --color-gray-100: #f2f1ef;
+  --color-gray-200: #e3e1de;
+  --color-gray-300: #d2d0cc;
+  --color-gray-400: #8a8a8f;
+  --color-gray-500: #6e6e73;
+  --color-gray-600: #555558;
+  --color-gray-700: #2a2a2a;
+  --color-gray-800: #1d1d1f;
+  --color-gray-900: #111111;
+  --color-slate-50: #f8f8f7;
+  --color-slate-100: #f2f1ef;
+  --color-slate-200: #e3e1de;
+  --color-slate-300: #d2d0cc;
+  --color-slate-400: #8a8a8f;
+  --color-slate-500: #6e6e73;
+  --color-slate-600: #3a3a3c;
+  --color-slate-700: #2a2a2a;
+  --color-slate-800: #161614;
+  --color-slate-900: #111111;
+  color: #111111;
+}
+html[data-brand="rockworth"],
+html[data-brand="rockworth"] body {
+  font-family: "DM Sans Variable", "Circular Std", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+html[data-brand="rockworth"] h1,
+html[data-brand="rockworth"] h2 {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+/* Filled buttons are pills, as on the shop. */
+html[data-brand="rockworth"] :is(button, a).bg-blue-600,
+html[data-brand="rockworth"] :is(button, a).bg-blue-500,
+html[data-brand="rockworth"] :is(button, a).bg-blue-700 {
+  border-radius: 9999px;
+}
+html[data-brand="rockworth"] :focus-visible {
+  outline-color: var(--brand-accent);
+}
+html[data-brand="rockworth"] ::selection {
+  background: #ffe2d8;
+}
 
 @custom-variant dark (&.dark);
 

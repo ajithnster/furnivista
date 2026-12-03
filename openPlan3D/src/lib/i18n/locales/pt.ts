@@ -619,6 +619,7 @@ export const pt = {
   "buildTools.build": "Construir",
   "buildTools.rooms": "Ambientes",
   "buildTools.objects": "Objetos",
+  "buildTools.officeFurniture": "Mobiliário de escritório",
   "buildTools.tools": "Ferramentas",
   "buildTools.select": "Selecionar",
   "buildTools.selectHelp": "Clique para selecionar elementos",

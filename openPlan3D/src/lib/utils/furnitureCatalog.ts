@@ -1,4 +1,4 @@
-import { env } from '$env/dynamic/public';
+import { isWorkplace } from '$lib/utils/siteMode';
 import type { FurnitureItem } from '$lib/models/types';
 
 export interface FurnitureDef {
@@ -17,14 +17,15 @@ export interface FurnitureDef {
   recolor?: boolean;
   /** Not offered in the catalogue lists or search (placed by the editor itself). */
   hidden?: boolean;
-  /** Home pieces not offered by the office showroom's Workplace plan (PUBLIC_TEMPLATE_SET=workplace). */
-  homeOnly?: boolean;
 }
 
-/** Offered in the catalogue lists and search on this site (not editor-placed pieces; the office
- *  showroom leaves out home-only pieces). */
+/** The office showroom's Workplace plan (PUBLIC_TEMPLATE_SET=workplace) offers office furniture only. */
+export const workplaceCategory = 'Office';
+
+/** Offered in the catalogue lists and search on this site (not editor-placed pieces; the Workplace
+ *  plan offers only its office furniture). */
 export function offeredInCatalog(f: FurnitureDef): boolean {
-  return !f.hidden && !(f.homeOnly && env.PUBLIC_TEMPLATE_SET === 'workplace');
+  return !f.hidden && (!isWorkplace() || f.category === workplaceCategory);
 }
 
 export const furnitureCatalog: FurnitureDef[] = [
@@ -32,8 +33,8 @@ export const furnitureCatalog: FurnitureDef[] = [
   // Living Room
   { id: 'verona_raleigh_sofa', name: 'Raleigh Sofa', category: 'Living Room', icon: '🛋️', color: '#d8d2c4', width: 225, depth: 85, height: 85, recolor: true },
   { id: 'verona_nash_sofa', name: 'Nash Sofa', category: 'Living Room', icon: '🛋️', color: '#6f6a62', width: 236, depth: 87, height: 74, recolor: true },
-  { id: 'verona_wallace_chair', name: 'Wallace Chair', category: 'Living Room', icon: '💺', color: '#a9764f', width: 96, depth: 89, height: 76, recolor: true , homeOnly: true },
-  { id: 'verona_emma_chair', name: 'Emma Chair', category: 'Living Room', icon: '💺', color: '#c08a52', width: 98, depth: 98, height: 76, recolor: true , homeOnly: true },
+  { id: 'verona_wallace_chair', name: 'Wallace Chair', category: 'Living Room', icon: '💺', color: '#a9764f', width: 96, depth: 89, height: 76, recolor: true },
+  { id: 'verona_emma_chair', name: 'Emma Chair', category: 'Living Room', icon: '💺', color: '#c08a52', width: 98, depth: 98, height: 76, recolor: true },
   // Bedroom
   { id: 'verona_kava_bed', name: 'Kava Bed', category: 'Bedroom', icon: '🛏️', color: '#8a6243', width: 182, depth: 220, height: 120, recolor: true },
   { id: 'verona_carmet_bed', name: 'Carmet Tufted Bed', category: 'Bedroom', icon: '🛏️', color: '#e3ddd2', width: 184, depth: 225, height: 133, recolor: true },

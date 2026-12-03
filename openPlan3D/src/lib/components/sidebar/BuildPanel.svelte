@@ -18,6 +18,7 @@
   import { roomTemplates, placeRoomTemplate } from '$lib/utils/roomTemplates';
   import { furnitureCatalog, furnitureCategories, offeredInCatalog } from '$lib/utils/furnitureCatalog';
   import type { FurnitureDef } from '$lib/utils/furnitureCatalog';
+  import { isWorkplace } from '$lib/utils/siteMode';
   import FurnitureThumbnail from './FurnitureThumbnail.svelte';
   import CustomModelPanel from './CustomModelPanel.svelte';
   import { createProjectFromRoomPlan, extractRoomJsonFromZip, importRoomPlanFloors, interchangeStateFromRoomPlan, roomPlanImportOptions, roomPlanStoryIndices, validateRoomPlan, ORTHO_VERSION } from '$lib/utils/roomplanImport';
@@ -34,7 +35,9 @@
   let unsupportedImage = $state(false);
 
   // AreaSummaryPanel moved to top bar dialog
-  let activeTab = $state<'draw' | 'rooms' | 'objects'>('draw');
+  // The Workplace plan (office showroom) shows only its office furniture: no Build or Rooms tabs for now.
+  const workplace = isWorkplace();
+  let activeTab = $state<'draw' | 'rooms' | 'objects'>(workplace ? 'objects' : 'draw');
   let constructionOpen = $state(true);
   let selectedCategory = $state<string>('All');
   // RoomPlan import dialog state
@@ -400,6 +403,9 @@
 
 <div class="w-64 bg-white border-r border-gray-200 flex flex-col h-full overflow-hidden">
   <!-- Tabs -->
+  {#if workplace}
+    <h2 class="px-4 pt-4 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">{$t('buildTools.officeFurniture')}</h2>
+  {:else}
   <div class="flex border-b border-gray-200">
     <button
       class="flex-1 py-2.5 text-xs font-semibold uppercase tracking-wide {activeTab === 'draw' ? 'text-slate-800 border-b-2 border-blue-500 bg-blue-50' : 'text-gray-500 hover:text-gray-700'}"
@@ -414,6 +420,7 @@
       onclick={() => activeTab = 'objects'}
     >{$t('buildTools.objects')}</button>
   </div>
+  {/if}
 
   <div class="flex-1 overflow-y-auto p-3">
     {#if activeTab === 'draw'}
@@ -658,7 +665,7 @@
 
     {:else if activeTab === 'objects'}
       <div class="space-y-2">
-        <CustomModelPanel />
+        {#if !workplace}<CustomModelPanel />{/if}
         <!-- Search with clear button and result count -->
         <div class="relative">
           <input
@@ -680,7 +687,8 @@
         {#if search}
           <div class="text-[10px] text-gray-400 px-1">{$t(filtered.length === 1 ? 'objectControls.result' : 'objectControls.results', { count: filtered.length, query: search })}</div>
         {/if}
-        <!-- Category filter -->
+        <!-- Category filter (the Workplace plan has one category: office furniture) -->
+        {#if !workplace}
         <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
           <button
             class="px-2 py-0.5 rounded-full text-[10px] font-medium {selectedCategory === 'All' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}"
@@ -698,6 +706,7 @@
             >{catalogCategoryLabels[cat] ? $t(catalogCategoryLabels[cat]) : cat}</button>
           {/each}
         </div>
+        {/if}
 
         <!-- Recent Items -->
         {#if !search && selectedCategory === 'All' && recentItems.length > 0}
@@ -766,7 +775,8 @@
           {/each}
         </div>
 
-        <!-- Entourage: 2D presentation symbols (people, cars, planting) -->
+        <!-- Entourage: 2D presentation symbols (people, cars, planting); not in the Workplace plan -->
+        {#if !workplace}
         <div class="pt-3 mt-2 border-t border-gray-100">
           <h3 class="text-xs font-semibold text-gray-400 uppercase mb-2">{$t('entourageLabels.title')}</h3>
           {#each entourageCategories as cat}
@@ -814,6 +824,7 @@
           {#if symbolUploadError}<p role="alert" class="text-xs text-red-700">{$t(`entourageLabels.${symbolUploadError}`)}</p>{/if}
           <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden" bind:this={entourageFileInput} onchange={onEntourageUpload} />
         </div>
+        {/if}
       </div>
     {/if}
   </div>
