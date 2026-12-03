@@ -22,7 +22,9 @@ function resolveTheme(pref: ThemePreference): 'light' | 'dark' {
 
 function applyTheme(resolved: 'light' | 'dark') {
   if (typeof document === 'undefined') return;
-  document.documentElement.classList.toggle('dark', resolved === 'dark');
+  // A branded site (Workplace plan) has one light look: its tokens have no dark variant.
+  const branded = !!document.documentElement.dataset?.brand;
+  document.documentElement.classList.toggle('dark', resolved === 'dark' && !branded);
 }
 
 function createThemeStore() {

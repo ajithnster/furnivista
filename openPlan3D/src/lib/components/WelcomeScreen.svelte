@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import { templateLabels } from '$lib/i18n/templateLabels';
+  import TemplateCard from './TemplateCard.svelte';
   import { onDestroy } from 'svelte';
   import { isRoomPlanJson } from '$lib/utils/roomplanValidation';
   import { openProject } from '$lib/services/projectOpening';
@@ -50,6 +51,8 @@
   function useHouseTemplate(index: number) { return createProject(houseTemplates[index].create); }
 
   let showTemplates = $state(false);
+  /** The template being opened, marked on its card. */
+  let chosenTemplate = $state<number | null>(null);
   let showImport = $state(false);
 
   let fileInput: HTMLInputElement;
@@ -157,23 +160,30 @@
     </div>
   {:else if showTemplates}
     <!-- Template grid -->
-    <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-xl w-full mx-4">
+    <div class="{isWorkplace() ? 'tpl-sheet max-w-3xl max-h-[90vh] overflow-auto' : 'bg-white max-w-xl'} rounded-2xl shadow-2xl p-8 w-full mx-4">
       <button onclick={() => showTemplates = false} class="text-gray-400 hover:text-gray-600 mb-4 text-sm">{$t('welcome.back')}</button>
       <h2 class="text-2xl font-bold text-gray-800 mb-2 text-center">{$t('welcome.templatesTitle')}</h2>
       <p class="text-sm text-gray-400 text-center mb-6">{workplaceTemplatesSubtitle ?? $t('welcome.templatesSubtitle')}</p>
       <div class="space-y-3">
         {#each houseTemplates as template, i}
-          <button
-            onclick={() => useHouseTemplate(i)}
-            class="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-gray-200 hover:border-blue-400 hover:bg-blue-50 transition-all text-left"
-          >
-            <span class="text-3xl">{template.icon}</span>
-            <div class="flex-1 min-w-0">
-              <div class="font-semibold text-gray-800">{templateLabels[template.name] ? $t(templateLabels[template.name].name) : template.name}</div>
-              <div class="text-xs text-gray-400">{templateLabels[template.name] ? $t(templateLabels[template.name].description) : template.description}</div>
-            </div>
-            <span class="text-xs font-medium text-blue-500 bg-blue-50 px-2 py-1 rounded-lg shrink-0">{template.area}</span>
-          </button>
+          {#if isWorkplace()}
+            <TemplateCard name={templateLabels[template.name] ? $t(templateLabels[template.name].name) : template.name}
+              description={templateLabels[template.name] ? $t(templateLabels[template.name].description) : template.description}
+              area={template.area} create={template.create} selected={chosenTemplate === i}
+              onclick={() => { chosenTemplate = i; useHouseTemplate(i); }} />
+          {:else}
+            <button
+              onclick={() => useHouseTemplate(i)}
+              class="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-gray-200 hover:border-blue-400 hover:bg-blue-50 transition-all text-left"
+            >
+              <span class="text-3xl">{template.icon}</span>
+              <div class="flex-1 min-w-0">
+                <div class="font-semibold text-gray-800">{templateLabels[template.name] ? $t(templateLabels[template.name].name) : template.name}</div>
+                <div class="text-xs text-gray-400">{templateLabels[template.name] ? $t(templateLabels[template.name].description) : template.description}</div>
+              </div>
+              <span class="text-xs font-medium text-blue-500 bg-blue-50 px-2 py-1 rounded-lg shrink-0">{template.area}</span>
+            </button>
+          {/if}
         {/each}
       </div>
     </div>

@@ -20,6 +20,7 @@
   import type { FurnitureDef } from '$lib/utils/furnitureCatalog';
   import { isWorkplace } from '$lib/utils/siteMode';
   import { houseTemplates } from '$lib/utils/houseTemplates';
+  import TemplateCard from '$lib/components/TemplateCard.svelte';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import FurnitureThumbnail from './FurnitureThumbnail.svelte';
@@ -49,14 +50,18 @@
   const workplace = isWorkplace();
   let activeTab = $state<'draw' | 'rooms' | 'objects' | 'layouts'>(workplace ? 'objects' : 'draw');
   let layoutError = $state<string | null>(null);
+  /** The layout being opened, marked on its card. */
+  let openingLayout = $state<number | null>(null);
 
   /** Opens a layout as a new project; the open plan stays in the library. */
   async function openLayout(index: number) {
     layoutError = null;
+    openingLayout = index;
     try {
       const project = await openProject(houseTemplates[index].create, 'new', openingLifetime.signal);
       if (project) await goto(`${base}/editor?id=${encodeURIComponent(project.id)}`);
     } catch (error) { layoutError = error instanceof Error ? error.message : String(error); }
+    finally { openingLayout = null; }
   }
   let constructionOpen = $state(true);
   let selectedCategory = $state<string>('All');
@@ -696,17 +701,11 @@
       </div>
 
     {:else if activeTab === 'layouts'}
-      <div class="space-y-2">
-        <p class="text-xs text-gray-500 px-1">{$t('buildTools.layoutsHelp')}</p>
+      <div class="space-y-3 pt-1">
+        <p class="text-xs leading-relaxed text-gray-600 px-1">{$t('buildTools.layoutsHelp')}</p>
         {#each houseTemplates as layout, i}
-          <button class="w-full text-left p-3 rounded-lg border border-gray-200 bg-white hover:border-blue-500 hover:bg-blue-50 transition-colors"
-            onclick={() => openLayout(i)}>
-            <span class="flex items-baseline justify-between gap-2">
-              <span class="text-sm font-medium text-gray-900">{layout.name}</span>
-              <span class="text-[11px] text-gray-500 shrink-0">{layout.area}</span>
-            </span>
-            <span class="block mt-1 text-xs text-gray-500 leading-snug">{layout.description}</span>
-          </button>
+          <TemplateCard name={layout.name} description={layout.description} area={layout.area} create={layout.create}
+            stacked selected={openingLayout === i} busy={openingLayout !== null} onclick={() => openLayout(i)} />
         {/each}
         {#if layoutError}<ImportError message={layoutError} onDismiss={() => layoutError = null} />{/if}
       </div>

@@ -2,6 +2,8 @@
   import { t, locale, translate, type Locale } from '$lib/i18n';
   import { projectServiceMessage } from '$lib/i18n/projectServiceMessages';
   import { templateLabels } from '$lib/i18n/templateLabels';
+  import { isWorkplace } from '$lib/utils/siteMode';
+  import TemplateCard from '$lib/components/TemplateCard.svelte';
   import { modalDialog, reconcileNativeClose } from '$lib/utils/modalDialog';
   import { onMount, onDestroy, tick } from 'svelte';
   import { goto } from '$app/navigation';
@@ -38,6 +40,9 @@
   let duplicating = $state(false);
   let newProjectButton = $state<HTMLButtonElement>();
   let showTemplateModal = $state(false);
+  const workplace = isWorkplace();
+  /** The template being opened, marked on its card. */
+  let chosenTemplate = $state<number | null>(null);
 
   let libraryError = $state<string | null>(null);
 
@@ -350,25 +355,32 @@
   <!-- Template Modal -->
   {#if showTemplateModal}
     <dialog use:modalDialog class="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" aria-label={$t('welcome.templatesTitle')} onclick={(e) => { if (e.target === e.currentTarget) showTemplateModal = false; }} oncancel={(e) => { e.preventDefault(); showTemplateModal = false; }}>
-      <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-xl w-full mx-4 max-h-[85vh] overflow-auto">
+      <div class="{workplace ? 'tpl-sheet max-w-3xl' : 'bg-white max-w-xl'} rounded-2xl shadow-2xl p-8 w-full mx-4 max-h-[85vh] overflow-auto">
         <div class="flex items-center justify-between mb-2">
           <h2 class="text-2xl font-bold text-gray-800">{$t('welcome.templatesTitle')}</h2>
           <button aria-label={$t('library.closeTemplates')} onclick={() => showTemplateModal = false} class="text-gray-400 hover:text-gray-600 text-xl">✕</button>
         </div>
-        <p class="text-sm text-gray-400 mb-6">{workplaceTemplatesSubtitle ?? $t('welcome.templatesSubtitle')}</p>
+        <p class="text-sm {workplace ? 'text-gray-600' : 'text-gray-400'} mb-6">{workplaceTemplatesSubtitle ?? $t('welcome.templatesSubtitle')}</p>
         <div class="space-y-3">
           {#each houseTemplates as template, i}
-            <button
-              onclick={() => createFromTemplate(i)}
-              class="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-gray-200 hover:border-blue-400 hover:bg-blue-50 transition-all text-left"
-            >
-              <span class="text-3xl">{template.icon}</span>
-              <div class="flex-1 min-w-0">
-                <div class="font-semibold text-gray-800">{templateLabels[template.name] ? $t(templateLabels[template.name].name) : template.name}</div>
-                <div class="text-xs text-gray-400">{templateLabels[template.name] ? $t(templateLabels[template.name].description) : template.description}</div>
-              </div>
-              <span class="text-xs font-medium text-blue-500 bg-blue-50 px-2 py-1 rounded-lg shrink-0">{template.area}</span>
-            </button>
+            {#if workplace}
+              <TemplateCard name={templateLabels[template.name] ? $t(templateLabels[template.name].name) : template.name}
+                description={templateLabels[template.name] ? $t(templateLabels[template.name].description) : template.description}
+                area={template.area} create={template.create} selected={chosenTemplate === i}
+                onclick={() => { chosenTemplate = i; createFromTemplate(i); }} />
+            {:else}
+              <button
+                onclick={() => createFromTemplate(i)}
+                class="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-gray-200 hover:border-blue-400 hover:bg-blue-50 transition-all text-left"
+              >
+                <span class="text-3xl">{template.icon}</span>
+                <div class="flex-1 min-w-0">
+                  <div class="font-semibold text-gray-800">{templateLabels[template.name] ? $t(templateLabels[template.name].name) : template.name}</div>
+                  <div class="text-xs text-gray-400">{templateLabels[template.name] ? $t(templateLabels[template.name].description) : template.description}</div>
+                </div>
+                <span class="text-xs font-medium text-blue-500 bg-blue-50 px-2 py-1 rounded-lg shrink-0">{template.area}</span>
+              </button>
+            {/if}
           {/each}
         </div>
       </div>

@@ -243,3 +243,6 @@ dialog.modal-overlay::backdrop { background: transparent; }
     break-inside: avoid;
   }
 }
+
+/* Template chooser panels on a branded site: warm ivory sheet behind the white template cards. */
+.tpl-sheet { background: var(--rw-ivory, #f5f1e9); }
