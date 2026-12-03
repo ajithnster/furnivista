@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f6f3ee">
+<title>View in Your Room</title>
+<!-- Phone side of "View in your room": opened from the QR code on the showroom screen
+     (/showroomin/m/#s=<session id>&t=<phone token>). The secret is in the #fragment, which the
+     browser never sends to a server. Uses the phone's own camera through a file input, so it
+     works in Safari and Chrome without an app (and without camera permission prompts). -->
+<style>
+  :root { --bg: #f6f3ee; --panel: #fff; --ink: #2b2722; --muted: #7a7268; --line: #e4ded5; --accent: #2b2722; --chip: #f1ece5;
+          --ok: #2f6b45; --err: #a4372b; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink);
+         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  main { max-width: 480px; margin: 0 auto; padding: 18px 16px 32px; display: flex; flex-direction: column; gap: 14px; }
+  .brand { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  h1 { font-size: 22px; margin: 2px 0 0; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  .product { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: center; }
+  .thumb { width: 76px; height: 76px; border-radius: 10px; background: #fff center/contain no-repeat; border: 1px solid var(--line); }
+  .pname { font-weight: 650; font-size: 16px; }
+  .pmeta { color: var(--muted); font-size: 13px; }
+  .finish { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 2px; }
+  .finish .sw { width: 13px; height: 13px; border-radius: 50%; border: 1px solid rgba(0,0,0,.18); flex: none; }
+  .actions { display: grid; gap: 10px; }
+  .btn { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 12px 16px;
+         border-radius: 12px; border: 1px solid var(--accent); background: var(--accent); color: #fff;
+         font: inherit; font-weight: 600; cursor: pointer; width: 100%; text-align: center; }
+  .btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
+  .btn:disabled { opacity: .45; }
+  .btn svg { width: 22px; height: 22px; flex: none; }
+  .preview { width: 100%; border-radius: 12px; display: block; background: var(--chip); max-height: 56vh; object-fit: contain; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .bar { height: 8px; border-radius: 99px; background: var(--chip); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  .msg { font-size: 14px; } .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
+  .tip { color: var(--muted); font-size: 13px; }
+  .done { text-align: center; padding: 22px 14px; }
+  .done .tick { width: 56px; height: 56px; border-radius: 50%; background: var(--ok); color: #fff; display: grid; place-items: center;
+                margin: 0 auto 10px; font-size: 30px; }
+  .done h2 { margin: 0 0 4px; font-size: 19px; }
+  .spin { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+          display: inline-block; animation: s .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .hide { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <div class="brand">MedhaRank Showroom</div>
+    <h1>View in your room</h1>
+    <p class="sub" id="lead">Take a photo of your room and it will appear on the showroom screen with this piece in it.</p>
+  </div>
+
+  <div class="card product hide" id="productCard">
+    <div class="thumb" id="pThumb" role="img" aria-label=""></div>
+    <div>
+      <div class="pname" id="pName"></div>
+      <div class="pmeta" id="pMeta"></div>
+      <div class="finish hide" id="pFinish"><span class="sw" id="pSw"></span><span id="pFinishText"></span></div>
+    </div>
+  </div>
+
+  <!-- 1. choose -->
+  <section class="actions hide" id="choose">
+    <label class="btn" id="cameraBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      Take a photo
+      <input type="file" id="camera" accept="image/*" capture="environment" hidden>
+    </label>
+    <label class="btn ghost">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/></svg>
+      Upload from gallery
+      <input type="file" id="gallery" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*" hidden>
+    </label>
+    <div class="tip">Tip: hold your phone sideways (landscape) and stand back so the floor and the wall are both in the picture.</div>
+  </section>
+
+  <!-- 2. preview -->
+  <section class="card hide" id="previewCard" style="display:flex;flex-direction:column;gap:12px">
+    <img class="preview" id="preview" alt="Your room photo">
+    <div class="row2" id="previewBtns">
+      <button class="btn ghost" id="retake" type="button">Retake</button>
+      <button class="btn" id="send" type="button">Send to showroom</button>
+    </div>
+    <div class="hide" id="progress">
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="tip" id="progressText" style="margin-top:6px">Sending…</div>
+    </div>
+  </section>
+
+  <!-- 3. done -->
+  <section class="card done hide" id="doneCard">
+    <div class="tick" aria-hidden="true">✓</div>
+    <h2>Sent!</h2>
+    <div class="sub" id="doneStatus">Look at the showroom screen: your room is on it now.</div>
+    <div style="margin-top:16px"><button class="btn ghost" id="again" type="button">Send a different photo</button></div>
+  </section>
+
+  <div class="msg" id="msg" role="status" aria-live="polite"></div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const API = "../api/handoff/";
+const MAX_SIDE = 2048, MAX_FILE = 40 * 1024 * 1024;   // phone photos are re-encoded to ≤2048 px JPEG (≈0.5–1.5 MB)
+const params = new URLSearchParams(location.hash.slice(1));
+const SID = params.get("s") || "", TOKEN = params.get("t") || "";
+const MATERIALS = { plain: "Smooth", linen: "Linen", chenille: "Chenille", boucle: "Bouclé", velvet: "Velvet", leather: "Leather" };
+let state = null, blob = null, previewUrl = null, sending = false;
+
+function msg(text, kind = "") { $("#msg").textContent = text || ""; $("#msg").className = "msg " + kind; }
+function show(id) { for (const s of ["#choose", "#previewCard", "#doneCard"]) $(s).classList.toggle("hide", s !== id); }
+function stop(text) {                    // session unusable: hide everything but the message
+  for (const s of ["#choose", "#previewCard", "#doneCard"]) $(s).classList.add("hide");
+  $("#lead").textContent = text; msg("");
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(API + SID + path, { ...opts, cache: "no-store", headers: { ...(opts.headers || {}), "X-Handoff-Token": TOKEN } });
+  let body = null; try { body = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error(body?.error || `Something went wrong (${r.status}).`); e.status = r.status; throw e; }
+  return body;
+}
+
+function renderProduct(s) {
+  const p = s.product || {};
+  $("#productCard").classList.remove("hide");
+  $("#pName").textContent = p.name || "";
+  $("#pMeta").textContent = [p.variant, p.code].filter(Boolean).join(" · ");
+  $("#pThumb").style.backgroundImage = p.image ? `url("${encodeURI(p.image).replace(/"/g, "%22")}")` : "";
+  $("#pThumb").setAttribute("aria-label", p.name || "");
+  const f = s.finish;
+  $("#pFinish").classList.toggle("hide", !f);
+  if (f) {
+    $("#pSw").classList.toggle("hide", !f.colour); if (f.colour) $("#pSw").style.background = f.colour;
+    $("#pFinishText").textContent = f.colour ? `Custom colour · ${MATERIALS[f.material] || ""}` : f.label || "";
+  }
+}
+
+const STATUS_TEXT = {
+  uploaded: "Look at the showroom screen: your room is on it now.",
+  processing: "The showroom is creating the AI picture of this piece in your room…",
+  completed: "Done! The AI picture is on the showroom screen.",
+};
+function renderDone(s) {
+  const t = STATUS_TEXT[s.status] || STATUS_TEXT.uploaded;
+  $("#doneStatus").innerHTML = "";
+  if (s.status === "processing") { const sp = document.createElement("span"); sp.className = "spin"; $("#doneStatus").append(sp); }
+  $("#doneStatus").append(t);
+  $("#again").classList.toggle("hide", !s.uploadsLeft);
+  $("#again").disabled = s.status === "processing";
+}
+
+// Follow the session (long poll): product changes on the desktop, status after upload, expiry.
+async function follow() {
+  while (state) {
+    try {
+      const s = await api(`?since=${state.rev}`);
+      const was = state; state = s;
+      if (s.rev !== was.rev) { renderProduct(s); if (!$("#doneCard").classList.contains("hide")) renderDone(s); }
+    } catch (e) {
+      if (e.status === 410 || e.status === 404 || e.status === 403) { state = null; stop(e.message); return; }
+      await new Promise(r => setTimeout(r, 4000));          // offline / server restart: try again
+    }
+  }
+}
+
+// Decode (EXIF orientation applied), scale down and re-encode as JPEG. This also turns iPhone HEIC
+// photos into JPEG, and keeps uploads small on slow mobile data.
+async function prepare(file) {
+  if (file.size > MAX_FILE) throw new Error("That photo is too large. Please choose a smaller one.");
+  let src;
+  try { src = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch {
+    src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); })
+      .catch(() => { throw new Error("This photo format can't be opened here. Please choose a JPEG or PNG photo, or take a new one."); });
+  }
+  const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+  if (w < 200 || h < 200) throw new Error("That picture is too small. Please use a photo of your room.");
+  const k = Math.min(1, MAX_SIDE / Math.max(w, h));
+  const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(src, 0, 0, c.width, c.height);
+  src.close?.();
+  const out = await new Promise(r => c.toBlob(r, "image/jpeg", 0.88));
+  if (!out) throw new Error("Couldn't prepare this photo. Please try another one.");
+  return out;
+}
+
+async function picked(e) {
+  const f = e.target.files?.[0]; e.target.value = "";
+  if (!f) return;
+  msg("Preparing your photo…");
+  try {
+    blob = await prepare(f);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(blob); $("#preview").src = previewUrl;
+    $("#previewBtns").classList.remove("hide"); $("#progress").classList.add("hide");
+    $("#retake").textContent = e.target.id === "camera" ? "Retake" : "Choose another";
+    show("#previewCard"); msg("");
+  } catch (err) { msg(err.message, "err"); }
+}
+$("#camera").onchange = picked;
+$("#gallery").onchange = picked;
+$("#retake").onclick = () => { blob = null; show("#choose"); msg(""); };
+$("#again").onclick = () => { blob = null; show("#choose"); msg(""); };
+
+// XMLHttpRequest (not fetch) for upload progress. An interrupted upload changes nothing on the
+// server (the photo is only swapped in once complete), so it can simply be sent again.
+function upload(data) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", API + SID + "/photo");
+    xhr.setRequestHeader("Content-Type", data.type || "image/jpeg");
+    xhr.setRequestHeader("X-Handoff-Token", TOKEN);
+    xhr.timeout = 90000;
+    xhr.upload.onprogress = ev => { if (ev.lengthComputable) {
+      const pc = Math.round(ev.loaded / ev.total * 100); $("#barFill").style.width = pc + "%";
+      $("#progressText").textContent = pc < 100 ? `Sending… ${pc}%` : "Almost done…"; } };
+    xhr.onload = () => {
+      let body = null; try { body = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 200 && body) resolve(body);
+      else { const e = new Error(body?.error || `Upload failed (${xhr.status}). Please try again.`); e.status = xhr.status; reject(e); }
+    };
+    xhr.onerror = () => reject(new Error("The upload was interrupted. Check your connection and tap Send again."));
+    xhr.ontimeout = () => reject(new Error("The upload took too long. Check your connection and tap Send again."));
+    xhr.send(data);
+  });
+}
+$("#send").onclick = async () => {
+  if (!blob || sending) return;
+  sending = true; msg("");
+  $("#previewBtns").classList.add("hide"); $("#progress").classList.remove("hide");
+  $("#barFill").style.width = "0"; $("#progressText").textContent = "Sending…";
+  try {
+    const s = await upload(blob);
+    state = { ...state, ...s }; renderDone(state); show("#doneCard");
+    msg("");
+  } catch (err) {
+    if (err.status === 410 || err.status === 404 || err.status === 403) { state = null; stop(err.message); return; }
+    $("#previewBtns").classList.remove("hide"); $("#progress").classList.add("hide");
+    $("#send").textContent = "Try again"; msg(err.message, "err");
+  } finally { sending = false; }
+};
+
+(async function start() {
+  if (!/^[A-Za-z0-9_-]{16}$/.test(SID) || !TOKEN) { stop("This link is not complete. Scan the QR code on the showroom screen again."); return; }
+  msg("Loading…");
+  try {
+    state = await api("");
+    renderProduct(state);
+    if (state.hasPhoto && state.status !== "pending") { renderDone(state); show("#doneCard"); } else show("#choose");
+    msg(""); follow();
+  } catch (e) {
+    if (e.status) stop(e.message);
+    else msg("Couldn't reach the showroom. Check your connection and reload this page.", "err");
+  }
+})();
+</script>
+</body>
+</html>

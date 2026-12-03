@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Room Composer</title>
+<!-- three.js for the 3D view of pieces (loaded only when a piece is switched to 3D) -->
+<script type="importmap">{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
 <style>
   :root { --bg: #f6f3ee; --panel: #fff; --ink: #2b2722; --muted: #7a7268; --line: #e4ded5; --accent: #2b2722; --chip: #f1ece5; }
   * { box-sizing: border-box; }
@@ -56,39 +60,169 @@
                     border-radius: 12px; background: #111827; }
   .planbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
   .planbar a { color: var(--ink); font-size: 12.5px; }
+  /* "View in your room": QR code for the phone upload page, bottom-right of the stage. */
+  .phone { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 12px; align-items: center; max-width: 330px;
+           background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 10px 10px;
+           box-shadow: 0 6px 24px rgba(0,0,0,.16); }
+  .phone canvas { width: 112px; height: 112px; flex: none; image-rendering: pixelated; border-radius: 6px; background: #fff; }
+  .phone .qrph { width: 112px; height: 112px; flex: none; border-radius: 6px; background: var(--chip); display: grid; place-items: center;
+                 color: var(--muted); font-size: 11.5px; text-align: center; padding: 8px; }
+  .phone b { display: block; font-size: 14px; margin-bottom: 2px; }
+  .phone .note { font-size: 12px; }
+  .phone .ok { color: #2f6b45; font-weight: 600; }
+  .phone .btn { margin-top: 8px; padding: 6px 10px; font-size: 12.5px; }
+  .phone .x { position: absolute; top: 4px; right: 6px; }
+  .phoneOpen { position: absolute; right: 12px; bottom: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); background: #fff; }
+  @media (max-width: 700px) { .phone, .phoneOpen { display: none !important; } }   /* already on a phone */
+  /* Meeting room tab: a floor plan with chairs dropped onto its chair symbols. */
+  .meetbox, .meetcard, .meetviews { display: none; }
+  body.meet .meetbox { display: block; }
+  body.meet .meetcard { display: block; }
+  body.meet .meetviews { display: flex; }
+  body.meet .stage, body.meet .roomcard { display: none; }
+  .meetviews .chip { font-weight: 600; }
+  /* Meeting room → Room photo: the room composer (upload, remove furniture, place pieces, AI picture). */
+  body.meet.meetphoto .stage { display: block; }
+  body.meet.meetphoto .roomcard { display: block; }
+  body.meet.meetphoto .roomcard.hide { display: none; }
+  body.meet.meetphoto .meetbox, body.meet.meetphoto .meetcard { display: none; }
+  .meetbox { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; position: relative; }
+  .meetbox.over { outline: 3px dashed var(--accent); outline-offset: -3px; }
+  canvas#meet { display: block; width: 100%; height: auto; touch-action: none; }
+  .chairs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .ccard { border: 1px solid var(--line); border-radius: 10px; padding: 6px; background: #fff; cursor: grab; text-align: left;
+           font: inherit; color: var(--ink); user-select: none; -webkit-user-select: none; }
+  .ccard[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .ccard img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--chip); border-radius: 6px; pointer-events: none; }
+  .ccard b { display: block; font-size: 12.5px; margin-top: 4px; line-height: 1.25; }
+  .ccard small { color: var(--muted); font-size: 11.5px; }
+  .seatlist { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+  .seatlist div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+  input.cm { width: 78px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  .meetedit { display: none; flex-direction: column; gap: 8px; }
+  body.meet.meetedit-on .meetedit { display: flex; }
+  body.meet.meetedit-on .meetbox, body.meet.meetedit-on aside { display: none; }
+  body.meet.meetedit-on .wrap { grid-template-columns: minmax(0, 1fr); }
+  .meetedit iframe { width: 100%; height: calc(100vh - 120px); min-height: 520px; border: 1px solid var(--line);
+                     border-radius: 12px; background: #111827; }
+  .seatlist .tot { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 2px; font-weight: 600; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="left">
     <div class="tabs" id="roomTabs"></div>
+    <div class="tabs meetviews" id="meetViews"></div>
     <div class="stage">
       <canvas id="stage" width="1536" height="1024"></canvas>
-      <div class="hint">Click to select · drag to move · scroll to resize</div>
+      <div class="hint" id="stageHint">Click to select · drag to move · scroll to resize</div>
+      <div class="phone hide" id="phone" aria-live="polite">
+        <canvas id="qr" width="112" height="112" aria-label="QR code for the phone upload page" role="img"></canvas>
+        <div class="qrph hide" id="qrPh"></div>
+        <div>
+          <b>View in your room</b>
+          <div class="note" id="phoneMsg">Scan with your phone to view this furniture in your room</div>
+          <button class="btn hide" id="phoneAct" type="button"></button>
+        </div>
+        <button class="x" id="phoneClose" type="button" title="Hide" aria-label="Hide the QR code">×</button>
+      </div>
+      <button class="chip phoneOpen hide" id="phoneOpen" type="button">📱 View in your room</button>
     </div>
     <div class="planbox" id="planBox">
       <div class="planbar">
-        <span class="note">Draw your house plan in 2D, then view it in 3D. Plans are saved in this browser.</span>
+        <span class="note">Draw your <span class="planNameLc">house plan</span> in 2D, then view it in 3D. Plans are saved in this browser.</span>
         <a href="plan/" target="_blank" rel="noopener">Open in a new tab ↗</a>
       </div>
-      <iframe id="planFrame" title="House plan editor" allow="fullscreen; clipboard-write"></iframe>
+      <iframe id="planFrame" title="Plan editor" allow="fullscreen; clipboard-write"></iframe>
+    </div>
+    <div class="meetbox" id="meetBox">
+      <canvas id="meet" width="1280" height="853" aria-label="Meeting room floor plan"></canvas>
+      <div class="hint" id="meetHint">Drag a chair onto any chair in the plan</div>
+      <button class="chip hide" id="seatsClearPlan" type="button"
+              style="position:absolute;top:12px;right:12px;background:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25)">Remove all chairs</button>
+    </div>
+    <div class="meetedit" id="meetEdit">
+      <div class="planbar">
+        <button class="chip" id="backToChairs" type="button">← Back to chairs</button>
+        <span class="note">Your meeting room in the <span class="planName">House plan</span> editor. Changes here are saved in this browser (<span class="planName">House plan</span> tab).</span>
+      </div>
+      <iframe id="meetFrame" title="Meeting room in the plan editor" allow="fullscreen; clipboard-write"></iframe>
     </div>
   </div>
   <aside>
-    <div class="card">
+    <div class="card meetcard">
+      <h1>Meeting room</h1>
+      <div class="sub">Upload a floor plan, then drag a chair onto any chair in it. Every matching chair is filled.</div>
+      <h2 style="margin-top:14px">Chairs</h2>
+      <div class="chairs" id="chairCards"></div>
+      <div class="note" style="margin-top:6px">On a touch screen: tap a chair, then tap a chair in the plan.</div>
+      <h2>Meeting table</h2>
+      <div class="chairs" id="tableCards"></div>
+      <div class="note" style="margin-top:6px">Drop it on the table in the plan to take its size, or anywhere else for a 3 m table.</div>
+      <h2>When you drop a chair</h2>
+      <div class="chips" id="fillMode"></div>
+      <div class="row" style="justify-content:space-between;margin-top:14px">
+        <h2 style="margin:0">In the room</h2>
+        <button class="chip hide" id="seatsClearTop" type="button">Remove all chairs</button>
+      </div>
+      <div id="seatSummary" style="margin-top:8px"></div>
+      <div class="row"><button class="btn" id="meetQuote" type="button">Get a quote</button><span class="note" id="meetQuoteNote"></span></div>
+    </div>
+    <div class="card meetcard" id="seatEditor">
+      <h2 id="seatSel">Chairs</h2>
+      <div class="row" style="margin-top:0;flex-wrap:wrap">
+        <button class="chip" id="seatTurn" type="button">↻ Turn 90°</button>
+        <button class="chip" id="seatRemove" type="button">Remove</button>
+        <button class="chip" id="seatsFlip" type="button">Turn all 180°</button>
+        <button class="chip" id="seatsClear" type="button">Remove all chairs</button>
+      </div>
+      <h2>Chair size</h2>
+      <input type="range" id="seatScale" min="60" max="150" value="100" aria-label="Chair size">
+      <div class="note" id="meetMsg" role="status" style="margin-top:8px"></div>
+    </div>
+    <div class="card meetcard">
+      <h2>Floor plan</h2>
+      <div class="row" style="margin-top:0;flex-wrap:wrap">
+        <label class="chip">Upload floor plan…<input type="file" id="planUpload" accept="image/*" hidden></label>
+        <button class="chip" id="planSample" type="button">Sample plan</button>
+      </div>
+      <div class="note" style="margin-top:6px">Works best with a top-down plan where chairs are drawn as outlines (CAD style).</div>
+      <div class="row"><button class="btn ghost" id="meetDownload" type="button">Download image</button></div>
+    </div>
+    <div class="card meetcard">
+      <h2>Edit in 2D and 3D</h2>
+      <div class="note">Opens this room in the <span class="planName">House plan</span> editor: walls, table and your chairs, ready to edit, view in 3D,
+        add more furniture, create an AI render and get a quote.</div>
+      <div class="row"><label class="note" for="roomWidth">Room size</label>
+        <input type="number" id="roomWidth" min="100" max="5000" step="10" aria-label="Room width in cm" class="cm">
+        <span class="note">×</span>
+        <input type="number" id="roomDepth" min="100" max="5000" step="10" aria-label="Room depth in cm" class="cm">
+        <span class="note">cm</span></div>
+      <div class="note">Estimated from the chairs; type the sizes from your plan if you know them.</div>
+      <div class="row"><button class="btn" id="openEditor" type="button">Open in <span class="planName">House plan</span> editor</button></div>
+      <div class="note" id="editorMsg" role="status" style="margin-top:6px"></div>
+    </div>
+    <div class="card roomcard">
       <h1>Room composer</h1>
       <div class="sub">Background-free furniture. Mix pieces, colours, walls and floors.</div>
       <h2 style="margin-top:14px">Add furniture</h2>
       <div class="chips" id="cats"></div>
       <div class="row"><select id="addProduct"></select><button class="btn" id="add">Add</button></div>
       <div class="note hide" id="noProducts">No pieces of this type built yet.</div>
-      <h2>In the room</h2>
-      <div class="items" id="items"></div>
+      <div class="row" style="justify-content:space-between;margin-top:14px">
+        <h2 style="margin:0">In the room</h2>
+        <button class="chip hide" id="removeAll" type="button">Remove all</button>
+      </div>
+      <div class="items" id="items" style="margin-top:8px"></div>
       <div class="row"><button class="btn" id="quoteBtn" type="button">Get a quote</button><span class="note" id="quoteNote"></span></div>
     </div>
 
-    <div class="card" id="editor">
+    <div class="card roomcard" id="editor">
       <h2 id="selName">Selected</h2>
+      <div id="viewBox">
+        <div class="chips" id="views"></div>
+        <div class="note" id="viewNote" role="status" style="margin:6px 0 10px"></div>
+      </div>
       <div class="chips" id="looks"></div>
       <div id="materialBox">
         <h2>Material</h2>
@@ -107,10 +241,10 @@
         <button class="chip" id="resetTurn">Reset</button>
       </div>
       <div class="row"><span class="note" style="min-width:34px">Turn</span><input type="range" id="turn" min="-25" max="25" step="1"><span class="note" id="turnVal" style="min-width:34px;text-align:right">0°</span></div>
-      <div class="note">Turns the piece on the spot. Best within ±20°.</div>
+      <div class="note" id="turnNote">Turns the piece on the spot. Best within ±20°.</div>
     </div>
 
-    <div class="card">
+    <div class="card roomcard">
       <h2>Background</h2>
       <div class="chips" id="bgs"></div>
       <div class="row"><label class="chip">Upload your room…<input type="file" id="upload" accept="image/*" hidden></label></div>
@@ -120,6 +254,12 @@
           <button class="chip hide" id="showOriginal" aria-pressed="false">Show original</button>
         </div>
         <div class="note" id="clearMsg" role="status" style="margin-top:6px"></div>
+        <h2>AI room view</h2>
+        <div class="row" style="margin-top:0">
+          <button class="btn" id="blendBtn" type="button">Create AI picture</button>
+          <button class="chip hide" id="showAI" aria-pressed="false" type="button">AI picture</button>
+        </div>
+        <div class="note" id="blendMsg" role="status" style="margin-top:6px"></div>
       </div>
       <div id="roomStyle">
         <div id="wallBox">
@@ -136,14 +276,42 @@
       </div>
       <div class="row"><button class="btn ghost" id="download">Download image</button></div>
     </div>
+    <div class="card roomcard hide" id="fitCard">
+      <h2>Chairs from the floor plan</h2>
+      <div class="note" id="fitNote"></div>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="btn" id="fitStart" type="button">Show plan chairs in this photo</button>
+        <button class="btn hide" id="fitApply" type="button">Place chairs</button>
+        <button class="chip hide" id="fitTurn" type="button">↻ Turn plan</button>
+        <button class="chip hide" id="fitCancel" type="button">Cancel</button>
+      </div>
+      <label class="row note hide" id="fitTableRow"><input type="checkbox" id="fitTable" checked> Show the plan's table</label>
+      <h2>Re-furnish the original photo</h2>
+      <div class="note">AI keeps your photo as it is and swaps its chairs<span id="refurnTable"></span> for the ones you chose, exactly where the originals stand.</div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn" id="refurnBtn" type="button">Re-furnish my photo</button>
+        <button class="chip hide" id="refurnToggle" type="button"></button></div>
+      <div class="note" id="refurnMsg" role="status" style="margin-top:6px"></div>
+      <h2>Share with a client</h2>
+      <div class="note">Saves one HTML file with the pictures and the furniture list. It opens in any browser,
+        even offline; your client can look but not change anything.</div>
+      <div class="row"><button class="btn ghost" id="shareRoom" type="button">Save view-only page</button></div>
+      <div class="note" id="shareMsg" role="status" style="margin-top:6px"></div>
+    </div>
   </aside>
 </div>
 <script>
 /*RECOLOR_JS*/
 </script>
 <script>
+/*SEATS_JS*/
+</script>
+<script>
 const PRODUCTS = "__PRODUCTS__";
 const ROOMS = "__ROOMS__";
+const MEETING = "__MEETING__";
+// Which site this page is built for (pipeline/demo.py SITES): rooms = show the Living/Bedroom/Dining
+// tabs; planName = the plan editor tab's name.
+const SITE = "__SITE__";
 const CAT_NAMES = { sofa: "Sofas", chair: "Chairs", "coffee-table": "Coffee tables", bed: "Beds",
                     "dining-table": "Dining tables", "dining-chair": "Dining chairs" };
 const DEFAULT_W = { sofa: .5, chair: .22, "coffee-table": .34, bed: .5, "dining-table": .42, "dining-chair": .13 };
@@ -167,12 +335,17 @@ const imgs = {}; const getImg = async src => imgs[src] ??= await load(src);
 const byId = Object.fromEntries(PRODUCTS.map(p => [p.id, p]));
 const ofCat = c => PRODUCTS.filter(p => p.category === c);
 
+// Meeting room → Room photo: a composer scene with no room picture of its own; the visitor's photo
+// is the background (upload, remove furniture, then place chairs and tables).
+const MEET_PHOTO = { id: "meeting-room", name: "Meeting room", photoOnly: true, start: [], floors: [],
+  wallShading: null, floorShading: null, cats: ["chair", "dining-chair", "dining-table"] };
 // One scene per room, kept when switching rooms.
-const scenes = Object.fromEntries(ROOMS.map(r => [r.id, {
+const scenes = Object.fromEntries([...ROOMS, MEET_PHOTO].map(r => [r.id, {
   items: [], sel: -1, cat: r.cats.find(c => ofCat(c).length) || r.cats[0],
-  bg: BGS[0], bgImg: null, upload: null, wall: null, floor: 0, wood: null, started: false }]));
+  bg: r.photoOnly ? BGS[1] : BGS[0], bgImg: null, upload: null, wall: null, floor: 0, wood: null, started: false }]));
 let roomIdx = 0;
-const R = () => ROOMS[roomIdx];
+let meetMode = false, meetView = "plan";        // Meeting room tab: "plan" (floor plan) or "photo"
+const R = () => (meetMode && meetView === "photo" ? MEET_PHOTO : ROOMS[roomIdx]);
 const S = () => scenes[R().id];
 
 // ---------- items ----------
@@ -185,13 +358,175 @@ async function addItem(pid, pos = {}) {
 }
 async function refresh(it) {
   const p = byId[it.pid];
-  if (it.look === "custom" && p.neutral) it.canvas = SofaRecolor.render(await getImg(p.neutral), await getImg(p.shading), it.colour, { material: it.material });
+  for (const sc of Object.values(scenes)) if (sc.items.includes(it)) sc.showAI = false;   // editing: show the live scene
+  if (it.mode === "3d" && p.model) {
+    const tok = it.tok3d = (it.tok3d || 0) + 1;
+    try {
+      const finish = it.look === "custom" && p.neutral
+        ? { colour: it.colour, material: it.material, gain: p.finishGain?.[it.material] ?? 1 } : null;
+      const c = await render3D(p.model, it.yaw || 0, p.modelTint, finish, it.elev);
+      if (tok !== it.tok3d) return;                  // a newer turn is already rendering
+      it.canvas = c; it.err3d = "";
+    } catch (e) {
+      console.error(e); it.mode = "photo"; it.err3d = "Couldn't load the 3D model. Showing the photo instead.";
+      return refresh(it);
+    }
+  } else if (it.look === "custom" && p.neutral) it.canvas = SofaRecolor.render(await getImg(p.neutral), await getImg(p.shading), it.colour, { material: it.material });
   else it.canvas = await getImg((p.looks.find(l => l.id === it.look) || p.looks[0]).src);
   draw();
 }
+// Asset geometry: photos follow OBJ_W/FLOOR; 3D renders carry their own (objW, floorY, bbox).
 function rect(it) {
-  const W = stage.width, H = stage.height, w = W * it.w / OBJ_W, h = w * it.canvas.height / it.canvas.width;
-  return { x: W * it.cx - w / 2, y: H * it.floor - h * FLOOR, w, h };
+  const c = it.canvas, ow = c.objW || OBJ_W, fl = c.floorY || FLOOR;
+  const W = stage.width, H = stage.height, w = W * it.w / ow, h = w * c.height / c.width;
+  return { x: W * it.cx - w / 2, y: H * it.floor - h * fl, w, h };
+}
+
+// ---------- 3D view (Living room): the House plan's 3D models, rendered with three.js ----------
+// A 3D piece is drawn like a photo cut-out: one transparent image per angle, so moving, sizing,
+// layering and "Download image" work the same. Turning re-renders the model at the new angle.
+const MODEL_ROOMS = ["living-room", "meeting-room"];
+const can3D = p => !!p.model && MODEL_ROOMS.includes(R().id);
+const ELEV = 12;                       // camera looks down 12°, like the product photos
+let three3d = null;
+function getThree() {
+  return three3d ??= (async () => {
+    const [T, { GLTFLoader }, { RoomEnvironment }] = await Promise.all([import("three"),
+      import("three/addons/loaders/GLTFLoader.js"), import("three/addons/environments/RoomEnvironment.js")]);
+    // Output 1400x1050, rendered at 2x and scaled down (supersampling: clean edges and fine texture).
+    const RW = 1400, RH = 1050, SS = 2;
+    const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1); renderer.setSize(RW * SS, RH * SS, false);
+    renderer.outputColorSpace = T.SRGBColorSpace; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.VSMShadowMap;     // soft, blurred shadows
+    const scene = new T.Scene();
+    scene.environment = new T.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    // Daylight from the windows (front left): the main shadow on the floor and in seams/cushions.
+    const sun = new T.DirectionalLight(0xfff6ea, 1.3); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 10; sun.shadow.blurSamples = 20; sun.shadow.bias = -0.0004;
+    // Soft light from straight above: a wide, faint shadow that darkens where the piece meets the floor.
+    const sky = new T.DirectionalLight(0xffffff, 0.45); sky.castShadow = true;
+    sky.shadow.mapSize.set(1024, 1024); sky.shadow.radius = 24; sky.shadow.blurSamples = 24; sky.shadow.bias = -0.0004;
+    scene.add(sun, sun.target, sky, sky.target);
+    const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({ opacity: 0.34 }));  // shadows only
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+    const pivot = new T.Group(); scene.add(pivot);
+    return { T, renderer, scene, sun, sky, ground, pivot, loader: new GLTFLoader(), models: {}, RW, RH, SS,
+             aniso: renderer.capabilities.getMaxAnisotropy() };
+  })();
+}
+async function loadModel(url, tint) {
+  const t = await getThree(), T = t.T;
+  return t.models[url] ??= t.loader.loadAsync(url).then(g => {
+    const obj = g.scene;
+    obj.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = o.receiveShadow = true;            // self-shadowing gives seams and cushions depth
+      if (tint) o.material.color.multiply(new T.Color(...tint));   // match the product photo (see MODEL_TINT)
+      o.userData.orig = o.material;
+      for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap"]) if (o.material[k]) o.material[k].anisotropy = t.aniso;
+    });
+    const box = new T.Box3().setFromObject(obj), size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
+    obj.position.set(-c.x, -box.min.y, -c.z);             // footprint centred on the turning axis, on the floor
+    const root = new T.Group(); root.add(obj); return { root, size };
+  }).catch(e => { delete t.models[url]; throw e; });
+}
+// Custom colour and material in 3D. The model's texture becomes grey "detail" (folds, seams, grain,
+// mean 0.5 in linear light) multiplied by the chosen colour; each material is a set of physical
+// surface settings (sheen for velvet/chenille, clear coat for leather) so it reacts to the light.
+// No woven/looped pattern: the AI models' texture layouts are uneven, so a tiled pattern would warp.
+// specular: base reflectivity. Fabric reflects little; a full-strength white reflection washed out
+// colours on surfaces seen at a shallow angle (sofa seats) and made the same colour read browner on
+// sofas than on chairs. Leather gets its shine from the clear coat.
+const FINISH_3D = {
+  plain:    { roughness: 0.80, specular: 0.30, sheen: 0.30, sheenRoughness: 0.60, sheenLift: 0.15 },
+  linen:    { roughness: 0.95, specular: 0.20, sheen: 0.15, sheenRoughness: 0.80, sheenLift: 0.10 },
+  chenille: { roughness: 0.90, specular: 0.25, sheen: 0.60, sheenRoughness: 0.45, sheenLift: 0.20 },
+  boucle:   { roughness: 1.00, specular: 0.20, sheen: 0.20, sheenRoughness: 0.90, sheenLift: 0.05, detail: 1.2 },
+  velvet:   { roughness: 0.85, specular: 0.20, sheen: 1.00, sheenRoughness: 0.30, sheenLift: 0.15, detail: 0.8 },
+  leather:  { roughness: 0.45, specular: 0.40, sheen: 0.00, clearcoat: 0.30, clearcoatRoughness: 0.45, detail: 0.7 },
+};
+const COLOUR_GAIN_3D = 0.59;
+function greyDetail(T, map, aniso) {
+  const img = map.image, w = img.width, h = img.height;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, w, h), p = d.data, L = new Float32Array(w * h);
+  const lin = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const srgb = v => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+  let sum = 0, n = 0;
+  for (let i = 0; i < w * h; i++) {
+    const l = 0.2126 * lin(p[i * 4] / 255) + 0.7152 * lin(p[i * 4 + 1] / 255) + 0.0722 * lin(p[i * 4 + 2] / 255);
+    L[i] = l; if (l > 0.005) { sum += l; n++; }       // skip unused (black) parts of the texture
+  }
+  const mean = sum / Math.max(n, 1);
+  for (let i = 0; i < w * h; i++) {
+    const g = Math.round(255 * srgb(Math.min(1, 0.5 * L[i] / mean)));
+    p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = g; p[i * 4 + 3] = 255;
+  }
+  x.putImageData(d, 0, 0);
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.flipY = map.flipY; t.anisotropy = aniso;
+  return t;
+}
+function applyFinish(t, root, finish) {
+  const T = t.T;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    if (!finish) { o.material = o.userData.orig; return; }
+    const orig = o.userData.orig, f = FINISH_3D[finish.material] || FINISH_3D.plain;
+    if (!o.userData.grey && orig.map) o.userData.grey = greyDetail(T, orig.map, t.aniso);
+    const m = o.userData.custom ??= new T.MeshPhysicalMaterial({ map: o.userData.grey || null, normalMap: orig.normalMap || null, side: orig.side });
+    const col = new T.Color(finish.colour);               // sRGB hex → linear
+    // Same colour = same result on every piece: finish.gain (FINISH_GAIN in pipeline/demo.py) makes
+    // the piece's median colour equal the chosen colour, as the photo recolour does. Calibrated on
+    // the median, so leather gloss and velvet sheen add highlights on top instead of being averaged in.
+    m.color.copy(col).multiplyScalar((o.userData.grey ? 2 * (f.detail ?? 1) : 1) * COLOUR_GAIN_3D * (finish.gain ?? 1));
+    m.metalness = 0; m.roughness = f.roughness; m.specularIntensity = f.specular ?? 1;
+    m.sheen = f.sheen; m.sheenRoughness = f.sheenRoughness ?? 0.5;
+    m.sheenColor.copy(col).lerp(new T.Color(1, 1, 1), f.sheenLift ?? 0);
+    m.clearcoat = f.clearcoat ?? 0; m.clearcoatRoughness = f.clearcoatRoughness ?? 0;
+    o.material = m;
+  });
+}
+async function render3D(url, yaw, tint, finish = null, elev = ELEV) {   // elev: camera degrees above the floor
+  const t = await getThree(), m = await loadModel(url, tint), T = t.T, { x: sx, y: sy, z: sz } = m.size;
+  const rad = Math.hypot(sx, sz) / 2, e = elev * Math.PI / 180, dist = rad * 7, aimY = sy * 0.45;
+  const cam = new T.PerspectiveCamera(20, t.RW / t.RH, rad * 0.5, rad * 20);
+  cam.position.set(0, aimY + dist * Math.sin(e), dist * Math.cos(e)); cam.lookAt(0, aimY, 0);
+  cam.updateMatrixWorld();
+  t.sun.position.set(-rad * 1.5, rad * 4, rad * 2.5); t.sky.position.set(0, rad * 6, rad * 0.4);
+  for (const l of [t.sun, t.sky]) {
+    const sc = l.shadow.camera; sc.left = sc.bottom = -rad * 1.8; sc.right = sc.top = rad * 1.8; sc.near = 0.01; sc.far = rad * 14;
+    sc.updateProjectionMatrix();
+  }
+  t.ground.scale.set(rad * 6, rad * 6, 1);
+  applyFinish(t, m.root, finish);                        // pieces share a model, so set the finish per render
+  t.pivot.rotation.y = yaw * Math.PI / 180; t.pivot.add(m.root);
+  t.renderer.render(t.scene, cam); t.pivot.remove(m.root);
+  // Copy out at output size (the WebGL canvas is reused) and record where the piece sits in the image.
+  const c = document.createElement("canvas"); c.width = t.RW; c.height = t.RH;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high";
+  x.drawImage(t.renderer.domElement, 0, 0, t.RW, t.RH);
+  const px = v => ({ x: (v.x + 1) / 2 * t.RW, y: (1 - v.y) / 2 * t.RH });
+  const L = px(new T.Vector3(-sx / 2, 0, 0).project(cam)), Rr = px(new T.Vector3(sx / 2, 0, 0).project(cam));
+  const O = px(new T.Vector3(0, 0, 0).project(cam));
+  c.objW = (Rr.x - L.x) / t.RW;                          // front width = the piece's "Size", at every angle
+  c.floorY = O.y / t.RH;                                 // where the turning axis meets the floor
+  const d = x.getImageData(0, 0, t.RW, t.RH).data; let x0 = t.RW, y0 = t.RH, x1 = 0, y1 = 0;
+  for (let yy = 0; yy < t.RH; yy += 2) for (let xx = 0; xx < t.RW; xx += 2)
+    if (d[(yy * t.RW + xx) * 4 + 3] > 90) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; }
+  c.bbox = x1 > x0 ? { x0: x0 / t.RW, y0: y0 / t.RH, x1: x1 / t.RW, y1: y1 / t.RH } : null;
+  return c;
+}
+const queued3d = new Set();                              // at most one re-render per piece per frame
+function queue3D(it) {
+  if (queued3d.has(it)) return;
+  queued3d.add(it); requestAnimationFrame(() => { queued3d.delete(it); refresh(it); });
+}
+async function setView(it, mode) {
+  if ((it.mode || "photo") === mode) return;
+  it.mode = mode; if (mode === "3d") { it.yaw ??= 0; it.loading3d = true; renderUI(); }
+  await refresh(it); it.loading3d = false; renderUI();
 }
 
 // ---------- drawing (turn = card standing on the floor, spun about a vertical axis) ----------
@@ -211,7 +546,7 @@ function atWidth(src, w) {
 }
 function drawItem(it) {
   const r = rect(it);
-  if (!it.turn) {
+  if (!it.turn || it.mode === "3d") {
     ctx.save(); if (it.flip) { ctx.translate(2 * (r.x + r.w / 2), 0); ctx.scale(-1, 1); }
     ctx.drawImage(it.canvas, r.x, r.y, r.w, r.h); ctx.restore(); return;
   }
@@ -229,16 +564,33 @@ function drawItem(it) {
   }
 }
 function outline(it) {
+  const bb = it.canvas.bbox;           // 3D render: box around the visible piece
+  if (bb) { const r = rect(it), X = u => r.x + (it.flip ? 1 - u : u) * r.w, Y = v => r.y + v * r.h;
+    return [{ x: X(bb.x0), y: Y(bb.y0) }, { x: X(bb.x1), y: Y(bb.y0) }, { x: X(bb.x1), y: Y(bb.y1) }, { x: X(bb.x0), y: Y(bb.y1) }]; }
   const r = rect(it), ow = r.w * OBJ_W, t = r.y + r.h * 0.04, b = r.y + r.h * (FLOOR + 0.01);
   return [[-ow / 2, t], [ow / 2, t], [ow / 2, b], [-ow / 2, b]].map(([u, y]) => project(it, u, y));
 }
 function draw() {
   const W = stage.width, H = stage.height, s = S();
+  // AI picture (made from this stage, so same size): shown instead of the editable scene.
+  if (s.bg.id === "upload" && s.showAI && s.ai) { ctx.drawImage(s.ai, 0, 0, W, H); return; }
   const bgImg = s.bg.id === "upload" ? (s.showOriginal && s.uploadOriginal || s.upload) : s.bg.id === "room" ? s.bgImg : null;
   if (bgImg) { const k = Math.max(W / bgImg.width, H / bgImg.height);
     ctx.drawImage(bgImg, (W - bgImg.width * k) / 2, (H - bgImg.height * k) / 2, bgImg.width * k, bgImg.height * k);
   } else { ctx.fillStyle = s.bg.fill || "#f4efe7"; ctx.fillRect(0, 0, W, H); }
-  for (const it of s.items.filter(i => i.canvas).sort((a, b) => a.floor - b.floor)) drawItem(it);
+  if (R().photoOnly && s.bg.id !== "upload" && !s.items.length) {      // nothing yet: say what to do
+    ctx.save(); ctx.fillStyle = "#7a7268"; ctx.textAlign = "center";
+    ctx.font = "600 44px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.fillText("Upload a photo of your meeting room", W / 2, H / 2 - 20);
+    ctx.font = "30px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.fillText("Background → “Upload your room…”, then “Remove furniture” and add chairs", W / 2, H / 2 + 34);
+    ctx.restore();
+  }
+  // Pieces back to front; the plan's table (Meeting room photo) takes its place by its middle.
+  const layers = s.items.filter(i => i.canvas).map(it => ({ y: it.floor, draw: () => drawItem(it) }));
+  if (s.fit?.placed && s.fit.showTable) for (const tb of s.fit.tables) layers.push({ y: fitPoint(s.fit, tb.cu, tb.cv).y / H, draw: () => drawTable(s.fit, tb) });
+  for (const l of layers.sort((a, b) => a.y - b.y)) l.draw();
+  if (s.fit?.aligning) drawFitOverlay(s.fit);
   const sel = s.items[s.sel];
   if (sel?.canvas) {
     const pts = outline(sel);
@@ -248,10 +600,99 @@ function draw() {
   }
 }
 
+// ---------- Meeting room photo ← floor plan: plan positions mapped onto the photo's floor ----------
+// The visitor drags 4 handles onto the floor corners (back left, back right, front right, front
+// left; the front is nearest the camera). A homography maps the plan's room rectangle (u, v in 0..1)
+// onto that quadrilateral. "Turn plan" picks which plan wall is the back wall. Sizes: pixels per cm
+// across the picture at a spot (horizontal lines are not foreshortened), heights use the same scale.
+function squareToQuad(q) {                           // unit square (0,0)(1,0)(1,1)(0,1) → q[0..3]
+  const [p0, p1, p2, p3] = q, dx1 = p1.x - p2.x, dx2 = p3.x - p2.x, dy1 = p1.y - p2.y, dy2 = p3.y - p2.y;
+  const sx = p0.x - p1.x + p2.x - p3.x, sy = p0.y - p1.y + p2.y - p3.y;
+  let g = 0, h = 0;
+  if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) { const den = dx1 * dy2 - dx2 * dy1; g = (sx * dy2 - dx2 * sy) / den; h = (dx1 * sy - sx * dy1) / den; }
+  const a = p1.x - p0.x + g * p1.x, b = p3.x - p0.x + h * p3.x, d = p1.y - p0.y + g * p1.y, e = p3.y - p0.y + h * p3.y;
+  return (u, v) => { const w = g * u + h * v + 1; return { x: (a * u + b * v + p0.x) / w, y: (d * u + e * v + p0.y) / w }; };
+}
+const fitPoint = (f, u, v) => squareToQuad(f.pts)(u, v);
+function fitScale(f, u, v) {                         // stage pixels per cm across the picture at (u, v)
+  const H = squareToQuad(f.pts), p = H(u, v), e = 0.02;
+  return Math.max(Math.abs(H(u + e, v).x - p.x) / (e * f.cmU), Math.abs(H(u, v + e).x - p.x) / (e * f.cmV));
+}
+// Plan (room box) → (u, v) of the photo floor, for plan turned k quarter turns.
+function planUV(rm, k, x, y) {
+  const a = (x - rm.x0) / (rm.x1 - rm.x0), b = (y - rm.y0) / (rm.y1 - rm.y0);
+  return [[a, b], [1 - b, a], [1 - a, 1 - b], [b, 1 - a]][k];
+}
+// How a plan chair looks in the photo: its turn (yaw: 0 = facing the camera, -90 = facing left) and the
+// camera's height angle, read from the floor at its spot. Locally the photo maps the floor like a camera
+// tilted down by E: across = x·s, toward the camera = y·s·sin E. The chair's facing direction and the one
+// at right angles to it (10 cm steps on the floor) give s, sin E and where the chair points, whatever
+// way the 4 corners were set (room seen square-on or at an angle).
+const VEC = { 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] };   // plan direction → (u, v) step
+function photoFacing(f, c) {
+  const H = squareToQuad(f.pts), [vx, vy] = VEC[c.rot], step = (a, b) => [a * 10 / f.cmU, b * 10 / f.cmV];
+  const p = H(c.u, c.v), img = ([du, dv]) => { const q = H(c.u + du, c.v + dv); return [q.x - p.x, q.y - p.y]; };
+  const [dx, dy] = img(step(vx, vy)), [px, py] = img(step(-vy, vx));
+  const s = Math.hypot(dx, px) || 1, sinE = Math.min(0.95, Math.max(0.08, Math.hypot(dy, py) / s));
+  const yaw = Math.round(Math.atan2(dx / s, dy / (s * sinE)) * 180 / Math.PI);
+  return { yaw, elev: Math.round(Math.asin(sinE) * 180 / Math.PI) };
+}
+function drawFitOverlay(f) {
+  const H = squareToQuad(f.pts), W = stage.width;
+  ctx.save(); ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,176,32,.9)"; ctx.setLineDash([]);
+  for (let i = 1; i < 4; i++) for (const [a, b] of [[[i / 4, 0], [i / 4, 1]], [[0, i / 4], [1, i / 4]]]) {
+    const p = H(...a), q = H(...b); ctx.globalAlpha = .45; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1; ctx.lineWidth = 4; ctx.beginPath(); f.pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.stroke();
+  for (const tb of f.tables) {                      // the plan's table and chairs, as a preview
+    ctx.fillStyle = "rgba(160,110,60,.55)"; ctx.beginPath();
+    tb.poly.forEach(([u, v], i) => { const p = H(u, v); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = "#ffb020"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+  for (const c of f.chairs) { const p = H(c.u, c.v); ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, 7); ctx.fill(); ctx.stroke(); }
+  const names = ["Back left", "Back right", "Front right", "Front left"];
+  ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+  f.pts.forEach((p, i) => {
+    ctx.fillStyle = "#ffb020"; ctx.beginPath(); ctx.arc(p.x, p.y, 16, 0, 7); ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
+    const ty = Math.min(stage.height - 12, Math.max(28, p.y + (i < 2 ? -26 : 44)));
+    ctx.lineWidth = 5; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeText(names[i], Math.min(W - 80, Math.max(80, p.x)), ty);
+    ctx.fillStyle = "#fff"; ctx.fillText(names[i], Math.min(W - 80, Math.max(80, p.x)), ty);
+  });
+  ctx.restore();
+}
+// The table in the photo, in perspective: the meeting table (rounded top in its finish on two dark
+// panel legs) or the plan's own table shown the same way. "Create AI picture" makes it realistic.
+function drawTable(f, tb) {
+  const H = squareToQuad(f.pts), up = ([u, v], cm) => { const p = H(u, v); return { x: p.x, y: p.y - cm * fitScale(f, u, v) }; };
+  const fin = tableFinish(tb.finish), top = tb.poly.map(c => up(c, 75)), under = tb.poly.map(c => up(c, 71.5));
+  const toward = (c, k) => [c[0] + (tb.cu - c[0]) * k, c[1] + (tb.cv - c[1]) * k];
+  const poly = (pts, fill) => { ctx.fillStyle = fill; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.fill(); };
+  ctx.save();
+  poly(tb.poly.map(c => H(...toward(c, 0.1))), "rgba(0,0,0,.2)");      // soft shadow on the floor
+  // Two panel legs across the short side, 22% in from each end, joined by a bar under the top.
+  const [c0, c1, c2, c3] = tb.corners, len01 = Math.hypot(c1[0] - c0[0], (c1[1] - c0[1]) * f.cmV / f.cmU);
+  const len12 = Math.hypot(c2[0] - c1[0], (c2[1] - c1[1]) * f.cmV / f.cmU), along01 = len01 >= len12;
+  const lerp = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+  const legs = [0.22, 0.78].map(k => along01
+    ? [lerp(lerp(c0, c1, k), lerp(c3, c2, k), 0.15), lerp(lerp(c0, c1, k), lerp(c3, c2, k), 0.85)]
+    : [lerp(lerp(c1, c2, k), lerp(c0, c3, k), 0.15), lerp(lerp(c1, c2, k), lerp(c0, c3, k), 0.85)]);
+  for (const [a, b] of legs) {
+    const A0 = up(a, 0), B0 = up(b, 0), A1 = up(a, 71), B1 = up(b, 71);
+    poly([A0, B0, B1, A1], TABLE_BASE);
+    ctx.strokeStyle = "rgba(255,255,255,.12)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(A0.x, A0.y); ctx.lineTo(A1.x, A1.y); ctx.stroke();
+  }
+  for (let i = 0; i < top.length; i++) { const j = (i + 1) % top.length; poly([top[i], top[j], under[j], under[i]], fin.edge); }
+  const ys = top.map(p => p.y), g = ctx.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys));
+  g.addColorStop(0, fin.top); g.addColorStop(1, fin.edge);
+  poly(top, fin.top); ctx.globalAlpha = 0.35; poly(top, g); ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
 // ---------- room photo: floor style, then walls, then wood tone ----------
 let composeToken = 0;
 async function composeRoom() {
   const token = ++composeToken, room = R(), s = S(), fl = room.floors[s.floor];
+  if (!fl) { draw(); return; }                       // Meeting room photo: no room picture of its own
   let img = await getImg(fl.src);
   if (s.wall && room.wallShading) img = SofaRecolor.render(img, await getImg(room.wallShading), s.wall, { sheen: 0.35 });
   if (s.wood && fl.tintable && room.floorShading) img = SofaRecolor.render(img, await getImg(room.floorShading), s.wood, { sheen: 0.6 });
@@ -265,8 +706,15 @@ function chip(text, pressed, onclick, cls = "chip") {
 }
 function renderUI() {
   const room = R(), s = S();
-  $("#roomTabs").replaceChildren(...ROOMS.map((r, i) => chip(r.name, !planMode && i === roomIdx, () => switchRoom(i), "tab")),
-                                 chip("House plan", planMode, openPlan, "tab"));
+  $("#roomTabs").replaceChildren(...(SITE.rooms ? ROOMS : []).map((r, i) => chip(r.name, !planMode && !meetMode && i === roomIdx, () => switchRoom(i), "tab")),
+                                 chip("Meeting room", meetMode, openMeeting, "tab"),
+                                 chip(SITE.planName, planMode, openPlan, "tab"));
+  $("#meetViews").replaceChildren(chip("Floor plan", meetView === "plan", () => setMeetView("plan")),
+                                  chip("Room photo", meetView === "photo", () => setMeetView("photo")));
+  document.body.classList.toggle("meetphoto", meetMode && meetView === "photo");
+  document.querySelectorAll("#bgs .chip").forEach(c => c.classList.toggle("hide", c.dataset.id === "room" && !room.floors.length));
+  if (meetMode) renderMeet();
+  renderFit();
   $("#cats").replaceChildren(...room.cats.map(c => chip(CAT_NAMES[c] || c, c === s.cat, () => { s.cat = c; renderUI(); })));
   const list = ofCat(s.cat);
   $("#addProduct").replaceChildren(...list.map(p => new Option(p.priceFrom ? `${p.name} — from ${money(p.priceFrom)}` : p.name, p.id)));
@@ -274,6 +722,8 @@ function renderUI() {
   $("#add").disabled = !list.length;
 
   $("#items").innerHTML = s.items.length ? "" : '<div class="note">Nothing yet. Add a piece above.</div>';
+  $("#removeAll").classList.toggle("hide", s.items.length < 2);
+  $("#removeAll").textContent = `Remove all (${s.items.length})`;
   s.items.forEach((it, i) => {
     const d = document.createElement("div"); d.className = "item"; d.setAttribute("aria-selected", i === s.sel);
     const pr = byId[it.pid];
@@ -288,8 +738,16 @@ function renderUI() {
   if (it) {
     const p = byId[it.pid];
     $("#selName").textContent = p.name;
-    const looks = [...(p.neutral ? [{ id: "custom", name: "Custom colour" }] : []), ...p.looks];
-    $("#looks").replaceChildren(...looks.map(l => chip(l.name, l.id === it.look, () => { it.look = l.id; renderUI(); refresh(it); })));
+    const is3D = it.mode === "3d", show3D = can3D(p);
+    $("#viewBox").classList.toggle("hide", !show3D && !it.err3d);
+    $("#views").replaceChildren(...(show3D ? [chip("Photo", !is3D, () => setView(it, "photo")), chip("3D", is3D, () => setView(it, "3d"))] : []));
+    $("#viewNote").textContent = it.err3d || (it.loading3d ? "Loading the 3D model…"
+      : is3D ? "Use Turn below to spin it to any angle. Colour and material work in 3D too." : "Switch to 3D to turn the piece to any angle.");
+    // 3D: the model's own finish ("Original", = the first photographed look) or a custom colour/material.
+    const looks = is3D ? [{ id: p.looks[0].id, name: "Original" }, ...(p.neutral ? [{ id: "custom", name: "Custom colour" }] : [])]
+                       : [...(p.neutral ? [{ id: "custom", name: "Custom colour" }] : []), ...p.looks];
+    const lookOn = l => l.id === it.look || (is3D && l.id === p.looks[0].id && it.look !== "custom");
+    $("#looks").replaceChildren(...looks.map(l => chip(l.name, lookOn(l), () => { it.look = l.id; renderUI(); refresh(it); })));
     // Material applies to the recolourable version; picking one switches to it.
     $("#materialBox").classList.toggle("hide", !p.neutral);
     $("#materials").replaceChildren(...Object.entries(SofaRecolor.MATERIALS).map(([id, m]) =>
@@ -299,10 +757,15 @@ function renderUI() {
     document.querySelectorAll("#swatches .sw").forEach(b => b.setAttribute("aria-pressed", b.dataset.c === it.colour));
     $("#size").value = Math.round(it.w * 100);
     $("#mirror").setAttribute("aria-pressed", it.flip);
-    $("#turn").value = it.turn; $("#turnVal").textContent = `${it.turn}°`;
+    const lim = is3D ? 180 : 25, ang = is3D ? it.yaw : it.turn;
+    $("#turn").min = -lim; $("#turn").max = lim; $("#turn").value = ang; $("#turnVal").textContent = `${ang}°`;
+    $("#turnNote").textContent = is3D ? "Spins the 3D model to any angle." : "Turns the piece on the spot. Best within ±20°.";
   }
 
   document.querySelectorAll("#bgs .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.id === s.bg.id));
+  const onAI = s.bg.id === "upload" && s.showAI && s.ai;
+  $("#stageHint").textContent = !onAI ? "Click to select · drag to move · scroll to resize"
+    : s.aiKind === "refurnish" ? "Re-furnished photo · “Show editable view” to place pieces" : "AI picture · click to go back to editing";
   const up = s.bg.id === "upload" && s.upload;
   $("#clearBox").classList.toggle("hide", !up);
   if (up) {
@@ -311,6 +774,13 @@ function renderUI() {
     $("#showOriginal").classList.toggle("hide", !s.cleared);
     $("#showOriginal").setAttribute("aria-pressed", !!s.showOriginal);
     $("#clearMsg").textContent = s.clearMsg || "Clears the furniture from your photo with AI so you can place new pieces.";
+    $("#blendBtn").textContent = blending ? "Creating AI picture…" : s.ai ? "Create again" : "Create AI picture";
+    $("#blendBtn").disabled = blending || clearing || !s.items.length;
+    $("#showAI").classList.toggle("hide", !s.ai);
+    $("#showAI").setAttribute("aria-pressed", !!s.showAI);
+    $("#blendMsg").textContent = s.blendMsg || (s.items.length
+      ? "Blends the pieces into your photo with AI: shadows, light and colour matched to your room."
+      : "Add a piece first, then create the AI picture.");
   }
   const styled = s.bg.id === "room";
   $("#roomStyle").classList.toggle("hide", !styled);
@@ -322,12 +792,14 @@ function renderUI() {
     $("#woodBox").classList.toggle("hide", !(room.floors[s.floor].tintable && room.floorShading));
     document.querySelectorAll("#woods .sw").forEach(b => b.setAttribute("aria-pressed", (b.dataset.c || null) === s.wood));
   }
+  syncHandoff();
 }
 
 // ---------- House plan tab: openPlan3D, served at /showroom/plan/ ----------
 let planMode = false;
 function openPlan() {
   planMode = true; document.body.classList.add("plan");
+  meetMode = false; document.body.classList.remove("meet", "meetedit-on");
   const f = $("#planFrame");
   if (!f.src) {                         // load the editor on first open only
     if (location.protocol === "file:") f.srcdoc = '<p style="font:14px sans-serif;color:#ddd;padding:24px">' +
@@ -339,6 +811,7 @@ function openPlan() {
 
 async function switchRoom(i) {
   planMode = false; document.body.classList.remove("plan");
+  meetMode = false; document.body.classList.remove("meet", "meetedit-on");
   roomIdx = i; const room = R(), s = S();
   renderUI(); await composeRoom();
   if (!s.started) {           // first visit: lay out the room's starting furniture
@@ -360,17 +833,30 @@ for (const c of PRESETS) { const b = chip("", false, () => setColour(c), "sw"); 
 let pending; $("#picker").oninput = e => { clearTimeout(pending); pending = setTimeout(() => setColour(e.target.value), 30); };
 $("#add").onclick = () => $("#addProduct").value && addItem($("#addProduct").value,
   { cx: .5, floor: .92, w: DEFAULT_W[byId[$("#addProduct").value].category] || .3 });
-$("#size").oninput = e => { const it = current(); if (it) { it.w = e.target.value / 100; draw(); } };
+// Remove every piece from this room in one click. In the Meeting room photo it also stops the chairs
+// following the floor plan (until "Show plan chairs in this photo" again).
+$("#removeAll").onclick = () => {
+  const s = S(); s.items = []; s.sel = -1; s.showAI = false;
+  if (s.fit) { s.fit.placed = false; s.fit.aligning = false; }
+  renderUI(); draw();
+};
+$("#size").oninput =e => { const it = current(); if (it) { it.w = e.target.value / 100; S().showAI = false; draw(); } };
 $("#mirror").onclick = () => { const it = current(); if (it) { it.flip = !it.flip; renderUI(); draw(); } };
-$("#turn").oninput = e => { const it = current(); if (!it) return; it.turn = +e.target.value; $("#turnVal").textContent = `${it.turn}°`; draw(); };
-$("#resetTurn").onclick = () => { const it = current(); if (it) { it.flip = false; it.turn = 0; renderUI(); draw(); } };
+$("#turn").oninput = e => { const it = current(); if (!it) return; const v = +e.target.value; $("#turnVal").textContent = `${v}°`;
+  if (it.mode === "3d") { it.yaw = v; queue3D(it); } else { it.turn = v; draw(); } };
+$("#resetTurn").onclick = () => { const it = current(); if (!it) return; it.flip = false;
+  if (it.mode === "3d") { it.yaw = 0; renderUI(); refresh(it); } else { it.turn = 0; renderUI(); draw(); } };
 for (const bg of BGS) {
   const b = chip(bg.name, false, async () => { S().bg = bg; if (bg.id === "room") await composeRoom(); renderUI(); draw(); });
   b.dataset.id = bg.id; $("#bgs").append(b);
 }
 $("#upload").onchange = async e => { const f = e.target.files[0]; if (!f) return; e.target.value = "";
-  const s = S(); s.upload = await load(URL.createObjectURL(f)); s.bg = { id: "upload" };
-  s.uploadOriginal = null; s.cleared = false; s.showOriginal = false; s.clearMsg = ""; renderUI(); draw(); };
+  setUpload(S(), await load(URL.createObjectURL(f))); renderUI(); draw(); };
+function setUpload(s, img, fromPhone = null) {
+  s.upload = img; s.bg = { id: "upload" }; s.uploadOriginal = null; s.cleared = false; s.showOriginal = false;
+  s.clearMsg = ""; s.ai = null; s.showAI = false; s.blendMsg = ""; s.refurnMsg = ""; s.fromPhone = fromPhone;
+  s.aiKind = null; s.refurnImg = null;
+}
 
 // ---------- remove furniture from an uploaded room (server: /showroom/api/clear-room) ----------
 let clearing = false;
@@ -390,7 +876,8 @@ async function clearRoom() {
     const out = await load(URL.createObjectURL(await r.blob()));
     const o = document.createElement("canvas"); o.width = c.width; o.height = c.height;   // back to the photo's shape
     o.getContext("2d").drawImage(out, 0, 0, o.width, o.height);
-    s.uploadOriginal = src; s.upload = o; s.cleared = true; s.showOriginal = false;
+    s.uploadOriginal = src; s.upload = o; s.cleared = true; s.showOriginal = false; s.ai = null; s.showAI = false; s.blendMsg = "";
+    s.aiKind = null;                                   // a re-furnished photo stays in s.refurnImg
     s.clearMsg = "Done. Add furniture from the panel above. AI can change small details; try again if needed.";
   } catch (err) {
     s.clearMsg = err.message || "Couldn't reach the server. Please try again.";
@@ -398,18 +885,237 @@ async function clearRoom() {
 }
 $("#clearRoom").onclick = clearRoom;
 
+// ---------- AI room view: the stage (room photo + placed pieces) made photorealistic (api/blend) ----------
+let blending = false;
+async function blendRoom() {
+  const s = S(); if (!s.upload || blending || !s.items.length) return;
+  const k = s.sel; s.sel = -1; s.showAI = false; draw();               // no selection outline in the picture
+  const blob = await new Promise(r => stage.toBlob(r, "image/jpeg", 0.92));
+  s.sel = k; draw();
+  const phone = s.fromPhone && ho.s?.id === s.fromPhone;              // tell the phone what is happening
+  blending = true; s.blendMsg = "Creating the AI picture… this takes about 10–20 seconds."; renderUI();
+  if (phone) handoffStatus("processing");
+  try {
+    if (location.protocol === "file:") throw new Error("The AI picture works on the website version of this page.");
+    const r = await fetch("api/blend", { method: "POST", body: blob,
+      headers: { "Content-Type": "image/jpeg", "X-Image-Width": stage.width, "X-Image-Height": stage.height } });
+    if (!r.ok) { let m; try { m = (await r.json()).error; } catch {} throw new Error(m || `Something went wrong (${r.status}). Please try again.`); }
+    s.ai = await load(URL.createObjectURL(await r.blob())); s.showAI = true; s.aiKind = "blend";
+    s.blendMsg = "Done. Click the picture or “AI picture” to go back to editing. AI can change small details; create again if needed.";
+    if (phone) handoffStatus("completed");
+  } catch (err) {
+    s.blendMsg = err.message || "Couldn't reach the server. Please try again.";
+    if (phone) handoffStatus("uploaded");
+  } finally { blending = false; renderUI(); draw(); }
+}
+$("#blendBtn").onclick = blendRoom;
+$("#showAI").onclick = () => { const s = S(); s.showAI = !s.showAI; renderUI(); draw(); };
+
+// ---------- "View in your room": QR code → phone upload page (m/), photo comes back here ----------
+// Server: api/handoff (server/room_handoff.py). The session follows the selected piece and its
+// finish; the QR code stays the same while it does. This page holds the desktop key (reads the
+// status, fetches the photo); the QR code carries the phone token (can only upload). The page
+// waits for the photo with a long poll (one open request, answered when something changes).
+const ho = { s: null, key: "", url: "", sig: "", busy: false, err: "", expired: false, hidden: false,
+             applied: 0, polling: false, timer: 0, qrFor: "" };
+const PHONE_OK = location.protocol !== "file:";
+function finishOf(it) {
+  const p = byId[it.pid];
+  if (it.look === "custom" && p.neutral) return { colour: it.colour.toLowerCase(), material: it.material || "plain" };
+  if (it.look && it.look !== p.looks[0].id) return { look: it.look };
+  return null;
+}
+function phoneSelection() {
+  const it = !planMode && !meetMode && current(); if (!it || !PHONE_OK) return null;
+  const p = byId[it.pid]; if (!p.productId) return null;
+  return { productId: p.productId, finish: finishOf(it), room: R().id };
+}
+async function handoffApi(path, opts = {}) {
+  const r = await fetch("api/handoff" + path, { cache: "no-store", ...opts,
+    headers: { "Content-Type": "application/json", ...(ho.key ? { "X-Handoff-Token": ho.key } : {}) },
+    body: opts.body && JSON.stringify(opts.body) });
+  let b = null; try { b = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error(b?.error || `Something went wrong (${r.status}).`); e.status = r.status; throw e; }
+  return b;
+}
+const gone = e => [403, 404, 410].includes(e.status);
+function syncHandoff() {
+  const sel = phoneSelection(); renderPhone(sel);
+  if (!sel || ho.hidden || ho.expired) return;
+  const sig = JSON.stringify(sel);
+  if (sig === ho.sig) return;
+  clearTimeout(ho.timer); ho.timer = setTimeout(() => pushSelection(sel, sig), 400);   // colour picker: wait for a pause
+}
+async function pushSelection(sel, sig) {
+  if (ho.busy) { ho.timer = setTimeout(() => pushSelection(sel, sig), 300); return; }
+  ho.busy = true; ho.sig = sig;
+  try {
+    if (ho.s) ho.s = { ...ho.s, ...await handoffApi(`/${ho.s.id}/product`, { method: "POST", body: sel }) };
+    else {
+      ho.key = ""; const s = await handoffApi("", { method: "POST", body: sel });
+      ho.s = s; ho.key = s.desktopKey; ho.applied = 0;
+      ho.url = new URL(`m/#s=${s.id}&t=${s.phoneToken}`, location.href).href;
+      followHandoff();
+    }
+    ho.err = "";
+  } catch (e) {
+    if (gone(e)) ho.expired = true;
+    else if (e.status !== 409) { ho.err = e.message; ho.sig = ""; }   // 409: AI picture running; keeps the old piece
+  } finally { ho.busy = false; renderPhone(phoneSelection()); }
+}
+async function followHandoff() {
+  if (ho.polling) return; ho.polling = true;
+  while (ho.s && !ho.expired) {
+    const id = ho.s.id;
+    try {
+      const s = await handoffApi(`/${id}?since=${ho.s.rev}`);
+      if (ho.s?.id !== id) continue;
+      ho.s = { ...ho.s, ...s };
+      if (s.photoVersion > ho.applied) await receivePhoto();
+      renderPhone(phoneSelection());
+    } catch (e) {
+      if (gone(e)) { ho.expired = true; renderPhone(phoneSelection()); break; }
+      await new Promise(r => setTimeout(r, 5000));                  // offline or server restart: retry
+    }
+  }
+  ho.polling = false;
+}
+async function receivePhoto() {
+  const sess = ho.s, v = sess.photoVersion;
+  const r = await fetch(`api/handoff/${sess.id}/photo`, { cache: "no-store", headers: { "X-Handoff-Token": ho.key } });
+  if (!r.ok) throw Object.assign(new Error("Couldn't load the photo."), { status: r.status });
+  const img = await load(URL.createObjectURL(await r.blob()));
+  ho.applied = v;
+  // Show it in the room the code was made for, with the piece (and finish) the customer chose.
+  const ri = ROOMS.findIndex(rm => rm.id === sess.room);
+  if (planMode || meetMode || (ri >= 0 && ri !== roomIdx)) await switchRoom(ri >= 0 ? ri : roomIdx);
+  const s = S(), p = PRODUCTS.find(p => p.productId === sess.product?.productId);
+  setUpload(s, img, sess.id);
+  s.clearMsg = "Room photo received from your phone. Remove the furniture in it first if you like.";
+  if (p) {
+    const f = sess.finish, look = f?.colour ? { look: "custom", colour: f.colour, material: f.material } : f?.look ? { look: f.look } : {};
+    let i = s.items.findIndex(it => it.pid === p.id && JSON.stringify(finishOf(it)) === JSON.stringify(f || null));
+    if (i < 0) { await addItem(p.id, { cx: .5, floor: .9, ...look }); i = s.items.length - 1; }
+    s.sel = i;
+  }
+  renderUI(); draw();
+}
+function handoffStatus(status) {
+  if (!ho.s || ho.expired) return;
+  const id = ho.s.id; ho.s = { ...ho.s, status }; renderPhone(phoneSelection());     // card updates at once
+  handoffApi(`/${id}/status`, { method: "POST", body: { status } }).catch(() => {});  // tells the phone; informational only
+}
+// QR code: qrcode-generator (MIT), loaded on first use.
+let qrLib = null;
+function getQR() {
+  return qrLib ??= new Promise((res, rej) => {
+    const sc = document.createElement("script"); sc.src = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js";
+    sc.onload = () => res(window.qrcode); sc.onerror = () => { qrLib = null; rej(new Error("Couldn't load the QR code.")); };
+    document.head.append(sc);
+  });
+}
+async function drawQR(url) {
+  const qrcode = await getQR(), q = qrcode(0, "M"); q.addData(url); q.make();
+  const n = q.getModuleCount(), quiet = 3, cell = Math.max(2, Math.floor(224 / (n + 2 * quiet)));
+  const c = $("#qr"); c.width = c.height = (n + 2 * quiet) * cell;    // drawn at 2x for sharp printing/zoom
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "#111";
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + quiet) * cell, (r + quiet) * cell, cell, cell);
+  ho.qrFor = url;
+}
+function renderPhone(sel) {
+  const on = !!sel;
+  $("#phone").classList.toggle("hide", !on || ho.hidden);
+  $("#phoneOpen").classList.toggle("hide", !on || !ho.hidden);
+  if (!on || ho.hidden) return;
+  const live = ho.s && !ho.expired, got = live && ho.s.photoVersion > 0, s = S();
+  if (live && ho.qrFor !== ho.url) drawQR(ho.url).catch(e => { ho.err = e.message; }).then(() => renderPhone(phoneSelection()));
+  const qrReady = live && ho.qrFor === ho.url && !ho.err;
+  $("#qr").classList.toggle("hide", !qrReady);
+  $("#qrPh").classList.toggle("hide", qrReady);
+  $("#qrPh").textContent = ho.expired ? "Code expired" : ho.err ? "No code" : "Making your code…";
+  const m = $("#phoneMsg"); m.className = "note";
+  if (ho.err) m.textContent = ho.err;
+  else if (ho.expired) m.textContent = "This code has expired. Make a new one to send a photo from your phone.";
+  else if (got && s.fromPhone === ho.s.id) {
+    m.className = "note ok";
+    m.textContent = ho.s.status === "processing" ? "Creating the AI picture…" : ho.s.status === "completed"
+      ? "✓ AI picture ready. Scan again to send another photo." : "✓ Photo received from your phone. Scan again to send another.";
+  } else m.textContent = "Scan with your phone to view this furniture in your room";
+  // One action: make a new code, retry, or start the AI picture once the phone photo is here.
+  const act = $("#phoneAct"), aiReady = got && s.fromPhone === ho.s.id && s.bg.id === "upload" && !s.ai;
+  act.classList.toggle("hide", !(ho.expired || ho.err || aiReady));
+  act.textContent = ho.expired ? "New code" : ho.err ? "Try again" : "Create AI picture";
+  act.disabled = aiReady && (blending || clearing);
+}
+$("#phoneAct").onclick = () => {
+  if (ho.expired || ho.err) { Object.assign(ho, { s: null, key: "", url: "", sig: "", err: "", expired: false, qrFor: "" }); syncHandoff(); }
+  else blendRoom();
+};
+$("#phoneClose").onclick = () => { ho.hidden = true; renderPhone(phoneSelection()); };
+$("#phoneOpen").onclick = () => { ho.hidden = false; syncHandoff(); };
+
 // ---------- quote: everything placed in all rooms, opened on the quote page ----------
+// Each piece's finish goes with it: "c-<hex>-<material>" for a custom colour, "l-<look id>" for a
+// photographed fabric other than the default. Same product + same finish = one quote line.
+function finishToken(it) {
+  const p = byId[it.pid];
+  if (it.look === "custom" && p.neutral) return `c-${it.colour.slice(1).toLowerCase()}-${it.material || "plain"}`;
+  if (it.look && it.look !== p.looks[0].id) return `l-${it.look}`;
+  return "";
+}
 function quoteItems() {
   const counts = {};
-  for (const sc of Object.values(scenes)) for (const it of sc.items) if (byId[it.pid]?.productId) counts[it.pid] = (counts[it.pid] || 0) + 1;
+  // Meeting room: the chairs on the floor plan are the order; pieces in the room photo only preview
+  // them, so they count only when the plan has no chairs (no double counting).
+  for (const [id, sc] of Object.entries(scenes)) for (const it of sc.items) if (byId[it.pid]?.productId) {
+    if (id === MEET_PHOTO.id && meet.seats.length) continue;
+    const key = it.pid + ":" + finishToken(it); counts[key] = (counts[key] || 0) + 1;
+  }
+  for (const st of meet.seats) if (byId[st.pid]?.productId) counts[st.pid + ":"] = (counts[st.pid + ":"] || 0) + 1;
   return counts;
 }
-$("#quoteBtn").onclick = () => {
-  const counts = quoteItems(), ids = Object.keys(counts);
-  if (!ids.length) { $("#quoteNote").textContent = "Add some furniture first."; return; }
-  const items = ids.map(id => `${encodeURIComponent(id)}:${counts[id]}`).join(",");
-  window.open(`quote/#items=${items}&from=composer`, "_blank", "noopener");
-};
+// Picture of a piece as it looks in the room (its colour/material/fabric, photo or 3D view):
+// cropped to the visible piece, at most 320 px.
+function quoteThumb(it) {
+  const src = it.canvas; if (!src) return null;
+  const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(src, 0, 0);
+  const d = x.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y += 3) for (let i = 0; i < w; i += 3)
+    if (d[(y * w + i) * 4 + 3] > 120) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, k = Math.min(1, 320 / Math.max(cw, ch));
+  const t = document.createElement("canvas"); t.width = Math.round(cw * k); t.height = Math.round(ch * k);
+  const tx = t.getContext("2d"); tx.imageSmoothingQuality = "high";
+  if (it.flip) { tx.translate(t.width, 0); tx.scale(-1, 1); }
+  tx.drawImage(c, x0, y0, cw, ch, 0, 0, t.width, t.height);
+  return t.toDataURL("image/webp", 0.85);           // browsers without WebP encoding return PNG
+}
+// The pictures go to the quote page through this browser's storage (too big for the link), under a
+// one-off token in the link. Only the latest quote's pictures are kept. Nothing is uploaded.
+function saveQuoteThumbs() {
+  const thumbs = {};
+  for (const sc of Object.values(scenes)) for (const it of sc.items) {
+    const key = it.pid + ":" + finishToken(it);
+    if (byId[it.pid]?.productId && !thumbs[key]) { try { const t = quoteThumb(it); if (t) thumbs[key] = t; } catch {} }
+  }
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith("quoteThumbs:")) localStorage.removeItem(k);
+    const token = Math.random().toString(36).slice(2, 10);
+    localStorage.setItem("quoteThumbs:" + token, JSON.stringify(thumbs));
+    return token;
+  } catch { return ""; }                             // storage blocked/full: quote page uses store photos
+}
+function openQuote(note) {
+  const counts = quoteItems(), keys = Object.keys(counts);
+  if (!keys.length) { note.textContent = "Add some furniture first."; return; }
+  // #items=<id>:<qty>[:<finish>],…  (finish tokens are [a-z0-9-] only)
+  const items = keys.map(k => { const [id, fin] = k.split(":"); return `${encodeURIComponent(id)}:${counts[k]}${fin ? ":" + fin : ""}`; }).join(",");
+  const t = saveQuoteThumbs();
+  window.open(`quote/#items=${items}&from=composer${t ? "&t=" + t : ""}`, "_blank", "noopener");
+}
+$("#quoteBtn").onclick = () => openQuote($("#quoteNote"));
 $("#showOriginal").onclick = () => { const s = S(); s.showOriginal = !s.showOriginal; renderUI(); draw(); };
 const swatchRow = (host, list, key) => list.forEach(([c, name]) => {
   const b = chip("", false, () => { S()[key] = c; renderUI(); composeRoom(); }, "sw"); b.title = name;
@@ -429,22 +1135,689 @@ function hit(pt) {
 }
 let drag = null;
 stage.addEventListener("pointerdown", e => {
+  // A re-furnished photo stays until "Show editable view"; other AI pictures: first click goes back to editing.
+  if (S().showAI && S().ai && S().aiKind === "refurnish") return;
+  if (S().showAI) { S().showAI = false; renderUI(); draw(); return; }
+  if (fitPointerDown(e, toStage(e))) return;                               // aligning the plan to the photo
   const pt = toStage(e), i = hit(pt), s = S(); s.sel = i; renderUI(); draw();
   if (i < 0) return; const it = s.items[i];
   drag = { pt, cx: it.cx, floor: it.floor }; stage.setPointerCapture(e.pointerId); stage.style.cursor = "grabbing";
 });
 stage.addEventListener("pointermove", e => {
   const pt = toStage(e);
+  if (fitPointerMove(pt)) return;
   if (!drag) { stage.style.cursor = hit(pt) >= 0 ? "grab" : "default"; return; }
   const it = current(); it.cx = drag.cx + (pt.x - drag.pt.x) / stage.width; it.floor = drag.floor + (pt.y - drag.pt.y) / stage.height; draw();
 });
-stage.addEventListener("pointerup", () => { drag = null; stage.style.cursor = "default"; });
+stage.addEventListener("pointerup", () => { drag = null; fitDrag = -1; stage.style.cursor = "default"; });
 stage.addEventListener("wheel", e => { const it = current(); if (!it) return; e.preventDefault();
   it.w = Math.min(1, Math.max(0.05, it.w * (e.deltaY < 0 ? 1.05 : 0.95))); $("#size").value = Math.round(it.w * 100); draw(); }, { passive: false });
 $("#download").onclick = () => { const s = S(), k = s.sel; s.sel = -1; draw();
   const a = document.createElement("a"); a.download = `${R().id}.png`; a.href = stage.toDataURL("image/png"); a.click(); s.sel = k; draw(); };
 
-switchRoom(0);
+// ---------- Meeting room: a floor plan; a chair dropped on a chair symbol fills every matching one ----------
+// Chair symbols are found in the browser (seats.js). Seats are kept in plan pixels (the canvas is
+// the plan's size). Each chair is drawn from above: its 3D model rendered straight down, or, with no
+// model (or offline), a simple top-view outline in the chair's colour.
+const meetCv = $("#meet"), mctx = meetCv.getContext("2d");
+const CHAIR_CATS = ["chair", "dining-chair"];
+const chairs = PRODUCTS.filter(p => CHAIR_CATS.includes(p.category));
+const meet = { plan: null, model: null, seats: [], sel: -1, armed: null, fillAll: true, scale: 1, msg: "", sample: true };
+const PLAN_MAX = 1600;
+
+async function setPlan(img, sample) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, PLAN_MAX / Math.max(w, h));
+  meetCv.width = Math.round(w * k); meetCv.height = Math.round(h * k);
+  const c = document.createElement("canvas"); c.width = meetCv.width; c.height = meetCv.height;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0, c.width, c.height);
+  meet.plan = c; meet.sample = sample; meet.seats = []; meet.sel = -1; meet.sizeTyped = false; meet.table = null; meet.tableSel = false;
+  document.body.classList.remove("meetedit-on");
+  meet.model = SeatFinder.analyse(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+  meet.msg = sample ? "This is a sample plan. Upload your own, or drag a chair onto one of its chairs."
+                    : "Plan loaded. Drag a chair onto any chair in the plan.";
+  renderUI(); drawMeet();
+}
+async function openMeeting() {
+  meetMode = true; document.body.classList.add("meet");
+  planMode = false; document.body.classList.remove("plan");
+  if (!meet.plan && MEETING.sample) await setPlan(await load(MEETING.sample), true);
+  renderUI(); drawMeet(); if (meetView === "photo") draw();
+}
+function setMeetView(v) {
+  meetView = v; document.body.classList.remove("meetedit-on");
+  if (S().sel >= S().items.length) S().sel = -1;
+  renderUI(); if (v === "photo") draw(); else drawMeet();
+  // Back in the photo after changing the plan: chairs follow the plan, in the same alignment.
+  const f = S().fit;
+  if (v === "photo" && f?.placed && !f.aligning) {
+    const before = f.sig; buildFit(f);
+    if (f.sig !== before) placeFromPlan();
+  }
+}
+
+// Chair seen from above, front facing down; c.fw / c.fd = the chair's width / depth as a share of the image.
+const topViews = {}, topReady = {}, drawnReady = {};
+function topView(p) { return topViews[p.id] ??= (p.model && location.protocol !== "file:" ? renderTop(p) : Promise.reject())
+  .catch(() => drawnTop(p)).then(c => { topReady[p.id] = c; drawMeet(); return c; }); }
+async function renderTop(p) {
+  const t = await getThree(), m = await loadModel(p.model, p.modelTint), T = t.T, { x: sx, y: sy, z: sz } = m.size;
+  const half = Math.max(sx, sz) / 2 * 1.15, asp = t.RW / t.RH;
+  const cam = new T.OrthographicCamera(-half * asp, half * asp, half, -half, 0.01, sy * 4 + 10);
+  cam.position.set(0, sy * 2 + 1, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
+  const rad = Math.hypot(sx, sz) / 2;
+  t.sun.position.set(-rad * 1.2, rad * 5, -rad * 1.2); t.sky.position.set(0, rad * 6, 0.01);
+  for (const l of [t.sun, t.sky]) {
+    const sc = l.shadow.camera; sc.left = sc.bottom = -rad * 1.8; sc.right = sc.top = rad * 1.8; sc.near = 0.01; sc.far = rad * 14;
+    sc.updateProjectionMatrix();
+  }
+  t.ground.scale.set(rad * 6, rad * 6, 1);
+  applyFinish(t, m.root, null);
+  t.pivot.rotation.y = 0; t.pivot.add(m.root); t.renderer.render(t.scene, cam); t.pivot.remove(m.root);
+  const src = t.renderer.domElement, side = src.height, S = 512;     // the square in the middle of the render
+  const c = document.createElement("canvas"); c.width = c.height = S;
+  const x = c.getContext("2d"); x.imageSmoothingQuality = "high";
+  x.drawImage(src, (src.width - side) / 2, 0, side, side, 0, 0, S, S);
+  c.fw = sx / (2 * half); c.fd = sz / (2 * half);
+  return c;
+}
+async function drawnTop(p) {
+  let col = "#8a7a68";                              // the chair's colour: average of its photo
+  try {
+    const im = await getImg(p.looks[0].src), k = 48, c = document.createElement("canvas"); c.width = c.height = k;
+    const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0, k, k);
+    const d = x.getImageData(0, 0, k, k).data; let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    if (n) col = `rgb(${r / n | 0},${g / n | 0},${b / n | 0})`;
+  } catch {}
+  const S = 256, c = document.createElement("canvas"); c.width = c.height = S;
+  const x = c.getContext("2d"); x.fillStyle = col; x.strokeStyle = "rgba(0,0,0,.45)"; x.lineWidth = 4;
+  const rr = (X, Y, W, H, R) => { x.beginPath(); x.roundRect(X, Y, W, H, R); x.fill(); x.stroke(); };
+  rr(48, 34, 160, 52, 24);                          // back
+  rr(36, 70, 30, 120, 14); rr(190, 70, 30, 120, 14); // arms
+  rr(62, 78, 132, 138, 22);                         // seat
+  c.fw = 0.78; c.fd = 0.78;
+  return c;
+}
+
+// ---------- Meeting table: designed here (not a catalogue product: no price, "on request") ----------
+// One table per room: a rounded-end top in a wood or colour finish on two panel legs. On the plan it
+// is a box in plan pixels (meet.table); dropped on the plan's own table it takes that size.
+const TABLE_FINISHES = [
+  { id: "walnut", name: "Walnut", top: "#6b4a33", edge: "#4a3223" },
+  { id: "oak", name: "Natural oak", top: "#c49a6c", edge: "#977250" },
+  { id: "white", name: "White", top: "#eceae5", edge: "#c9c6bf" },
+  { id: "black", name: "Black", top: "#34312e", edge: "#1e1c1b" }];
+const tableFinish = id => TABLE_FINISHES.find(f => f.id === id) || TABLE_FINISHES[0];
+const TABLE_BASE = "#2b2b2b";
+const inBox = (b, p, pad = 0) => p.x >= b.x0 - pad && p.x <= b.x1 + pad && p.y >= b.y0 - pad && p.y <= b.y1 + pad;
+// Rounded rectangle as points (clockwise), corner radius r; n points per corner.
+function roundRectPts(b, r, n = 6) {
+  r = Math.min(r, (b.x1 - b.x0) / 2, (b.y1 - b.y0) / 2);
+  const cs = [[b.x1 - r, b.y0 + r, -90], [b.x1 - r, b.y1 - r, 0], [b.x0 + r, b.y1 - r, 90], [b.x0 + r, b.y0 + r, 180]], out = [];
+  for (const [cx, cy, a0] of cs) for (let i = 0; i <= n; i++) {
+    const a = (a0 + 90 * i / n) * Math.PI / 180; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+  }
+  return out;
+}
+const tableRadius = b => 0.3 * Math.min(b.x1 - b.x0, b.y1 - b.y0);
+function planPxPerCm() {                             // plan pixels per cm, across and down (room size boxes)
+  const rm = roomBox(), wIn = Math.max(50, (+$("#roomWidth").value || 600) - WALL_CM), dIn = Math.max(50, (+$("#roomDepth").value || 400) - WALL_CM);
+  return { sx: (rm.x1 - rm.x0) / wIn, sy: (rm.y1 - rm.y0) / dIn, wIn, dIn };
+}
+function tableCm(b) { const { sx, sy } = planPxPerCm(); return { w: (b.x1 - b.x0) / sx, d: (b.y1 - b.y0) / sy }; }
+function drawMeetTable() {
+  const b = meet.table; if (!b) return;
+  const f = tableFinish(b.finish), pts = roundRectPts(b, tableRadius(b), 10);
+  const path = () => { mctx.beginPath(); pts.forEach(([x, y], i) => i ? mctx.lineTo(x, y) : mctx.moveTo(x, y)); mctx.closePath(); };
+  mctx.save(); path(); mctx.fillStyle = f.top; mctx.fill(); mctx.clip();
+  mctx.strokeStyle = "rgba(255,255,255,.10)"; mctx.lineWidth = 2;               // a little wood grain
+  const long = b.x1 - b.x0 >= b.y1 - b.y0;
+  for (let i = 1; i < 9; i++) { mctx.beginPath();
+    if (long) { const y = b.y0 + (b.y1 - b.y0) * i / 9; mctx.moveTo(b.x0, y); mctx.bezierCurveTo(b.x0 + (b.x1 - b.x0) * .3, y + 3, b.x0 + (b.x1 - b.x0) * .7, y - 3, b.x1, y); }
+    else { const x = b.x0 + (b.x1 - b.x0) * i / 9; mctx.moveTo(x, b.y0); mctx.bezierCurveTo(x + 3, b.y0 + (b.y1 - b.y0) * .3, x - 3, b.y0 + (b.y1 - b.y0) * .7, x, b.y1); }
+    mctx.stroke(); }
+  mctx.restore(); mctx.save(); path(); mctx.lineWidth = 3; mctx.strokeStyle = f.edge; mctx.stroke();
+  if (meet.tableSel) { mctx.setLineDash([8, 6]); mctx.lineWidth = 2.5; mctx.strokeStyle = "#ffb020"; mctx.strokeRect(b.x0 - 5, b.y0 - 5, b.x1 - b.x0 + 10, b.y1 - b.y0 + 10); }
+  mctx.restore();
+}
+function placeTable(fid, pt) {
+  if (!meet.plan) return;
+  const fin = tableFinish(fid);
+  if (meet.table && inBox(meet.table, pt, 6)) { meet.table.finish = fin.id; meet.msg = `Meeting table is now ${fin.name}.`; }
+  else {
+    const det = SeatFinder.tables(meet.model, roomBox(), meet.seats).find(b => inBox(b, pt, 10));
+    if (det) { meet.table = { ...det, finish: fin.id }; meet.msg = `${fin.name} meeting table placed on the plan's table.`; }
+    else {
+      const { sx, sy } = planPxPerCm(), w = 300 * sx, h = 110 * sy;
+      meet.table = { x0: pt.x - w / 2, y0: pt.y - h / 2, x1: pt.x + w / 2, y1: pt.y + h / 2, finish: fin.id };
+      meet.msg = `${fin.name} meeting table placed (3 × 1.1 m). Drag it to move.`;
+    }
+  }
+  meet.tableSel = true; meet.sel = -1; renderUI(); drawMeet();
+}
+// The table in 3D (three.js), for its picture: card thumbnails and the AI re-furnish reference.
+async function renderTable3D(fin, Lcm = 300, Dcm = 110) {
+  const t = await getThree(), T = t.T, w = Lcm / 200, d = Dcm / 200, r = Math.min(d * 0.6, w);
+  const top = new T.Shape();
+  top.moveTo(-w + r, -d); top.lineTo(w - r, -d); top.quadraticCurveTo(w, -d, w, -d + r); top.lineTo(w, d - r);
+  top.quadraticCurveTo(w, d, w - r, d); top.lineTo(-w + r, d); top.quadraticCurveTo(-w, d, -w, d - r); top.lineTo(-w, -d + r);
+  top.quadraticCurveTo(-w, -d, -w + r, -d);
+  const geo = new T.ExtrudeGeometry(top, { depth: 0.035, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2, curveSegments: 24 });
+  geo.rotateX(-Math.PI / 2);
+  const wood = new T.MeshStandardMaterial({ color: new T.Color(fin.top), roughness: 0.5, metalness: 0 });
+  const metal = new T.MeshStandardMaterial({ color: new T.Color(TABLE_BASE), roughness: 0.35, metalness: 0.6 });
+  const g = new T.Group(), topMesh = new T.Mesh(geo, wood); topMesh.position.y = 0.715; g.add(topMesh);
+  const legX = w - Math.min(0.45, w * 0.28);
+  for (const s of [-1, 1]) { const leg = new T.Mesh(new T.BoxGeometry(0.06, 0.71, d * 1.4), metal); leg.position.set(s * legX, 0.355, 0); g.add(leg); }
+  const bar = new T.Mesh(new T.BoxGeometry(legX * 2, 0.05, 0.05), metal); bar.position.y = 0.62; g.add(bar);
+  g.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+  const rad = Math.hypot(w, d), e = 22 * Math.PI / 180, yaw = 28 * Math.PI / 180, dist = rad * 4.2;
+  const cam = new T.PerspectiveCamera(30, t.RW / t.RH, 0.05, rad * 20);
+  cam.position.set(dist * Math.cos(e) * Math.sin(yaw), 0.4 + dist * Math.sin(e), dist * Math.cos(e) * Math.cos(yaw)); cam.lookAt(0, 0.35, 0);
+  cam.updateMatrixWorld();
+  t.sun.position.set(-rad * 1.5, rad * 4, rad * 2.5); t.sky.position.set(0, rad * 6, rad * 0.4);
+  for (const l of [t.sun, t.sky]) { const sc = l.shadow.camera; sc.left = sc.bottom = -rad * 1.8; sc.right = sc.top = rad * 1.8; sc.near = 0.01; sc.far = rad * 14; sc.updateProjectionMatrix(); }
+  t.ground.scale.set(rad * 6, rad * 6, 1);
+  t.pivot.rotation.y = 0; t.pivot.add(g); t.renderer.render(t.scene, cam); t.pivot.remove(g);
+  geo.dispose(); wood.dispose(); metal.dispose();
+  const c = document.createElement("canvas"); c.width = t.RW; c.height = t.RH;
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+  x.imageSmoothingQuality = "high"; x.drawImage(t.renderer.domElement, 0, 0, t.RW, t.RH);
+  return c;
+}
+const tableThumbs = {};
+function tableThumb(fin) {                         // card picture: 3D render, or a flat drawing offline
+  return tableThumbs[fin.id] ??= (location.protocol === "file:" ? Promise.reject() : renderTable3D(fin))
+    .then(c => { const k = 240, o = document.createElement("canvas"); o.width = k; o.height = k;
+      const x = o.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, k, k);
+      const s = Math.min(k / c.width, k / c.height) * 1.5; x.drawImage(c, (k - c.width * s) / 2, (k - c.height * s) / 2, c.width * s, c.height * s);
+      return o.toDataURL("image/jpeg", 0.85); })
+    .catch(() => { const o = document.createElement("canvas"); o.width = o.height = 240; const x = o.getContext("2d");
+      x.fillStyle = "#f1ece5"; x.fillRect(0, 0, 240, 240); x.fillStyle = fin.top; x.strokeStyle = fin.edge; x.lineWidth = 4;
+      x.beginPath(); x.roundRect(30, 80, 180, 80, 30); x.fill(); x.stroke(); return o.toDataURL("image/png"); });
+}
+
+function drawMeet() {
+  if (!meetMode) return;
+  const W = meetCv.width, H = meetCv.height;
+  if (meet.plan) mctx.drawImage(meet.plan, 0, 0); else { mctx.fillStyle = "#f4efe7"; mctx.fillRect(0, 0, W, H); }
+  drawMeetTable();
+  meet.seats.forEach((st, i) => {
+    const p = byId[st.pid];
+    if (!topReady[p.id]) topView(p);
+    // While the 3D model loads (a few seconds), show the drawn outline instead of nothing.
+    if (!topReady[p.id] && !(p.id in drawnReady)) { drawnReady[p.id] = null; drawnTop(p).then(c => { drawnReady[p.id] = c; drawMeet(); }); }
+    const tv = topReady[p.id] || drawnReady[p.id];
+    if (!tv) return;
+    const w = st.w * meet.scale, d = st.h * meet.scale, k = Math.min(w / (tv.fw * tv.width), d / (tv.fd * tv.height));
+    mctx.save(); mctx.translate(st.cx, st.cy); mctx.rotate(st.rot * Math.PI / 180);
+    mctx.drawImage(tv, -tv.width * k / 2, -tv.height * k / 2, tv.width * k, tv.height * k);
+    if (i === meet.sel) {
+      mctx.setLineDash([8, 6]); mctx.lineWidth = 2.5; mctx.strokeStyle = "#ffb020"; mctx.strokeRect(-w / 2 - 3, -d / 2 - 3, w + 6, d + 6);
+    }
+    mctx.restore();
+  });
+}
+function seatAt(pt) {
+  for (let i = meet.seats.length - 1; i >= 0; i--) {
+    const st = meet.seats[i], side = st.rot % 180 !== 0, w = (side ? st.h : st.w) * meet.scale / 2, h = (side ? st.w : st.h) * meet.scale / 2;
+    if (Math.abs(pt.x - st.cx) <= w && Math.abs(pt.y - st.cy) <= h) return i;
+  }
+  return -1;
+}
+
+function placeChair(pid, pt) {
+  const p = byId[pid]; if (!p || !meet.plan) return;
+  const hitI = seatAt(pt);
+  if (hitI >= 0) {                                  // onto a chair already placed: swap the chair
+    if (meet.fillAll) { meet.seats.forEach(st => { st.pid = pid; }); meet.msg = `All ${meet.seats.length} chairs are now ${p.name}.`; }
+    else { meet.seats[hitI].pid = pid; meet.sel = hitI; meet.msg = `Chair changed to ${p.name}.`; }
+    renderUI(); drawMeet(); return;
+  }
+  const sym = SeatFinder.pick(meet.model, pt.x, pt.y);
+  let found = sym ? SeatFinder.match(meet.model, sym) : [];
+  // Skip symbols that already have a chair on them.
+  found = found.filter(f => seatAt({ x: f.cx, y: f.cy }) < 0);
+  if (found.length && !meet.fillAll)
+    found = [found.reduce((a, b) => (Math.hypot(b.cx - pt.x, b.cy - pt.y) < Math.hypot(a.cx - pt.x, a.cy - pt.y) ? b : a))];
+  if (found.length) {
+    meet.scale = 1; $("#seatScale").value = 100;
+    for (const f of found) meet.seats.push({ pid, cx: f.cx, cy: f.cy, w: f.w, h: f.h, rot: f.rot });
+    meet.sel = -1;
+    meet.msg = found.length > 1 ? `Found ${found.length} matching chairs and filled them with ${p.name}.`
+      : `Placed ${p.name}.` + (meet.fillAll ? " No other chairs like this one were found." : "");
+  } else {                                          // no chair symbol there: one chair where it was dropped
+    const sizes = meet.seats.map(s => s.w).sort((a, b) => a - b);
+    const w = sizes.length ? sizes[sizes.length >> 1] : meetCv.width * 0.07;
+    meet.seats.push({ pid, cx: pt.x, cy: pt.y, w, h: w * 0.85, rot: 0 }); meet.sel = meet.seats.length - 1;
+    meet.msg = "No chair drawn there, so one chair was placed. Drop onto a chair in the plan to fill them all.";
+  }
+  renderUI(); drawMeet();
+}
+
+function renderMeet() {
+  $("#chairCards").replaceChildren(...chairs.map(p => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "ccard"; b.draggable = true;
+    b.setAttribute("aria-pressed", meet.armed === p.id);
+    b.title = `Drag onto a chair in the plan (or tap, then tap the plan)`;
+    b.innerHTML = `<img alt="" src="${p.looks[0].src}"><b></b><small></small>`;
+    b.querySelector("b").textContent = p.name;
+    b.querySelector("small").textContent = p.priceFrom ? money(p.priceFrom) : "";
+    b.ondragstart = e => { e.dataTransfer.setData("text/plain", p.id); e.dataTransfer.effectAllowed = "copy"; meet.armed = null; };
+    b.onclick = () => { meet.armed = meet.armed === p.id ? null : p.id; renderUI(); };
+    return b;
+  }));
+  $("#tableCards").replaceChildren(...TABLE_FINISHES.map(fin => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "ccard"; b.draggable = true;
+    const tag = "table:" + fin.id;
+    b.setAttribute("aria-pressed", meet.armed === tag);
+    b.title = "Drag onto the table in the plan (or tap, then tap the plan)";
+    b.innerHTML = `<img alt=""><b></b><small>Meeting table · price on request</small>`;
+    b.querySelector("b").textContent = fin.name;
+    tableThumb(fin).then(src => { b.querySelector("img").src = src; });
+    b.ondragstart = e => { e.dataTransfer.setData("text/plain", tag); e.dataTransfer.effectAllowed = "copy"; meet.armed = null; };
+    b.onclick = () => { meet.armed = meet.armed === tag ? null : tag; renderUI(); };
+    return b;
+  }));
+  $("#fillMode").replaceChildren(chip("Fill all matching chairs", meet.fillAll, () => { meet.fillAll = true; renderUI(); }),
+                                 chip("Just that chair", !meet.fillAll, () => { meet.fillAll = false; renderUI(); }));
+  const counts = {}; for (const st of meet.seats) counts[st.pid] = (counts[st.pid] || 0) + 1;
+  let total = 0;
+  const rows = Object.entries(counts).map(([pid, n]) => {
+    const p = byId[pid], sum = (p.priceFrom || 0) * n; total += sum;
+    const d = document.createElement("div"); d.innerHTML = "<span></span><span></span>";
+    d.children[0].textContent = `${p.name} × ${n}`; d.children[1].textContent = p.priceFrom ? money(sum) : ""; return d;
+  });
+  if (meet.table) {
+    const { w, d } = tableCm(meet.table), m = v => (v / 100).toFixed(1);
+    const r = document.createElement("div"); r.innerHTML = "<span></span><span></span>";
+    r.children[0].textContent = `Meeting table, ${tableFinish(meet.table.finish).name} · ${m(Math.max(w, d))} × ${m(Math.min(w, d))} m`;
+    r.children[1].textContent = "on request"; rows.push(r);
+  }
+  if (rows.length) {
+    const t = document.createElement("div"); t.className = "tot"; t.innerHTML = "<span></span><span></span>";
+    t.children[0].textContent = `${meet.seats.length} chair${meet.seats.length === 1 ? "" : "s"}${meet.table ? " + table" : ""}`;
+    t.children[1].textContent = total ? `from ${money(total)}` : ""; rows.push(t);
+  }
+  const box = document.createElement("div"); box.className = "seatlist";
+  if (rows.length) box.replaceChildren(...rows); else box.innerHTML = '<div class="note">No chairs yet.</div>';
+  $("#seatSummary").replaceChildren(box);
+  const st = meet.seats[meet.sel], tb = meet.tableSel && meet.table;
+  $("#seatSel").textContent = st ? `Selected: ${byId[st.pid].name}` : tb ? "Selected: Meeting table" : "Chairs";
+  $("#seatTurn").disabled = $("#seatRemove").disabled = !st && !tb;
+  $("#seatsFlip").disabled = !meet.seats.length;
+  $("#seatsClear").disabled = !meet.seats.length;
+  $("#seatsClear").textContent = meet.seats.length > 1 ? `Remove all chairs (${meet.seats.length})` : "Remove all chairs";
+  for (const id of ["#seatsClearTop", "#seatsClearPlan"]) {
+    $(id).textContent = $("#seatsClear").textContent; $(id).classList.toggle("hide", !meet.seats.length);
+  }
+  $("#seatScale").value = Math.round(meet.scale * 100);
+  $("#meetMsg").textContent = meet.msg;
+  estimateSize();
+  $("#openEditor").disabled = !meet.model;
+  $("#meetHint").textContent = meet.armed?.startsWith("table:") ? "Tap the table in the plan to place the meeting table"
+    : meet.armed ? `Tap a chair in the plan to place ${byId[meet.armed].name}`
+    : meet.seats.length ? "Click a chair to select · drag to move" : "Drag a chair onto any chair in the plan";
+}
+
+function meetPt(e) { const r = meetCv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * meetCv.width, y: (e.clientY - r.top) / r.height * meetCv.height }; }
+const meetBox = $("#meetBox");
+meetBox.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; meetBox.classList.add("over"); });
+meetBox.addEventListener("dragleave", () => meetBox.classList.remove("over"));
+meetBox.addEventListener("drop", e => {
+  e.preventDefault(); meetBox.classList.remove("over");
+  const pid = e.dataTransfer.getData("text/plain");
+  if (pid.startsWith("table:")) { placeTable(pid.slice(6), meetPt(e)); return; }
+  if (byId[pid]) { placeChair(pid, meetPt(e)); return; }
+  const f = e.dataTransfer.files?.[0];              // a plan image dropped from the desktop
+  if (f?.type.startsWith("image/")) load(URL.createObjectURL(f)).then(img => setPlan(img, false));
+});
+let mdrag = null;
+meetCv.addEventListener("pointerdown", e => {
+  const pt = meetPt(e);
+  if (meet.armed) { const a = meet.armed; meet.armed = null; a.startsWith("table:") ? placeTable(a.slice(6), pt) : placeChair(a, pt); return; }
+  meet.sel = seatAt(pt); meet.tableSel = meet.sel < 0 && !!meet.table && inBox(meet.table, pt); renderUI(); drawMeet();
+  if (meet.tableSel) mdrag = { pt, table: { ...meet.table } };
+  else if (meet.sel >= 0) { const st = meet.seats[meet.sel]; mdrag = { pt, cx: st.cx, cy: st.cy }; }
+  else return;
+  meetCv.setPointerCapture(e.pointerId); meetCv.style.cursor = "grabbing";
+});
+meetCv.addEventListener("pointermove", e => {
+  const pt = meetPt(e);
+  if (!mdrag) { meetCv.style.cursor = meet.armed ? "copy" : seatAt(pt) >= 0 || (meet.table && inBox(meet.table, pt)) ? "grab" : "default"; return; }
+  const dx = pt.x - mdrag.pt.x, dy = pt.y - mdrag.pt.y;
+  if (mdrag.table) { const b = mdrag.table; Object.assign(meet.table, { x0: b.x0 + dx, x1: b.x1 + dx, y0: b.y0 + dy, y1: b.y1 + dy }); }
+  else { const st = meet.seats[meet.sel]; st.cx = mdrag.cx + dx; st.cy = mdrag.cy + dy; }
+  drawMeet();
+});
+meetCv.addEventListener("pointerup", () => { mdrag = null; meetCv.style.cursor = "default"; });
+const turnSeat = () => {
+  if (meet.tableSel && meet.table) {                 // the table turns a quarter about its middle
+    const b = meet.table, cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, { sx, sy } = planPxPerCm();
+    const hw = (b.y1 - b.y0) / 2 / sy * sx, hh = (b.x1 - b.x0) / 2 / sx * sy;
+    Object.assign(b, { x0: cx - hw, x1: cx + hw, y0: cy - hh, y1: cy + hh }); renderUI(); drawMeet(); return;
+  }
+  const st = meet.seats[meet.sel]; if (st) { st.rot = (st.rot + 90) % 360; drawMeet(); }
+};
+const removeSeat = () => {
+  if (meet.tableSel && meet.table) { meet.table = null; meet.tableSel = false; meet.msg = ""; renderUI(); drawMeet(); return; }
+  if (meet.sel < 0) return; meet.seats.splice(meet.sel, 1); meet.sel = -1; meet.msg = ""; renderUI(); drawMeet();
+};
+$("#seatTurn").onclick = turnSeat;
+$("#seatRemove").onclick = removeSeat;
+$("#seatsFlip").onclick = () => { meet.seats.forEach(st => { st.rot = (st.rot + 180) % 360; }); drawMeet(); };
+$("#seatsClear").onclick = $("#seatsClearTop").onclick = $("#seatsClearPlan").onclick = () => {   // chairs only; the table stays (select it to remove it)
+  const n = meet.seats.length; meet.seats = []; meet.sel = -1;
+  meet.msg = n ? `Removed ${n} chair${n === 1 ? "" : "s"}.` : ""; renderUI(); drawMeet();
+};
+$("#seatScale").oninput = e => { meet.scale = e.target.value / 100; drawMeet(); };
+document.addEventListener("keydown", e => {
+  if (!meetMode || meetView !== "plan" || (meet.sel < 0 && !meet.tableSel) || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSeat(); }
+  else if (e.key === "r" || e.key === "R") turnSeat();
+});
+$("#planUpload").onchange = async e => { const f = e.target.files[0]; if (!f) return; e.target.value = "";
+  setPlan(await load(URL.createObjectURL(f)), false); };
+$("#planSample").onclick = async () => { if (MEETING.sample) setPlan(await load(MEETING.sample), true); };
+$("#planSample").classList.toggle("hide", !MEETING.sample);
+$("#meetQuote").onclick = () => openQuote($("#meetQuoteNote"));
+
+// ---------- Meeting room → House plan editor (openPlan3D, plan/): the same room as an editable project ----------
+// Walls: a rectangle around the room's empty floor area; table(s): the closed outlines in it; chairs:
+// the placed seats with their House plan catalogue ids, same spots and directions (rotation in both is
+// degrees clockwise from facing down). Scale: the room size typed in, measured like the editor does (to
+// the middle of the walls), separately across and down, as drawings are not always true to scale.
+// Estimated from chair size (~60 cm across a seat with arms) until typed.
+// The editor (home page, ?handoff=1) says "ready", then gets the project.
+const SEAT_CM = 60, WALL_CM = 15;
+const roomBox = () => SeatFinder.room(meet.model) || { x0: 0, y0: 0, x1: meetCv.width, y1: meetCv.height };
+function estimateSize() {                           // the room size boxes, until the visitor types in them
+  if (meet.sizeTyped || !meet.model) return;
+  const rm = roomBox(), ws = meet.seats.map(s => s.w).sort((a, b) => a - b);
+  const s = ws.length ? ws[ws.length >> 1] / SEAT_CM : (rm.x1 - rm.x0) / 600;     // px per cm
+  const r10 = v => Math.round(v / 10) * 10;
+  $("#roomWidth").value = r10((rm.x1 - rm.x0) / s + WALL_CM); $("#roomDepth").value = r10((rm.y1 - rm.y0) / s + WALL_CM);
+}
+$("#roomWidth").oninput = $("#roomDepth").oninput = () => { meet.sizeTyped = true; };
+function meetingProject() {
+  const m = meet.model, rm = roomBox();
+  const wcm = Math.max(100, +$("#roomWidth").value || 600), dcm = Math.max(100, +$("#roomDepth").value || 400);
+  const sx = (rm.x1 - rm.x0) / (wcm - WALL_CM), sy = (rm.y1 - rm.y0) / (dcm - WALL_CM);
+  const X = px => Math.round((px - rm.x0) / sx * 10) / 10, Y = px => Math.round((px - rm.y0) / sy * 10) / 10;
+  const W = X(rm.x1), H = Y(rm.y1), t = WALL_CM / 2;
+  const c = [[-t, -t], [W + t, -t], [W + t, H + t], [-t, H + t]];
+  const walls = c.map((p, i) => ({ id: `w${i + 1}`, start: { x: p[0], y: p[1] }, end: { x: c[(i + 1) % 4][0], y: c[(i + 1) % 4][1] },
+                                   thickness: WALL_CM, height: 270, color: "#444444" }));
+  // Doors and windows found in the plan's walls. Walls run clockwise (w1 top left→right, w2 right
+  // top→bottom, w3 bottom right→left, w4 left bottom→top), so each one's inner side is the room and
+  // flipSide false swings a door into the room. swingDirection "right" = hinge at the wall's start.
+  const doors = [], windows = [];
+  const lo = Math.min(sx, sy), hi = Math.max(sx, sy);
+  for (const o of SeatFinder.openings(m, rm, 50 * lo, 600 * hi)) {
+    const horiz = o.side === "top" || o.side === "bottom", A = horiz ? X(o.a) : Y(o.a), B = horiz ? X(o.b) : Y(o.b);
+    const span = horiz ? W + 2 * t : H + 2 * t, mid = (A + B) / 2, width = Math.round(B - A);
+    const fromStart = o.side === "top" || o.side === "right";      // wall starts at the low end of the side
+    const wallId = { top: "w1", right: "w2", bottom: "w3", left: "w4" }[o.side];
+    const position = Math.round((fromStart ? mid + t : span - t - mid) / span * 1000) / 1000;
+    if (o.kind === "window") { windows.push({ id: `win${windows.length + 1}`, wallId, position, width, height: 120, sillHeight: 90, type: "standard" }); continue; }
+    if (width > 250) continue;                                       // too wide for a door: a gap in the drawing
+    const hingeAtStart = (o.hinge === "a") === fromStart;
+    doors.push({ id: `d${doors.length + 1}`, wallId, position, width, height: 210,
+                 type: width > 130 ? "double" : "single", swingDirection: hingeAtStart ? "right" : "left", flipSide: false });
+  }
+  const furniture = [];
+  // The meeting table placed on the plan (its finish as the colour), else the plan's own table(s).
+  (meet.table ? [meet.table] : SeatFinder.tables(m, rm, meet.seats)).forEach((tb, i) => {
+    const w = (tb.x1 - tb.x0) / sx, d = (tb.y1 - tb.y0) / sy, wide = w >= d;
+    furniture.push({ id: `t${i + 1}`, catalogId: "table", position: { x: X((tb.x0 + tb.x1) / 2), y: Y((tb.y0 + tb.y1) / 2) },
+      rotation: wide ? 0 : 90, scale: { x: 1, y: 1, z: 1 }, width: Math.round(wide ? w : d), depth: Math.round(wide ? d : w), height: 75,
+      ...(tb.finish ? { color: tableFinish(tb.finish).top } : {}) });
+  });
+  meet.seats.forEach((st, i) => {
+    const p = byId[st.pid];
+    furniture.push({ id: `c${i + 1}`, catalogId: p.planId || "office_chair", position: { x: X(st.cx), y: Y(st.cy) },
+      rotation: st.rot, scale: { x: 1, y: 1, z: 1 } });
+  });
+  const now = new Date().toISOString();
+  return {
+    project: { id: `meeting-${Date.now().toString(36)}`, name: "Meeting room", createdAt: now, updatedAt: now,
+      description: "From the Meeting room tab: walls follow the plan's room outline; check the size. Chairs and table as placed.",
+      activeFloorId: "ground",
+      floors: [{ id: "ground", name: "Ground Floor", level: 0, elevation: 0, walls, doors, windows, furniture,
+                 rooms: [], stairs: [], columns: [], guides: [], measurements: [], annotations: [], textAnnotations: [], groups: [] }] },
+    labels: [{ x: W / 2, y: H / 2, name: "Meeting room", type: "office" }],
+  };
+}
+// ---------- floor plan chairs → the Meeting room photo (see "Meeting room photo ← floor plan" above) ----------
+const FIT_DEFAULT = () => [{ x: .28, y: .52 }, { x: .72, y: .52 }, { x: .98, y: .97 }, { x: .02, y: .97 }]
+  .map(p => ({ x: p.x * stage.width, y: p.y * stage.height }));
+function buildFit(f) {
+  const rm = roomBox(), k = f.k;
+  const wIn = Math.max(50, (+$("#roomWidth").value || 600) - WALL_CM), dIn = Math.max(50, (+$("#roomDepth").value || 400) - WALL_CM);
+  const sx = (rm.x1 - rm.x0) / wIn, sy = (rm.y1 - rm.y0) / dIn;          // plan pixels per cm
+  f.cmU = k % 2 ? dIn : wIn; f.cmV = k % 2 ? wIn : dIn;
+  f.chairs = meet.seats.map(st => {
+    const [u, v] = planUV(rm, k, st.cx, st.cy), across = st.w * meet.scale;
+    return { pid: st.pid, u, v, rot: (st.rot + 90 * k) % 360, cm: across / (st.rot % 180 ? sy : sx) };
+  });
+  // The meeting table placed on the plan, else the plan's own table(s) (shown plain walnut).
+  f.tables = (meet.table ? [meet.table] : SeatFinder.tables(meet.model, rm, meet.seats)).map(tb => {
+    const corners = [[tb.x0, tb.y0], [tb.x1, tb.y0], [tb.x1, tb.y1], [tb.x0, tb.y1]].map(([x, y]) => planUV(rm, k, x, y));
+    const poly = roundRectPts(tb, tableRadius(tb), 8).map(([x, y]) => planUV(rm, k, x, y));
+    const [cu, cv] = planUV(rm, k, (tb.x0 + tb.x1) / 2, (tb.y0 + tb.y1) / 2);
+    return { corners, poly, cu, cv, finish: tb.finish || "walnut" };
+  });
+  f.sig = JSON.stringify([meet.seats, meet.scale, meet.table, wIn, dIn]);
+}
+function startFit() {
+  const s = S();
+  s.fit = { pts: s.fit?.pts || FIT_DEFAULT(), k: s.fit?.k || 0, showTable: s.fit?.showTable ?? true, placed: !!s.fit?.placed };
+  buildFit(s.fit); s.fit.aligning = true; s.sel = -1; s.showAI = false;
+  renderUI(); draw();
+}
+let placingFit = false;
+async function placeFromPlan() {
+  const s = S(), f = s.fit; if (!f || placingFit) return;
+  placingFit = true; buildFit(f); f.aligning = false; f.placed = true; renderUI();
+  try {
+    // The re-furnished photo doesn't depend on placed pieces: keep it (switch back any time).
+    s.items = s.items.filter(it => !it.fromPlan); s.ai = null; s.aiKind = null; s.showAI = false;
+    const W = stage.width, H = stage.height, map = squareToQuad(f.pts);
+    for (const c of f.chairs) {
+      const p = map(c.u, c.v), { yaw, elev } = photoFacing(f, c), pr = byId[c.pid];
+      // Real width from the 3D model (metres), so chairs and table are in proportion; else the plan's symbol.
+      let cm = c.cm, model = false;
+      if (pr.model && location.protocol !== "file:") {
+        try { cm = (await loadModel(pr.model, pr.modelTint)).size.x * 100; model = true; } catch {}
+      }
+      await addItem(c.pid, { cx: p.x / W, floor: p.y / H, w: cm * fitScale(f, c.u, c.v) / W, fromPlan: true,
+                             ...(model ? { mode: "3d", yaw, elev } : {}) });
+    }
+    s.sel = -1;
+  } finally { placingFit = false; renderUI(); draw(); }
+}
+function renderFit() {
+  const room = R(), s = S(), f = s.fit, on = !!room.photoOnly;
+  $("#fitCard").classList.toggle("hide", !on);
+  if (!on) return;
+  const photo = s.bg.id === "upload" && s.upload, seats = meet.seats.length, aligning = !!f?.aligning;
+  $("#fitNote").textContent = !seats ? "Put chairs on the Floor plan first; they will show up here in the same places."
+    : !photo ? "Upload a photo of the room (Background, above). Remove its furniture first if you like."
+    : placingFit ? `Placing ${seats} chairs…`
+    : aligning ? "Drag the 4 orange corners onto the corners of the floor in your photo (the back wall at the top). "
+      + "The dots show where the chairs go. Use “Turn plan” if the room faces the other way."
+    : f?.placed ? `${f.chairs.length} chairs from the floor plan. Changes on the Floor plan show here when you come back.`
+    : `Shows the ${seats} chairs from the Floor plan in this photo, in the same places.`;
+  $("#fitStart").classList.toggle("hide", aligning);
+  $("#fitStart").textContent = f?.placed ? "Adjust corners" : "Show plan chairs in this photo";
+  $("#fitStart").disabled = !seats || !photo || placingFit;
+  for (const id of ["#fitApply", "#fitTurn", "#fitCancel"]) $(id).classList.toggle("hide", !aligning);
+  $("#fitTableRow").classList.toggle("hide", !f?.tables?.length);
+  $("#fitTable").checked = f?.showTable ?? true;
+  const pid = planChair();
+  $("#refurnTable").textContent = meet.table ? " and table" : "";
+  $("#refurnBtn").textContent = refurnishing ? "Re-furnishing…" : "Re-furnish my photo";
+  $("#refurnBtn").disabled = refurnishing || !photo || !pid || clearing || blending;
+  $("#refurnToggle").classList.toggle("hide", !s.refurnImg);
+  $("#refurnToggle").textContent = s.showAI && s.aiKind === "refurnish" ? "Show editable view" : "Show re-furnished photo";
+  $("#refurnMsg").textContent = s.refurnMsg || (!photo ? "Upload the photo of your meeting room first (with its furniture)."
+    : !pid ? "Put chairs on the Floor plan first: that chair (and the meeting table, if placed) goes into the photo."
+    : `Uses your original photo${s.cleared ? " (before Remove furniture)" : ""} with ${byId[pid].name}${meet.table ? ` and the ${tableFinish(meet.table.finish).name.toLowerCase()} meeting table` : ""}.`);
+}
+// ---------- Re-furnish the original photo (api/replace-furniture): the photo as taken, with its chairs
+// (and table) swapped for the plan's chair and meeting table, where the originals stand ----------
+let refurnishing = false;
+const planChair = () => {                           // the chair used most on the floor plan
+  const n = {}; for (const st of meet.seats) n[st.pid] = (n[st.pid] || 0) + 1;
+  return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || null;
+};
+const jpeg64 = c => c.toDataURL("image/jpeg", 0.9).split(",")[1];
+function onWhite(img, max = 768) {                  // a cut-out (transparent) picture on white, ≤ max px
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+async function refurnish() {
+  const s = S(), src = s.uploadOriginal || s.upload, pid = planChair();
+  if (!src || !pid || refurnishing) return;
+  refurnishing = true; s.refurnMsg = "Re-furnishing your photo… this takes about 15–30 seconds.";
+  s.clearMsg = ""; s.blendMsg = "";                 // older notes (e.g. a past limit message) no longer apply
+  renderUI();
+  try {
+    if (location.protocol === "file:") throw new Error("This works on the website version of this page.");
+    // The photo as the stage shows it (same crop), so the result lines up with the stage.
+    const W = stage.width, H = stage.height, c = document.createElement("canvas"); c.width = W; c.height = H;
+    const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, k = Math.max(W / iw, H / ih);
+    c.getContext("2d").drawImage(src, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k);
+    const body = { photo: jpeg64(c), chair: jpeg64(onWhite(await getImg(byId[pid].looks[0].src))) };
+    if (meet.table) { const { w, d } = tableCm(meet.table); body.table = jpeg64(onWhite(await renderTable3D(tableFinish(meet.table.finish), Math.max(w, d), Math.min(w, d)), 1024)); }
+    const r = await fetch("api/replace-furniture", { method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "X-Image-Width": W, "X-Image-Height": H } });
+    if (!r.ok) { let m; try { m = (await r.json()).error; } catch {} throw new Error(m || `Something went wrong (${r.status}). Please try again.`); }
+    s.refurnImg = s.ai = await load(URL.createObjectURL(await r.blob())); s.showAI = true; s.aiKind = "refurnish";
+    s.refurnMsg = `Done: your photo with ${byId[pid].name}${meet.table ? " and the meeting table" : ""}. `
+      + "AI can change small details; try again if needed.";
+  } catch (err) {
+    s.refurnMsg = err.message || "Couldn't reach the server. Please try again.";
+  } finally { refurnishing = false; renderUI(); draw(); }
+}
+$("#refurnBtn").onclick = refurnish;
+
+// ---------- Share with a client: one static, view-only HTML file (pictures + furniture list, no script) ----------
+const escHTML = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function jpegOf(src, max = 1800) {                  // any image/canvas → JPEG data URI, at most `max` px wide
+  const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height, k = Math.min(1, max / w);
+  const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.88);
+}
+function shareRoom() {
+  const s = S(), pictures = [];
+  // The room with the furniture as placed (no selection outline, not the AI picture).
+  if (s.bg.id === "upload" && s.upload) {
+    const sel = s.sel, showAI = s.showAI; s.sel = -1; s.showAI = false; draw();
+    pictures.push(["Your room with the new furniture", jpegOf(stage)]);
+    s.sel = sel; s.showAI = showAI; draw();
+  }
+  if (s.refurnImg) pictures.push(["Your photo, re-furnished", jpegOf(s.refurnImg)]);
+  if (s.ai && s.aiKind === "blend") pictures.push(["AI picture", jpegOf(s.ai)]);
+  if (meet.plan && meet.seats.length) {
+    const sel = meet.sel, tsel = meet.tableSel, mm = meetMode; meet.sel = -1; meet.tableSel = false; meetMode = true; drawMeet();
+    pictures.push(["Floor plan", jpegOf(meetCv)]);
+    meet.sel = sel; meet.tableSel = tsel; meetMode = mm; drawMeet();
+  }
+  if (!pictures.length) { $("#shareMsg").textContent = "Upload the room photo or place chairs on the floor plan first."; return; }
+  // Furniture: the floor plan's chairs (and table), else the pieces placed in the photo.
+  const counts = {}; for (const st of meet.seats) counts[st.pid] = (counts[st.pid] || 0) + 1;
+  if (!meet.seats.length) for (const it of s.items) counts[it.pid] = (counts[it.pid] || 0) + 1;
+  let total = 0;
+  const rows = Object.entries(counts).map(([pid, n]) => {
+    const p = byId[pid], sum = (p.priceFrom || 0) * n; total += sum;
+    return `<tr><td>${escHTML(p.name)}${p.code ? ` <small>${escHTML(p.code)}</small>` : ""}</td><td>${n}</td><td>${p.priceFrom ? money(p.priceFrom) : ""}</td><td>${p.priceFrom ? money(sum) : ""}</td></tr>`;
+  });
+  if (meet.table) {
+    const { w, d } = tableCm(meet.table), m = v => (v / 100).toFixed(1);
+    rows.push(`<tr><td>Meeting table, ${escHTML(tableFinish(meet.table.finish).name)} (${m(Math.max(w, d))} × ${m(Math.min(w, d))} m)</td><td>1</td><td>on request</td><td></td></tr>`);
+  }
+  const date = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Meeting room proposal</title>
+<style>
+  body { margin: 0; background: #f6f3ee; color: #2b2722; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 16px 48px; }
+  h1 { font-size: 24px; margin: 0 0 4px; } .sub { color: #7a7268; margin-bottom: 24px; }
+  figure { margin: 0 0 28px; background: #fff; border: 1px solid #e4ded5; border-radius: 12px; overflow: hidden; }
+  figure img { display: block; width: 100%; height: auto; } figcaption { padding: 10px 14px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e4ded5; border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid #efe9e1; } th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #7a7268; }
+  td:nth-child(n+2), th:nth-child(n+2) { text-align: right; white-space: nowrap; } small { color: #7a7268; }
+  tfoot td { font-weight: 700; border-bottom: 0; } .note { color: #7a7268; font-size: 13px; margin-top: 10px; }
+</style></head><body><main>
+<h1>Meeting room proposal</h1><div class="sub">${escHTML(date)}</div>
+${pictures.map(([cap, src]) => `<figure><img src="${src}" alt="${escHTML(cap)}"><figcaption>${escHTML(cap)}</figcaption></figure>`).join("\n")}
+${rows.length ? `<h2 style="font-size:18px">Furniture</h2>
+<table><thead><tr><th>Item</th><th>Qty</th><th>Price from</th><th>Total</th></tr></thead><tbody>${rows.join("")}</tbody>
+${total ? `<tfoot><tr><td>Total</td><td></td><td></td><td>from ${money(total)}</td></tr></tfoot>` : ""}</table>
+<div class="note">Indicative prices in INR. AI pictures are illustrations; small details may differ.</div>` : ""}
+</main></body></html>`;
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  const a = document.createElement("a"); a.href = url; a.download = "Meeting room proposal.html"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  $("#shareMsg").textContent = `Saved “Meeting room proposal.html” (${pictures.length} picture${pictures.length > 1 ? "s" : ""}). Send it to your client.`;
+}
+$("#shareRoom").onclick = shareRoom;
+$("#refurnToggle").onclick = () => {
+  const s = S(), on = s.showAI && s.aiKind === "refurnish";
+  if (on) s.showAI = false; else { s.ai = s.refurnImg; s.aiKind = "refurnish"; s.showAI = true; }
+  renderUI(); draw();
+};
+$("#fitStart").onclick = startFit;
+$("#fitApply").onclick = placeFromPlan;
+$("#fitTurn").onclick = () => { const f = S().fit; f.k = (f.k + 1) % 4; buildFit(f); draw(); };
+$("#fitCancel").onclick = () => { S().fit.aligning = false; renderUI(); draw(); };
+$("#fitTable").onchange = e => { const f = S().fit; if (f) { f.showTable = e.target.checked; draw(); } };
+let fitDrag = -1;
+function fitPointerDown(e, pt) {                    // true when the alignment handled the click
+  const f = S().fit; if (!f?.aligning) return false;
+  const k = stage.width / stage.getBoundingClientRect().width;
+  fitDrag = f.pts.findIndex(p => Math.hypot(p.x - pt.x, p.y - pt.y) < 34 * k);
+  if (fitDrag >= 0) stage.setPointerCapture(e.pointerId);
+  return true;
+}
+function fitPointerMove(pt) {
+  const f = S().fit; if (!f?.aligning || fitDrag < 0) return false;
+  f.pts[fitDrag] = { x: Math.min(stage.width, Math.max(0, pt.x)), y: Math.min(stage.height, Math.max(0, pt.y)) }; draw();
+  return true;
+}
+
+let handoffPlan = null;
+function openEditor() {
+  if (!meet.model) return;
+  if (location.protocol === "file:") { $("#editorMsg").textContent = `The ${SITE.planName} editor works on the website version of this page.`; return; }
+  if (!SeatFinder.room(meet.model)) $("#editorMsg").textContent = "Couldn't find the room's walls in this plan, so the whole image is used as the room.";
+  handoffPlan = meetingProject();
+  document.body.classList.add("meetedit-on");
+  $("#meetFrame").src = `plan/?handoff=1&t=${Date.now()}`;
+}
+window.addEventListener("message", e => {
+  if (e.source !== $("#meetFrame").contentWindow || e.origin !== location.origin) return;
+  if (e.data?.type === "openplan3d:ready" && handoffPlan) {
+    e.source.postMessage({ type: "openplan3d:open-project", ...handoffPlan }, location.origin);
+    handoffPlan = null;
+  }
+});
+$("#openEditor").onclick = openEditor;
+$("#backToChairs").onclick = () => { document.body.classList.remove("meetedit-on"); drawMeet(); };
+$("#meetDownload").onclick = () => { const k = meet.sel; meet.sel = -1; drawMeet();
+  const a = document.createElement("a"); a.download = "meeting-room.png"; a.href = meetCv.toDataURL("image/png"); a.click(); meet.sel = k; drawMeet(); };
+
+for (const el of document.querySelectorAll(".planName")) el.textContent = SITE.planName;
+for (const el of document.querySelectorAll(".planNameLc")) el.textContent = SITE.planName.toLowerCase();
+// Without the room tabs (office site) the page opens on the Meeting room.
+if (SITE.rooms) switchRoom(0);
+else openMeeting();
 </script>
 </body>
 </html>

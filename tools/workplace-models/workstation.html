@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Workstation in the style of the reference photo (workstation-linear-6.webp): wood top, green fabric
+     screen with a glass top screen behind the desk, green/white end panels, a white 3-drawer pedestal
+     per seat, glass dividers between seats. Units: metres; x = along the desk, z = depth, y = up;
+     the seat side (front) = +z.
+     Layout from the URL: ?seats=N&rows=R&left=green|glass|open&right=green|open (defaults: 1 seat, 1 row,
+     green both sides = a workstation on its own). In a row only the outer ends are green and seats are
+     separated by glass, so the Workplace plan uses four single units: single (green|green), row start
+     (green|open), row middle (glass|open), row end (glass|green). seats=3&rows=2 = the photo's 6-seat
+     cluster (two rows back to back sharing the screen).
+     tools/workplace-models/build.mjs opens it headless: window.buildGLB() returns the GLB as base64. -->
+<meta charset="utf-8">
+<script type="importmap">{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
+<script type="module">
+import * as T from "three";
+import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+
+const q = new URLSearchParams(location.search);
+const SEATS = Math.max(1, +q.get("seats") || 1), ROWS = q.get("rows") === "2" ? 2 : 1;
+const LEFT = ["green", "glass", "open"].includes(q.get("left")) ? q.get("left") : "green";
+const RIGHT = q.get("right") === "open" ? "open" : "green";
+const ENDS = [...(LEFT === "green" ? [-1] : []), ...(RIGHT === "green" ? [1] : [])];   // sides with a green panel
+
+const mat = (color, o = {}) => new T.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0, ...o });
+const WOOD = mat("#b98a5c", { roughness: 0.55, name: "wood" });
+const FABRIC = mat("#7fa43c", { roughness: 0.95, name: "fabric" });
+const WHITE = mat("#e7e6e1", { roughness: 0.5, name: "panel" });
+const METAL = mat("#d8d8d4", { roughness: 0.35, metalness: 0.4, name: "trim" });
+const DARK = mat("#5a5a58", { roughness: 0.4, metalness: 0.5, name: "handle" });
+const GLASS = mat("#cfe6e2", { roughness: 0.05, transparent: true, opacity: 0.35, name: "glass" });
+
+const SEAT = 1.2, L = SEATS * SEAT, DESK_D = 0.6, SPINE = 0.05, TOP_Y = 0.75, TOP_T = 0.025;
+// Row sides: +1 = in front of the screen (seat on +z). Two rows: one each side of a shared screen.
+const SIDES = ROWS === 2 ? [-1, 1] : [1];
+// Screen position: middle for two rows; at the back of the desk for one (whole unit centred in z).
+const SCREEN_Z = ROWS === 2 ? 0 : -(DESK_D + SPINE) / 2 + SPINE / 2;
+const deskZ = s => SCREEN_Z + s * (SPINE / 2 + DESK_D / 2);
+// Every variant has the same outer size: where there is no green panel, top and screen run out to
+// where the panel would end (so units in a row meet with no gap).
+const EXT = 0.045, XL = -(L / 2 + (LEFT === "green" ? 0 : EXT)), XR = L / 2 + (RIGHT === "green" ? 0 : EXT);
+const XW = XR - XL, XC = (XL + XR) / 2;
+const root = new T.Group(); root.name = `workstation_${SEATS * ROWS}`;
+function box(w, h, d, m, x, y, z, name) {             // y = bottom of the box
+  const b = new T.Mesh(new T.BoxGeometry(w, h, d), m); b.position.set(x, y + h / 2, z); b.name = name || m.name; root.add(b); return b;
+}
+// Screen: steel lower panel (modesty panel), green fabric screen, trim rail, glass top screen.
+box(XW, TOP_Y - TOP_T, 0.03, WHITE, XC, 0, SCREEN_Z, "screen-lower");
+box(XW, 0.32, SPINE, FABRIC, XC, TOP_Y, SCREEN_Z, "screen-fabric");
+box(XW, 0.02, SPINE + 0.01, METAL, XC, TOP_Y + 0.32, SCREEN_Z, "screen-rail");
+box(XW, 0.16, 0.012, GLASS, XC, TOP_Y + 0.34, SCREEN_Z, "screen-glass");
+// Desk tops.
+for (const s of SIDES) box(XW, TOP_T, DESK_D, WOOD, XC, TOP_Y - TOP_T, deskZ(s), "top");
+// End panels across the whole depth: white lower, green upper, trim cap.
+const zMin = Math.min(...SIDES.map(s => deskZ(s) - DESK_D / 2), SCREEN_Z - SPINE / 2);
+const zMax = Math.max(...SIDES.map(s => deskZ(s) + DESK_D / 2), SCREEN_Z + SPINE / 2);
+const END_D = zMax - zMin + 0.02, END_Z = (zMin + zMax) / 2;
+for (const e of ENDS) {
+  const x = e * (L / 2 + 0.02);
+  box(0.04, TOP_Y, END_D, WHITE, x, 0, END_Z, "end-lower");
+  box(0.04, 0.36, END_D, FABRIC, x, TOP_Y, END_Z, "end-fabric");
+  box(0.05, 0.025, END_D + 0.01, METAL, x, TOP_Y + 0.36, END_Z, "end-cap");
+}
+// Sides without a green panel: a slim white leg under the desk edge (full depth, like the panel),
+// and a glass divider on the desk if asked.
+for (const [e, kind] of [[-1, LEFT], [1, RIGHT]]) {
+  if (kind === "green") continue;
+  const edge = e < 0 ? XL : XR;
+  box(0.03, TOP_Y - TOP_T, END_D + 0.01, WHITE, edge - e * 0.015, 0, END_Z, "end-leg");
+  if (kind === "glass") for (const s of SIDES) box(0.012, 0.3, DESK_D - 0.04, GLASS, edge - e * 0.006, TOP_Y, deskZ(s) - s * 0.02, "end-glass");
+}
+// Glass dividers between neighbouring seats, on the desks.
+for (const s of SIDES) for (let k = 1; k < SEATS; k++)
+  box(0.012, 0.3, DESK_D - 0.06, GLASS, -L / 2 + k * SEAT, TOP_Y, deskZ(s) - s * 0.03, "divider");
+// Pedestals: one per seat, beside the knee space, three drawers with handles facing the seat.
+const PW = 0.4, PD = 0.5, PH = 0.62;
+for (const s of SIDES) for (let k = 0; k < SEATS; k++) {
+  const cx = -L / 2 + (k + 0.5) * SEAT, x = cx + s * (SEAT / 2 - PW / 2 - 0.04);
+  const z = SCREEN_Z + s * (SPINE / 2 + 0.03 + PD / 2);
+  box(PW, PH, PD, WHITE, x, 0.04, z, "pedestal");
+  for (const [y0, h] of [[0.06, 0.26], [0.34, 0.16], [0.52, 0.12]]) {
+    box(PW - 0.03, 0.004, 0.004, DARK, x, 0.04 + y0 + h, z + s * (PD / 2 + 0.001), "drawer-line");
+    box(0.12, 0.012, 0.02, DARK, x, 0.04 + y0 + h - 0.05, z + s * (PD / 2 + 0.01), "handle");
+  }
+}
+root.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+
+window.size = () => { const s = new T.Box3().setFromObject(root).getSize(new T.Vector3()); return { w: s.x, d: s.z, h: s.y }; };
+window.buildGLB = () => new Promise((res, rej) => new GLTFExporter().parse(root, glb => {
+  let s = ""; const b = new Uint8Array(glb); for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  res(btoa(s));
+}, rej, { binary: true }));
+// Preview render (for checking).
+window.preview = (yawDeg = 35) => {
+  const r = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(1000, 700); r.setClearColor("#ffffff");
+  r.shadowMap.enabled = true; document.body.append(r.domElement);
+  const sc = new T.Scene(); sc.add(new T.HemisphereLight("#ffffff", "#bbbbbb", 1.6));
+  const sun = new T.DirectionalLight("#ffffff", 1.6); sun.position.set(3, 6, 4); sun.castShadow = true; sc.add(sun);
+  const floor = new T.Mesh(new T.PlaneGeometry(20, 20), new T.ShadowMaterial({ opacity: 0.25 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; sc.add(floor);
+  sc.add(root);
+  const r0 = Math.max(L, 1.6), cam = new T.PerspectiveCamera(32, 1000 / 700, 0.1, 50), y = yawDeg * Math.PI / 180;
+  cam.position.set(1.45 * r0 * Math.sin(y), 0.9 + 0.55 * r0, 1.45 * r0 * Math.cos(y)); cam.lookAt(0, 0.55, 0); r.render(sc, cam);
+};
+window.ready = true;
+</script>

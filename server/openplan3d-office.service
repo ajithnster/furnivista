@@ -1,0 +1,26 @@
+[Unit]
+Description=openPlan3D workplace plan editor (medharank.com/officein/plan)
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/openplan3d-office
+ExecStart=/usr/bin/node /opt/openplan3d-office/build
+Environment=PORT=8096
+Environment=HOST=127.0.0.1
+Environment=ORIGIN=https://medharank.com
+# Don't send visitors' usage to the upstream openPlan3D project's Firebase analytics.
+Environment=PUBLIC_ENABLE_ANALYTICS=false
+# Office showroom: workplace plan templates only (none yet, so the template buttons are hidden).
+Environment=PUBLIC_TEMPLATE_SET=workplace
+# AI Render, plan import and quotes go through the /officein API (the showroomin API service).
+Environment=PUBLIC_RENDER_ENDPOINT=/officein/api/render
+Environment=PUBLIC_PLAN_IMPORT_ENDPOINT=/officein/api/plan-import
+Environment=PUBLIC_QUOTE_URL=/officein/quote/
+Environment=PUBLIC_PRODUCTS_URL=/officein/products.json
+Environment=NODE_ENV=production
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

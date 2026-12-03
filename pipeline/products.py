@@ -21,8 +21,22 @@ PLAN_IDS = {
     'amisco-asterisk-dining-table-50549-91180': 'verona_asterisk_dining_table',
     'harrison-table': 'verona_harrison_table', 'linea-dining-chair': 'verona_linea_dining_chair',
     'cove-chair-5020': 'verona_cove_dining_chair',
+    # Rockworth office chairs (openPlan3D static/models/rockworth_*.glb)
+    'rockworth-aurex': 'rockworth_aurex', 'rockworth-clutch-gt': 'rockworth_clutch_gt',
+    'rockworth-ergion': 'rockworth_ergion', 'rockworth-ergion-mid-back': 'rockworth_ergion_mid_back',
+    'rockworth-poise': 'rockworth_poise', 'rockworth-tryst': 'rockworth_tryst',
 }
 STORE = 'https://veronahomefurniture.com'
+
+# The option values the showroom picture/3D model shows. The quote starts on these (not on the
+# cheapest variant), so a 3-seat sofa in the room is quoted as a 3-seat sofa. The store data
+# doesn't link these photos to a variant, so they are set by hand from the photos.
+PICTURED = {
+    'nash-sofa': {'Size': '3 Seat Sofa'},                    # three seat cushions
+    'carmet-tufted-platform-bed': {'Size': 'Queen'},
+    'menlo-park-bed-reimagined': {'Size': 'Queen'},
+    'kava-bed-by-bdi': {'Size': 'Queen'},
+}
 
 # Showroom prices are Indian-market retail prices, not a currency conversion: a straight USD→INR
 # conversion (~₹85/$) prices these pieces far above comparable premium furniture sold in India.
@@ -38,6 +52,48 @@ def india_price(usd: float, category: str) -> int:
     inr = float(usd) * INR_PER_USD.get(category, INR_PER_USD_DEFAULT)
     step = 1000 if inr >= 10_000 else 100
     return max(step - 1, round(inr / step) * step - 1)      # ₹1,49,640 → ₹1,49,999; ₹9,520 → ₹9,499
+
+
+def rockworth_products(handles: dict) -> list[dict]:
+    """Office chairs from shop.rockworthindia.com (cache/rockworth/*.json, read from each product page's
+    schema.org data: colour variants with SKU and INR price). Prices are Rockworth's own INR prices, so
+    no conversion. Product/variant ids are the SKUs (the quote checks them against this file)."""
+    out = []
+    for f in sorted((CACHE / 'rockworth').glob('*.json')):
+        for p in json.loads(f.read_text())['products']:
+            handle = p['handle']
+            if handle not in handles:
+                continue
+            asset = handles[handle]
+            colours = [v['colour'] for v in p['variants']]
+            options = [{'name': 'Colour', 'values': colours}] if all(colours) and len(colours) > 1 else []
+            variants = [{
+                'id': v['sku'], 'title': v['colour'] or 'Standard',
+                'options': [v['colour']] if options else [],
+                'price': v['price'], 'sku': v['sku'], 'available': True,
+            } for v in p['variants']]
+            prices = [v['price'] for v in variants]
+            pictured = PICTURED_ROCKWORTH.get(handle)
+            out.append({
+                'handle': handle,
+                'productId': f"RW-{p['slug']}",
+                'code': p['variants'][0]['sku'],
+                'name': asset.get('name') or p['title'],
+                'category': asset.get('category', 'chair'),
+                'vendor': 'Rockworth',
+                'url': p['url'],
+                'image': p['variants'][0]['image'],
+                'planId': PLAN_IDS.get(handle),
+                'pictured': {'Colour': pictured} if pictured and options else {},
+                'options': options,
+                'variants': variants,
+                'priceFrom': min(prices), 'priceTo': max(prices),
+            })
+    return out
+
+
+# Colour in each Rockworth chair's showroom photo (the quote starts on it).
+PICTURED_ROCKWORTH = {'rockworth-aurex': 'Black', 'rockworth-ergion': 'Grey', 'rockworth-poise': 'Grey', 'rockworth-tryst': 'Black'}
 
 
 def build(out_dir: Path = OUT / 'showroom') -> Path:
@@ -75,10 +131,12 @@ def build(out_dir: Path = OUT / 'showroom') -> Path:
             'url': f"{STORE}/products/{handle}",
             'image': image,
             'planId': PLAN_IDS.get(handle),
+            'pictured': PICTURED.get(handle, {}),
             'options': options,
             'variants': variants,
             'priceFrom': min(prices), 'priceTo': max(prices),
         })
+    products += rockworth_products(handles)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / 'products.json'
     path.write_text(json.dumps({'currency': CURRENCY, 'store': STORE,

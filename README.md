@@ -73,6 +73,132 @@ are in the unit file. Photos are not stored. Logs: `journalctl -u showroom-api`.
 
 Update it: copy `server/clear_room.py` to `/opt/showroom-api/` and `systemctl restart showroom-api`.
 
+## Meeting room tab
+
+Upload a top-down floor plan (CAD style, light-on-dark or dark-on-light), then drag a chair from the
+panel onto any chair drawn in it: every chair symbol that looks the same is found and filled
+(`pipeline/web/seats.js`, in the browser, no server call). Dropping onto chairs already placed swaps
+them all for the new chair ("Just that chair" changes one). Chairs are drawn from above using their
+3D model (the 3D view's / House plan's `.glb`), or a simple outline in the chair's colour when there is
+no model. Placed chairs count towards **Get a quote**. Sample plan: `rooms/meeting-room/sample-plan.jpg`.
+
+**Room photo** (switch above the plan): the room composer for a photo of the meeting room: upload it,
+**Remove furniture** (same `api/clear-room`), place chairs, dining chairs and tables (photo or 3D,
+colours, turn), **Create AI picture**. Scene id `meeting-room`, no room picture of its own. The quote
+counts the floor plan's chairs; photo pieces count only when the plan has none.
+**Show plan chairs in this photo**: drag 4 handles onto the photo's floor corners (back left/right,
+front right/left); a homography maps the plan's room rectangle onto that floor ("Turn plan" picks the
+back wall). Each plan chair is placed at its spot in 3D, turned to its plan direction, at its real
+width (from its 3D model) and the photo's scale there; the plan's table is drawn as a plain wooden
+table (75 cm, not a product). Coming back from the Floor plan re-places the chairs in the same
+alignment, so plan changes show in the photo. Then **Create AI picture** makes it photorealistic.
+
+**Office chairs (Rockworth)**: /officein's chairs are six computer chairs from shop.rockworthindia.com
+(Aurex, Clutch GT, Ergion, Ergion Mid Back, Poise, Tryst) instead of the Emma and Wallace lounge chairs
+(still on /showroomin; hidden on /officein by `SITES["officein"]["hide"]` in `pipeline/demo.py` and
+`homeOnly` in openPlan3D's catalogue). The shop is Next.js/WordPress, not Shopify: product data (colour
+variants, SKU, INR price) comes from each product page's schema.org JSON and is saved in
+`cache/rockworth/chairs.json`; `pipeline products` adds them to products.json with Rockworth's own prices
+(ids `RW-<slug>`, variant ids = SKUs). Assets: catalog.json entries `rockworth-*` (main photo), built with
+`pipeline assets --only rockworth-…`. 3D models: AI-generated like the Verona pieces
+(tools/house-plan-models), Ergion turned 180°, shrunk, in openPlan3D `static/models/rockworth_*.glb`, with
+the sizes from the product pages. products.json is copied to both /var/www/officein and
+/var/www/showroomin (the shared API validates quotes against the showroomin copy).
+
+**Share with a client** (Room photo panel, `shareRoom`): **Save view-only page** downloads one static HTML
+file: the room photo with the furniture as placed, the re-furnished photo and AI picture if made, the floor
+plan with chairs, and the furniture list with indicative prices. Pictures are embedded (JPEG data URIs);
+there is no script and no control, so it opens offline and the client can only look.
+
+**Share 3D view** (Workplace plan editor, Export menu; openPlan3D `src/lib/services/viewOnlyShare.ts`):
+exports the 3D scene as an embedded GLB (helpers, text labels and ceilings left out) inside a small three.js
+viewer page (orbit, zoom, pan; no editor code), downloaded as `<plan name> - 3D view.html`. three.js comes
+from the jsDelivr CDN, so this file needs an internet connection to open.
+
+**Meeting table** (Floor plan panel): a table designed here (not a store product: "price on request",
+not in the quote): rounded-end top in Walnut / Natural oak / White / Black on two dark panel legs.
+Dropped on the plan's own table it takes that size, elsewhere 3 × 1.1 m; drag to move, Turn / Remove.
+Drawn on the plan, in the photo (in perspective) and sent to the House plan editor as a `table` in
+its colour; its card pictures and AI reference are three.js renders (`renderTable3D`).
+
+**Re-furnish my photo** (Room photo): `POST api/replace-furniture` (server/clear_room.py) with the
+original photo (before Remove furniture), the plan's most-used chair (catalogue photo) and, if
+placed, the meeting table's render. Gemini swaps each chair (and the table) where the originals
+stand; fixed prompt, same limits as the other AI features. Model: `GEMINI_REPLACE_MODEL`, default
+`gemini-3-pro-image` (Nano Banana Pro). On a 16-chair meeting room (2026-12-01) the default flash
+model returned the photo nearly unchanged; Pro swapped the table every time and all chairs in 1 of 3
+runs (the test photo mixed two kinds of chairs). It can also drop a chair or keep part of the old
+table base; trying again helps.
+
+**Open in House plan editor** (same tab) turns the room into an editable openPlan3D project and opens
+it in the editor inside the tab, so every House plan feature works on it (2D editing, 3D, AI render,
+furniture, quote). Built in the browser, no server call: walls = a rectangle around the room's empty
+floor area (`SeatFinder.room`), table = closed outlines inside it (`SeatFinder.tables`, generic
+`table` item at its size), chairs = the placed seats with their House plan catalogue ids (`planId`)
+and directions. Scale: the room size boxes (wall centre to wall centre, like the editor measures),
+estimated from the chairs (~60 cm a seat) until typed. Hand-off: the editor home loads with
+`?handoff=1`, posts `openplan3d:ready` to the page, and opens the `openplan3d:open-project` message
+it gets back (openPlan3D `src/lib/services/embeddedPlan.ts`, same origin only). Doors and windows
+come from the plan's walls (`SeatFinder.openings`): a gap in the wall band is a door (hinge = the end
+with the leaf line; swings into the room), blue lines in it a window. Non-rectangular rooms are not
+carried over yet.
+
+Live at **medharank.com/officein** (nginx block: `server/nginx-officein.conf`, after the /showroomin
+block). It shares the /showroomin API (same limits; quotes land in the same list, /showroomin/quotes/).
+Its **Workplace plan** editor is its own openPlan3D: `server/openplan3d-office.service` (127.0.0.1:8096,
+`/opt/openplan3d-office`, built with `BASE_PATH=/officein/plan BUILD_DIR=build-officein`), with
+`PUBLIC_TEMPLATE_SET=workplace`: only workplace templates (`workplaceTemplates` in openPlan3D
+`src/lib/utils/houseTemplates.ts`, empty for now, so the template buttons are hidden; /showroomin keeps
+the home templates). Plans are saved per browser and the two editors share that library (same site).
+Files: `/var/www/officein/` (`m/`, `quote/`, `models3d/`, `products.json` copied from /showroomin).
+Update the page: rebuild it and copy `out/assets/demo.html` to `/var/www/officein/index.html`.
+
+The page is built per site (`SITES` in `pipeline/demo.py`, chosen with `SHOWROOM_SITE`, default
+`officein`): **officein** shows only Meeting room and **Workplace plan** (the plan editor tab) and
+opens on the Meeting room; **showroomin** keeps the Living room / Bedroom / Dining room tabs and calls
+the editor House plan. Build /showroomin's page with `SHOWROOM_SITE=showroomin`.
+
+**Workplace plan templates** (openPlan3D `workplaceTemplates`, shown only on /officein): plans traced
+from office layout drawings, with furniture. *Open-Plan Office*:
+`tools/workplace-templates/open_plan_office.py` (walls, doors and column traced from
+a client layout drawing (kept out of git) at 2.906 cm/px; chairs from the Meeting room chair finder, saved in
+`open-plan-office-seats.json`; each workstation chair faces its own desk) writes openPlan3D
+`src/lib/utils/templates/open-plan-office.json`. A 40-seat version of the same floor (team area A 20 + team area B 16
+workstations, 2 managers, 2 visitor chairs): run it with `40` as the third argument → `open-plan-office-40.json`. Rebuild and redeploy the office editor after changes
+(`BASE_PATH=/officein/plan BUILD_DIR=build-officein npm run build`, copy to `/opt/openplan3d-office/build`,
+`systemctl restart openplan3d-office`).
+
+**Chair fill in the plan editor** (openPlan3D `swapSeats` / `trySeatSwap`, both editors): dropping or
+click-placing a chair from the catalogue onto a chair in the plan replaces every chair of that kind on
+the floor, keeping each one's spot and direction (Alt: only that chair); one undo step, with a notice.
+**Moving chairs and tables** (Workplace plan): a plain drag on a chair or table moves only that piece (any
+other selection is dropped first); Ctrl-drag or ⌘-drag moves every chair, or every table/desk/workstation,
+as one group (the selection ends on release; on a Mac the Ctrl-press right-click menu is suppressed).
+
+**Remove all chairs (N)** (top right of the 2D plan, `removeAllSeats`) turns every chair on the floor into
+a **chair spot** (catalogue `chair_spot`: hidden from the catalogue, 2D only, a dashed outline with the
+direction it faced), keeping desks and everything else. Drop a chair on any spot to fill them all (Alt:
+one). With only spots left the button reads **Clear chair spots (N)** and deletes them. One undo step each.
+
+**Workstation** (Workplace plan catalogue, Office: `workstation_single`, 129 × 68 × 125 cm): one seat in the
+style of `tools/workplace-models/workstation-linear-6.webp`: wood top, green fabric screen with glass top,
+3-drawer pedestal. In a row only the two outer ends have green side panels and seats are separated by glass,
+so there are four pieces (same outer size; the three row pieces are hidden from the catalogue and chosen
+automatically from neighbours by `assignRowPieces`): single `workstation_single` (green|green), row start
+`workstation_row_start` (green|open), middle `workstation_row_mid` (glass|open), end `workstation_row_end`
+(glass|green). Models: `tools/workplace-models/workstation.html` (three.js,
+`?left=green|glass|open&right=green|open&seats=N&rows=R`), built with
+`PLAYWRIGHT=… node tools/workplace-models/build.mjs "workstation.html?left=…&right=…" OUT.glb [preview.png]`
+into openPlan3D `static/models/workstation_*.glb`; 2D symbols `workstationIcon` in `furnitureIcons.ts`.
+Seat side is the front (+y at rotation 0).
+
+**Table fill** (`swapTables`): a table or workstation dropped on a desk/table replaces every one of that
+kind on the floor, each keeping its position, direction and footprint (Alt: only that one); one undo step.
+**Rows** (`ROW_PIECES`, `rowSnap`, `settleRowFlips` in FloorPlanCanvas): a workstation dropped or dragged
+within about half a unit of the free spot beside another snaps edge to edge and takes its direction; every
+workstation then gets its row piece (`settleRows`). The Open-Plan Office template's desks face their chairs (rotation = chair + 180°), so a
+filled workstation's open side faces its chair.
+
 ## House plan tab (live site)
 
 The showroom page's **House plan** tab embeds the openPlan3D floor-plan editor (separate repo,
@@ -121,6 +247,32 @@ and copy the file to `/var/www/showroom/products.json`.
 - Store list `/showroom/quotes/` (`pipeline/web/quotes-admin.html`) and `GET /showroom/api/quotes`:
   nginx basic auth, user `verona`, hash in `/etc/nginx/showroom-quotes.htpasswd`. Change the password:
   `printf 'NEW' | openssl passwd -apr1 -stdin` → `verona:<hash>` in that file, then `systemctl reload nginx`.
+
+## View in your room (QR code → phone photo)
+
+Selecting a piece in the room composer shows a QR code in the bottom-right of the stage. Scanning
+it opens the phone page `/showroomin/m/` (`pipeline/web/mobile.html`; no app, works in Safari and
+Chrome): it shows the piece, and the customer takes a photo or picks one from the gallery, previews
+or retakes it, and sends it (with a progress bar). The photo appears on the desktop within a
+second, in the room the code was made for, with the chosen piece and finish selected. **Create AI
+picture** (on the QR card or under Background) sends the stage to `POST /blend` (Gemini, fixed
+prompt, same limits as Remove furniture) and shows the photorealistic result; the phone shows
+"Creating…" then "Done!".
+
+- Server: `server/room_handoff.py`, routed from `clear_room.py` at `/handoff…` (endpoints in its
+  header). Session id + two secrets: the phone token (in the QR code, after `#`, so never sent to a
+  server or logged) can only upload; the desktop key (kept by the page) can only read the status
+  and fetch the photo. Status: pending → uploaded → processing → completed; expired after
+  `HANDOFF_TTL` (20 min), when the photo is deleted. Photos: JPEG/PNG/WebP ≤ 5 MB (the phone page
+  re-encodes to ≤ 2048 px JPEG, which also converts iPhone HEIC), 6 per code, in
+  `/var/lib/showroomin-api/handoff/<id>/`, served only through the API. 30 codes per IP per hour.
+- The desktop learns about the photo through a long poll (`GET /handoff/<id>?since=<rev>`, held up
+  to 25 s); no WebSocket or extra service.
+- Deploy: copy `server/clear_room.py` **and** `server/room_handoff.py` to `/opt/showroomin-api/`,
+  `pipeline/web/mobile.html` to `/var/www/showroomin/m/index.html`, the rebuilt composer to
+  `/var/www/showroomin/index.html`, then `systemctl restart showroomin-api`. No nginx change.
+- Tests: `python3 -m unittest discover -s tests -v`. Try it with a phone on the same Wi-Fi:
+  `GEMINI_API_KEY=... python3 tools/showroom_dev.py` (serves the site and API like nginx does).
 
 ## Setup
 

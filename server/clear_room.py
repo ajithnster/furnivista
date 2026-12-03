@@ -18,11 +18,20 @@
                        200 → the saved quote (number, lines with server-side prices, total). Prices and ids
                        are checked against PRODUCTS_FILE, never taken from the request. Own limit:
                        QUOTES_PER_IP_HOUR per visitor. Saved as QUOTES_DIR/<number>.json.
+    POST /replace-furniture  JSON {photo, chair, table?} (base64 images): a meeting room photo with its
+                       furniture → 200 the same photo with every chair (and the table) replaced by the
+                       chosen ones, where the originals were. Fixed prompt; same limits.
+    POST /blend        body: JPEG/PNG of the room composer's stage (a room photo with showroom pieces
+                       placed in it). 200 → the same picture made photorealistic (shadows, light,
+                       colour matched to the room); fixed prompt, same limits as the image endpoints.
     GET  /quotes       list of saved quotes (newest first)  } nginx protects these with a password
     GET  /quotes/<n>   one saved quote                       }
 
-Standard library only (like the other services on this server). Photos are processed in
-memory and never written to disk; only per-IP request counts are kept, for rate limiting.
+    /handoff…          phone → desktop room photo hand-off (QR code); see room_handoff.py.
+
+Standard library only (like the other services on this server). Photos sent for AI editing are
+processed in memory and never written to disk; only per-IP request counts are kept, for rate
+limiting. Room photos sent from a phone are kept in HANDOFF_DIR until their session expires.
 
 Environment:
     GEMINI_API_KEY   required
@@ -31,10 +40,15 @@ Environment:
     PER_DAY          default 100   requests per day for everyone combined (cost cap)
     STATE_FILE       default /var/lib/showroom-api/usage.json
     GEMINI_MODEL     default gemini-2.5-flash-image
+    GEMINI_REPLACE_MODEL  default gemini-3-pro-image   (re-furnish only)
+    HANDOFF_DIR      default <STATE_FILE dir>/handoff   phone photos, deleted when the session expires
+    HANDOFF_TTL      default 1200  seconds a QR code / phone session lives
+    HANDOFF_PER_IP_HOUR  default 30  QR codes per visitor (IP) per hour
 """
 import base64
 import json
 import os
+import sys
 import threading
 import time
 import urllib.error
@@ -47,6 +61,9 @@ PER_IP_HOUR = int(os.environ.get("PER_IP_HOUR", "5"))
 PER_DAY = int(os.environ.get("PER_DAY", "100"))
 STATE_FILE = os.environ.get("STATE_FILE", "/var/lib/showroom-api/usage.json")
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash-image")
+# Re-furnish swaps many chairs plus the table, matching two reference pictures: the flash model often
+# returned the photo unchanged (tested 2026-12-01 on a 16-chair room); Nano Banana Pro did all of it.
+REPLACE_MODEL = os.environ.get("GEMINI_REPLACE_MODEL", "gemini-3-pro-image")
 MAX_BYTES = 5 * 1024 * 1024
 PLAN_PYTHON = os.environ.get("PLAN_IMPORT_PYTHON", "/opt/showroom-api/venv/bin/python")
 PRODUCTS_FILE = os.environ.get("PRODUCTS_FILE", "/var/www/showroom/products.json")
@@ -54,6 +71,58 @@ QUOTES_DIR = os.environ.get("QUOTES_DIR", "/var/lib/showroom-api/quotes")
 QUOTES_PER_IP_HOUR = int(os.environ.get("QUOTES_PER_IP_HOUR", "10"))
 EMAIL_RE = __import__("re").compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
 PLAN_WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plan_import_worker.py")
+HANDOFF_DIR = os.environ.get("HANDOFF_DIR", os.path.join(os.path.dirname(STATE_FILE), "handoff"))
+HANDOFF_TTL = int(os.environ.get("HANDOFF_TTL", "1200"))
+HANDOFF_PER_IP_HOUR = int(os.environ.get("HANDOFF_PER_IP_HOUR", "30"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import room_handoff  # noqa: E402  (deployed next to this file)
+
+# "View in your room": the customer's room photo with the showroom piece already placed in it by the
+# room composer. The piece's design must not change (it is the product being sold), only how it sits
+# in the photo.
+BLEND_PROMPT = """\
+This is a photograph of a real room into which a piece of furniture has been placed digitally. \
+Make the whole image look like a single real photograph taken with the same camera. Add natural \
+contact shadows where the furniture meets the floor and soft shadows that match the room's light \
+direction; match the furniture's brightness, white balance, colour temperature, grain and sharpness \
+to the photo; fix any cut-out edges or halos.
+Keep the furniture exactly as it is: the same design, shape, proportions, legs, cushions, colour, \
+fabric and pattern, at the same position and size in the picture. Keep the room exactly as it is: \
+same camera position, framing and perspective, walls, floor, windows, doors and every other object. \
+Do not add, remove, move or restyle anything, and do not crop or zoom."""
+
+# Meeting room: the visitor's own photo (with its furniture) re-furnished with the chosen chair (and
+# table). Fixed text; the only choice is whether a table image is included.
+REPLACE_PROMPT = """\
+Image 1 is a photograph of a room with a table and chairs. Image 2 is a catalogue photo of a \
+chair{table_intro}.
+Replace every chair in image 1 with the chair from image 2. This means every seat of any kind and \
+colour: office chairs, armchairs, executive chairs and stools alike, even where two different kinds \
+stand side by side. Keep exactly the same number of chairs: \
+one new chair for each original chair, each exactly where the original was: same position, same \
+direction it faces, same distance from the table, at the size this chair would really have in that \
+spot. The new chairs must have exactly the design, shape, proportions, colour, upholstery and legs of \
+the chair in image 2, seen from the right angle for where each one stands. The chairs in image 1 \
+are a different model: in the result, every chair must look like the chair in image 2 (its back, \
+seat, frame and legs), not like the chairs in image 1. No part of an original chair may \
+remain.{table_rule}
+Keep everything else exactly as it is in image 1: walls, floor, ceiling, windows, doors, lights and \
+any other objects, the camera position, framing and perspective, and the lighting. Do not add \
+anything that is not in image 1: no screens, plants, art, lamps or other decoration. Add natural \
+contact shadows. This is an edit of image 1, not a new picture: do not crop, zoom or move the camera."""
+REPLACE_TABLE_INTRO = ", and image 3 is a picture of a table"
+REPLACE_TABLE_RULE = (" Replace the table in image 1 with the table from image 3: same place, length, width "
+                      "and orientation as the original table, with exactly the top shape, top colour and "
+                      "base of the table in image 3. The table in image 1 has a different top and base: "
+                      "remove it completely, including all of its legs and base, so that the only legs "
+                      "under the new table are the ones shown in image 3.")
+REPLACE_MAX_BYTES = 4 * 1024 * 1024                 # all images together, after decoding
+
+
+def replace_prompt(with_table: bool) -> str:
+    return REPLACE_PROMPT.format(table_intro=REPLACE_TABLE_INTRO if with_table else "",
+                                 table_rule=REPLACE_TABLE_RULE if with_table else "")
+
 
 PROMPT = """\
 This is a photograph of a room. Remove all furniture and movable objects from it: sofas, \
@@ -119,9 +188,11 @@ def take_slot(ip: str) -> str | None:
         ips = {k: [t for t in v if now - t < 3600] for k, v in st.get("ips", {}).items()}
         ips = {k: v for k, v in ips.items() if v}
         if st["day_count"] >= PER_DAY:
-            return "The daily limit for room clearing has been reached. Please try again tomorrow."
+            return "Today's limit for AI pictures has been reached. Please try again tomorrow."
         if len(ips.get(ip, [])) >= PER_IP_HOUR:
-            return f"You can clear up to {PER_IP_HOUR} rooms per hour. Please try again later."
+            wait = max(1, round((3600 - (now - min(ips[ip]))) / 60))
+            return (f"You've used the {PER_IP_HOUR} AI pictures allowed per hour (removing furniture, AI pictures "
+                    f"and re-furnishing share them). Please try again in {wait} minute{'s' if wait != 1 else ''}.")
         ips.setdefault(ip, []).append(now)
         st["ips"], st["day_count"] = ips, st["day_count"] + 1
         save_state(st)
@@ -143,11 +214,13 @@ def nearest_aspect(w: int, h: int) -> str:
     return min(ASPECTS, key=lambda a: abs(int(a.split(":")[0]) / int(a.split(":")[1]) - r))
 
 
-def gemini_edit(prompt: str, data: bytes, mime: str, w: int, h: int) -> bytes:
+def gemini_edit(prompt: str, data: bytes, mime: str, w: int, h: int, extra: tuple = (), model: str = "") -> bytes:
+    """Edit `data` (the photo, image 1); `extra` = further (bytes, mime) reference images (image 2, 3…)."""
+    images = [(data, mime), *extra]
     body = {
         "contents": [{"parts": [
             {"text": prompt},
-            {"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode()}},
+            *({"inline_data": {"mime_type": m, "data": base64.b64encode(d).decode()}} for d, m in images),
         ]}],
         "generationConfig": {
             "responseModalities": ["IMAGE"],
@@ -155,7 +228,7 @@ def gemini_edit(prompt: str, data: bytes, mime: str, w: int, h: int) -> bytes:
         },
     }
     req = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model or MODEL}:generateContent",
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "x-goog-api-key": API_KEY},
     )
@@ -184,6 +257,30 @@ def quote_slot(ip: str) -> bool:
         return True
 
 
+FINISH_MATERIALS = {"plain": "Smooth", "linen": "Linen", "chenille": "Chenille", "boucle": "Bouclé",
+                    "velvet": "Velvet", "leather": "Leather"}
+_re = __import__("re")
+
+
+def clean_finish(f) -> dict | None:
+    """The colour/material (or photographed fabric) chosen in the room composer, validated.
+    The label is built here, never taken from the request."""
+    if f is None:
+        return None
+    if not isinstance(f, dict):
+        raise ValueError("Invalid finish.")
+    look = f.get("look")
+    if look is not None:
+        if not (isinstance(look, str) and _re.fullmatch(r"[a-z0-9-]{1,40}", look)):
+            raise ValueError("Invalid finish.")
+        return {"look": look, "label": "Fabric: " + " ".join(w.capitalize() for w in look.split("-") if w)}
+    colour, material = f.get("colour"), f.get("material")
+    if not (isinstance(colour, str) and _re.fullmatch(r"#[0-9a-fA-F]{6}", colour)) or material not in FINISH_MATERIALS:
+        raise ValueError("Invalid finish.")
+    return {"colour": colour.lower(), "material": material,
+            "label": f"Colour {colour.upper()} · {FINISH_MATERIALS[material]}"}
+
+
 def make_quote(body: dict) -> dict:
     """Validate a quote request against the product file and price it server-side."""
     import secrets
@@ -204,10 +301,14 @@ def make_quote(body: dict) -> dict:
         qty = it.get("qty")
         if not isinstance(qty, int) or not 1 <= qty <= 50:
             raise ValueError("Quantities must be between 1 and 50.")
-        lines.append({"productId": p["productId"], "code": p["code"], "name": p["name"], "url": p["url"],
-                      "variantId": v["id"], "variant": v["title"] if v["title"] != "Default Title" else "",
-                      "sku": v.get("sku"), "unitPrice": v["price"], "qty": qty,
-                      "lineTotal": round(v["price"] * qty, 2)})
+        line = {"productId": p["productId"], "code": p["code"], "name": p["name"], "url": p["url"],
+                "variantId": v["id"], "variant": v["title"] if v["title"] != "Default Title" else "",
+                "sku": v.get("sku"), "unitPrice": v["price"], "qty": qty,
+                "lineTotal": round(v["price"] * qty, 2)}
+        finish = clean_finish(it.get("finish"))
+        if finish:
+            line["finish"] = finish
+        lines.append(line)
     c = body.get("contact") or {}
     name = str(c.get("name", "")).strip()[:100]
     email = str(c.get("email", "")).strip()[:254]
@@ -247,8 +348,78 @@ def list_quotes() -> list:
     return sorted(out, key=lambda q: q.get("createdAt", ""), reverse=True)
 
 
+_handoff = None
+_handoff_lock = threading.Lock()
+
+
+def handoff_store() -> "room_handoff.HandoffStore":
+    """Created on first use, so importing this module touches no directories."""
+    global _handoff
+    with _handoff_lock:
+        if _handoff is None:
+            _handoff = room_handoff.HandoffStore(HANDOFF_DIR, PRODUCTS_FILE, clean_finish, image_type,
+                                                 ttl_s=HANDOFF_TTL, max_bytes=MAX_BYTES,
+                                                 create_per_ip_hour=HANDOFF_PER_IP_HOUR)
+        return _handoff
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "showroom-api"
+
+    def client_ip(self) -> str:
+        return self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def read_json(self, limit: int = 16 * 1024):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= limit:
+            raise room_handoff.HandoffError(413 if n else 400, "Invalid request.")
+        try:
+            return json.loads(self.rfile.read(n))
+        except ValueError:
+            raise room_handoff.HandoffError(400, "Invalid request.")
+
+    def handoff(self, method: str, path: str, query: str) -> None:
+        """/handoff, /handoff/<id>, /handoff/<id>/{product,photo,status}"""
+        from urllib.parse import parse_qs
+        parts = path.strip("/").split("/")
+        token = self.headers.get("X-Handoff-Token", "")
+        store = handoff_store()
+        try:
+            if len(parts) == 1 and method == "POST":
+                out = store.create(self.read_json(), self.client_ip())
+            elif len(parts) == 2 and method == "GET":
+                since = parse_qs(query).get("since", [None])[0]
+                out = store.get(parts[1], token, int(since) if since and since.isdigit() else None)
+            elif len(parts) == 3 and parts[2] == "photo" and method == "GET":
+                data, mime = store.photo(parts[1], token)
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            elif len(parts) == 3 and parts[2] == "photo" and method == "POST":
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > MAX_BYTES:
+                    raise room_handoff.HandoffError(413, "That photo is too large.")
+                data = self.rfile.read(n) if n > 0 else b""
+                if len(data) < n:
+                    raise room_handoff.HandoffError(400, "The upload was interrupted. Please try again.")
+                out = store.upload(parts[1], token, data)
+            elif len(parts) == 3 and parts[2] == "product" and method == "POST":
+                out = store.set_product(parts[1], token, self.read_json())
+            elif len(parts) == 3 and parts[2] == "status" and method == "POST":
+                out = store.set_status(parts[1], token, self.read_json())
+            else:
+                raise room_handoff.HandoffError(404, "not found")
+        except room_handoff.HandoffError as e:
+            return self.error(e.code, e.msg)
+        except OSError as e:
+            self.log_error("handoff failed: %s", e)
+            return self.error(502, "Something went wrong. Please try again.")
+        self.send(200, json.dumps(out).encode())
 
     def send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
         self.send_response(code)
@@ -262,7 +433,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send(code, json.dumps({"error": msg}).encode())
 
     def do_GET(self):
-        path = self.path.split("?")[0].rstrip("/")
+        path, _, query = self.path.partition("?")
+        path = path.rstrip("/")
+        if path == "/handoff" or path.startswith("/handoff/"):
+            return self.handoff("GET", path, query)
         if path == "/health":
             return self.send(200, b'{"ok":true}')
         # Quote list for the store. nginx requires a password on /showroom/api/quotes.
@@ -296,8 +470,49 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(502, "Couldn't convert this plan. Please try another image.")
             return self.send(200, done.stdout, "application/json")
 
+    def replace_furniture(self):
+        """POST /replace-furniture  JSON {photo, chair, table?}: base64 JPEG/PNG/WebP images. The photo is
+        the meeting room as photographed (with its furniture); 200 → the same photo with every chair (and
+        the table, if a table image is sent) replaced. Same limits as the other image endpoints."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            return self.error(400, "No image received.")
+        if n > MAX_BYTES * 4 // 3 + 4096:
+            return self.error(413, "The images are too large.")
+        try:
+            body = json.loads(self.rfile.read(n))
+            imgs = {k: base64.b64decode(body[k], validate=True) for k in ("photo", "chair", "table")
+                    if isinstance(body, dict) and isinstance(body.get(k), str) and body[k]}
+        except (ValueError, TypeError):
+            return self.error(400, "Invalid request.")
+        if "photo" not in imgs or "chair" not in imgs:
+            return self.error(400, "Send the room photo and the chair picture.")
+        if sum(len(v) for v in imgs.values()) > REPLACE_MAX_BYTES:
+            return self.error(413, "The images are too large.")
+        mimes = {k: image_type(v) for k, v in imgs.items()}
+        if not all(mimes.values()):
+            return self.error(415, "Please send JPEG, PNG or WebP images.")
+        msg = take_slot(self.headers.get("X-Real-IP") or self.client_address[0])
+        if msg:
+            return self.error(429, msg)
+        table = "table" in imgs
+        extra = [(imgs["chair"], mimes["chair"])] + ([(imgs["table"], mimes["table"])] if table else [])
+        try:
+            w = int(self.headers.get("X-Image-Width") or 0)
+            h = int(self.headers.get("X-Image-Height") or 0)
+            out = gemini_edit(replace_prompt(table), imgs["photo"], mimes["photo"], w, h, tuple(extra), REPLACE_MODEL)
+        except urllib.error.HTTPError as e:
+            self.log_error("gemini HTTP %s: %s", e.code, e.read()[:300])
+            return self.error(502, "The image service is unavailable right now. Please try again.")
+        except Exception as e:  # noqa: BLE001 - report any model failure as a 502
+            self.log_error("replace-furniture failed: %s", e)
+            return self.error(502, "Couldn't process this photo. Please try again.")
+        self.send(200, out, image_type(out) or "image/png")
+
     def do_POST(self):
         path, _, query = self.path.partition("?")
+        if path == "/handoff" or path.startswith("/handoff/"):
+            return self.handoff("POST", path.rstrip("/"), query)
         if path == "/quote":
             n = int(self.headers.get("Content-Length") or 0)
             if not 0 < n <= 64 * 1024:
@@ -317,10 +532,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.log_error("quote save failed: %s", e)
                 return self.error(502, "The quote could not be saved. Please try again.")
             return self.send(200, json.dumps(quote).encode())
+        if path == "/replace-furniture":
+            return self.replace_furniture()
         if path == "/plan-import":
             prompt = None
         elif path == "/clear-room":
             prompt = PROMPT
+        elif path == "/blend":
+            prompt = BLEND_PROMPT
         elif path == "/render":
             from urllib.parse import parse_qs
             q = {k: v[0] for k, v in parse_qs(query).items()}

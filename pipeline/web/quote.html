@@ -18,6 +18,7 @@
   .line { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
   .line:first-child { border-top: 0; padding-top: 0; }
   .thumb { width: 84px; height: 84px; border-radius: 8px; background: var(--chip) center/contain no-repeat; }
+  .thumb.room { background-size: 88%; }   /* cut-out from the room composer: a little breathing room */
   .name { font-weight: 600; }
   .name a { color: inherit; text-decoration: none; } .name a:hover { text-decoration: underline; }
   .ids { color: var(--muted); font-size: 12px; }
@@ -27,6 +28,8 @@
   select { max-width: 220px; }
   .right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
   .price { font-weight: 600; white-space: nowrap; }
+  .finish { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12.5px; }
+  .finish .sw { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0,0,0,.18); flex: none; }
   .qty { width: 64px; text-align: center; }
   .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12.5px; text-decoration: underline; padding: 0; }
   .warn { color: var(--err); font-size: 12.5px; }
@@ -92,18 +95,36 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const money = (n, cur = 'USD') => new Intl.NumberFormat(cur === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency: cur, maximumFractionDigits: n % 1 ? 2 : 0 }).format(n);
+const money = (n, cur = catalog?.currency || 'USD') => new Intl.NumberFormat(cur === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency: cur, maximumFractionDigits: n % 1 ? 2 : 0 }).format(n);
 // The PDF's built-in Helvetica has no ₹ glyph.
 const pdfMoney = (n, cur) => money(n, cur).replace('₹', 'Rs. ');
 const priceSource = c => c.priceNote || `Prices from veronahomefurniture.com`;
 let catalog = null, lines = [], confirmed = null;
 
-// Items arrive as #items=<handle or House plan id>:<qty>,…&from=composer|houseplan
+// Items arrive as #items=<handle or House plan id>:<qty>[:<finish>],…&from=composer|houseplan
+// finish (room composer): c-<hex>-<material> = custom colour and material, l-<look id> = photographed fabric.
+const MATERIAL_NAMES = { plain: 'Smooth', linen: 'Linen', chenille: 'Chenille', boucle: 'Bouclé', velvet: 'Velvet', leather: 'Leather' };
+function parseFinish(tok) {
+  let m = /^c-([0-9a-f]{6})-([a-z]+)$/.exec(tok || '');
+  if (m && MATERIAL_NAMES[m[2]]) return { colour: '#' + m[1], material: m[2] };
+  m = /^l-([a-z0-9-]{1,40})$/.exec(tok || '');
+  return m ? { look: m[1] } : null;
+}
+const lookName = id => id.split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+const finishText = f => !f ? '' : f.look ? `Fabric: ${lookName(f.look)}` : `Colour ${f.colour.toUpperCase()} · ${MATERIAL_NAMES[f.material]}`;
+const sameFinish = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
 const hash = new URLSearchParams(location.hash.slice(1));
 const source = hash.get('from') || '';
 const requested = (hash.get('items') || '').split(',').filter(Boolean).map(s => {
-  const [id, q] = s.split(':'); return { id: decodeURIComponent(id), qty: Math.max(1, Math.min(50, parseInt(q, 10) || 1)) };
+  const [id, q, fin] = s.split(':');
+  return { id: decodeURIComponent(id), qty: Math.max(1, Math.min(50, parseInt(q, 10) || 1)), finish: parseFinish(fin),
+           key: `${decodeURIComponent(id)}:${fin || ''}` };
 });
+// Pictures of each piece as it looked in the room (saved by the room composer in this browser,
+// &t=<token>). Missing (other browser, link opened later): the store's product photo is used.
+let roomThumbs = {};
+try { const t = hash.get('t'); if (/^[a-z0-9]{1,16}$/.test(t || '')) roomThumbs = JSON.parse(localStorage.getItem('quoteThumbs:' + t) || '{}'); } catch {}
+const okThumb = s => typeof s === 'string' && /^data:image\/(webp|png);base64,[A-Za-z0-9+/=]+$/.test(s);
 
 function findProduct(id) { return catalog.products.find(p => p.handle === id || p.planId === id || p.productId === id); }
 function variantFor(line) {
@@ -111,10 +132,20 @@ function variantFor(line) {
   if (!p.options.length) return p.variants[0];
   return p.variants.find(v => v.options.every((o, i) => o === line.choice[i])) || null;
 }
-function newLine(p, qty) {
-  // Start from the cheapest variant (the "from" price).
-  const v = [...p.variants].sort((a, b) => a.price - b.price)[0];
-  return { product: p, qty, choice: [...v.options] };
+function newLine(p, qty, finish = null) {
+  // Start from the cheapest variant (the "from" price); with a chosen material, the cheapest
+  // matching upholstery (leather → a Leather grade, fabrics → a Fabric grade) if the product has one.
+  // A photographed fabric (e.g. "Cozy Ink") selects the upholstery option of the same name.
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const want = finish?.look ? new RegExp(`^${esc(lookName(finish.look))}$`, 'i')
+    : finish?.material ? (finish.material === 'leather' ? /leather/i : /fabric/i) : null;
+  // Size etc. as pictured in the room (p.pictured, e.g. a 3-seat sofa), then finish, then cheapest.
+  let byPrice = [...p.variants].sort((a, b) => a.price - b.price);
+  const pictured = byPrice.filter(v2 => Object.entries(p.pictured || {}).every(([name, val]) => {
+    const i = p.options.findIndex(o => o.name === name); return i < 0 || v2.options[i] === val; }));
+  if (pictured.length) byPrice = pictured;
+  const v = (want && byPrice.find(v2 => v2.options.some(o => want.test(o || '')))) || byPrice[0];
+  return { product: p, qty, choice: [...v.options], finish };
 }
 
 function render() {
@@ -123,10 +154,17 @@ function render() {
   lines.forEach((line, idx) => {
     const p = line.product, v = variantFor(line);
     const row = document.createElement('div'); row.className = 'line';
-    const thumb = document.createElement('div'); thumb.className = 'thumb'; if (p.image) { const u = new URL(p.image); u.searchParams.set('width', '200'); thumb.style.backgroundImage = `url("${u}")`; }
+    const thumb = document.createElement('div'); thumb.className = 'thumb';
+    if (okThumb(line.thumb)) { thumb.style.backgroundImage = `url("${line.thumb}")`; thumb.classList.add('room'); thumb.title = 'As placed in your room'; }
+    else if (p.image) { const u = new URL(p.image); u.searchParams.set('width', '200'); thumb.style.backgroundImage = `url("${u}")`; }
     const mid = document.createElement('div');
     mid.innerHTML = `<div class="name"><a href="${p.url}" target="_blank" rel="noopener">${p.name}</a></div>
       <div class="ids">${p.code} · Product ID ${p.productId}${v ? ' · Variant ID ' + v.id : ''}${v && v.sku ? ' · SKU ' + v.sku : ''}</div>`;
+    if (line.finish) {   // the colour/material chosen in the room composer
+      const f = document.createElement('div'); f.className = 'finish';
+      if (line.finish.colour) { const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = line.finish.colour; f.append(sw); }
+      f.append(finishText(line.finish)); mid.append(f);
+    }
     const opts = document.createElement('div'); opts.className = 'opts';
     p.options.forEach((o, i) => {
       const lab = document.createElement('label'); lab.textContent = o.name;
@@ -159,7 +197,7 @@ function setMsg(text, kind) { const m = $('#msg'); m.textContent = text || ''; m
 
 $('#addBtn').onclick = () => {
   const p = findProduct($('#addSel').value); if (!p) return;
-  const same = lines.find(l => l.product === p); if (same) same.qty = Math.min(50, same.qty + 1); else lines.push(newLine(p, 1));
+  const same = lines.find(l => l.product === p && !l.finish); if (same) same.qty = Math.min(50, same.qty + 1); else lines.push(newLine(p, 1));
   render();
 };
 
@@ -169,7 +207,8 @@ $('#form').onsubmit = async e => {
   const contact = Object.fromEntries(['name', 'email', 'phone', 'notes'].map(k => [k, String(f.get(k) || '').trim()]));
   if (!contact.name) return setMsg('Please enter your name.', 'err');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(contact.email)) return setMsg('Please enter a valid email address.', 'err');
-  const items = lines.map(l => ({ productId: l.product.productId, variantId: variantFor(l).id, qty: l.qty }));
+  const items = lines.map(l => ({ productId: l.product.productId, variantId: variantFor(l).id, qty: l.qty,
+                                  ...(l.finish ? { finish: l.finish } : {}) }));
   $('#confirm').disabled = true; setMsg('Saving your quote…');
   try {
     const r = await fetch('../api/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items, contact, source }) });
@@ -214,6 +253,15 @@ function downloadPdf() {
     const h = Math.max(name.length, opt.length) * 11;
     doc.setFontSize(8); doc.setTextColor(120);
     doc.text(`${l.code} · Product ${l.productId} · Variant ${l.variantId}${l.sku ? ' · SKU ' + l.sku : ''}`, cols[0], y + h + 1);
+    if (l.finish) {      // chosen colour/material: swatch + label (Helvetica has no special glyphs: é → e)
+      y += 12; let x = cols[0];
+      if (l.finish.colour) {
+        const n = parseInt(l.finish.colour.slice(1), 16);
+        doc.setFillColor((n >> 16) & 255, (n >> 8) & 255, n & 255); doc.setDrawColor(170);
+        doc.rect(x, y + h - 6, 8, 8, 'FD'); x += 12; doc.setDrawColor(200);
+      }
+      doc.setTextColor(60); doc.text(l.finish.label.normalize('NFD').replace(/[̀-ͯ]/g, ''), x, y + h + 1);
+    }
     doc.setFontSize(9.5); y += h + 8;
   }
   y += 6; doc.line(M, y, W - M, y); y += 18;
@@ -236,7 +284,9 @@ $('#pdf').onclick = downloadPdf;
   }
   for (const r of requested) {
     const p = findProduct(r.id); if (!p) continue;
-    const same = lines.find(l => l.product === p); if (same) same.qty = Math.min(50, same.qty + r.qty); else lines.push(newLine(p, r.qty));
+    const same = lines.find(l => l.product === p && sameFinish(l.finish, r.finish));
+    if (same) same.qty = Math.min(50, same.qty + r.qty);
+    else { const l = newLine(p, r.qty, r.finish); l.thumb = roomThumbs[r.key]; lines.push(l); }
   }
   $('#addSel').replaceChildren(...catalog.products.map(p => new Option(`${p.name} — from ${money(p.priceFrom, catalog.currency)}`, p.handle)));
   $('#priceNote').textContent = `${priceSource(catalog)} in ${catalog.currency} as of ${catalog.pricesAsOf}, excluding tax and delivery.`;

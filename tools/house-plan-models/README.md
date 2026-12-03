@@ -2,7 +2,8 @@
 
 AI-generated (Microsoft TRELLIS.2 on Hugging Face, via openPlan3D's own `aiFurniture.ts`)
 from the showroom product cut-outs. Live: Raleigh and Nash sofas, Wallace and Emma chairs, Kava, Carmet and
-Menlo Park beds, Asterisk and Harrison tables, Linea and Cove dining chairs.
+Menlo Park beds, Asterisk and Harrison tables, Linea and Cove dining chairs; Rockworth office chairs
+(Aurex, Clutch GT, Ergion (turned 180°), Ergion Mid Back, Poise, Tryst; ids `rockworth-*`, 2026-12-02).
 
 ```bash
 .venv/bin/python tools/house-plan-models/prepare.py /tmp/hp              # tight cut-outs, no shadow
