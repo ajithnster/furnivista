@@ -1,0 +1,1563 @@
+{
+ "plan": {
+  "name": "Open-Plan Office (40 seats)",
+  "description": "Office floor with two team areas, two manager stations, a pantry and a wellness room.",
+  "activeFloorId": "ground",
+  "floors": [
+   {
+    "id": "ground",
+    "name": "Office Floor",
+    "level": 0,
+    "elevation": 0,
+    "walls": [
+     {
+      "id": "T1",
+      "start": {
+       "x": 0.0,
+       "y": 0.0
+      },
+      "end": {
+       "x": 842.8,
+       "y": 0.0
+      },
+      "thickness": 20,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "T2",
+      "start": {
+       "x": 842.8,
+       "y": 0.0
+      },
+      "end": {
+       "x": 1270.0,
+       "y": 0.0
+      },
+      "thickness": 20,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "R1",
+      "start": {
+       "x": 1270.0,
+       "y": 0.0
+      },
+      "end": {
+       "x": 1270.0,
+       "y": 1139.2
+      },
+      "thickness": 20,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "R2",
+      "start": {
+       "x": 1270.0,
+       "y": 1139.2
+      },
+      "end": {
+       "x": 1270.0,
+       "y": 1467.6
+      },
+      "thickness": 20,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "L1",
+      "start": {
+       "x": 0.0,
+       "y": 1023.0
+      },
+      "end": {
+       "x": 0.0,
+       "y": 0.0
+      },
+      "thickness": 20,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "L2",
+      "start": {
+       "x": 0.0,
+       "y": 1348.5
+      },
+      "end": {
+       "x": 0.0,
+       "y": 1023.0
+      },
+      "thickness": 20,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "L3",
+      "start": {
+       "x": 0.0,
+       "y": 1467.6
+      },
+      "end": {
+       "x": 0.0,
+       "y": 1348.5
+      },
+      "thickness": 20,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "D1",
+      "start": {
+       "x": 842.8,
+       "y": 0.0
+      },
+      "end": {
+       "x": 842.8,
+       "y": 1139.2
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "C1",
+      "start": {
+       "x": 746.9,
+       "y": 1139.2
+      },
+      "end": {
+       "x": 842.8,
+       "y": 1139.2
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "C2",
+      "start": {
+       "x": 842.8,
+       "y": 1139.2
+      },
+      "end": {
+       "x": 1270.0,
+       "y": 1139.2
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "P1",
+      "start": {
+       "x": 0.0,
+       "y": 1023.0
+      },
+      "end": {
+       "x": 279.0,
+       "y": 1023.0
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "P2",
+      "start": {
+       "x": 279.0,
+       "y": 1023.0
+      },
+      "end": {
+       "x": 746.9,
+       "y": 1023.0
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "PR",
+      "start": {
+       "x": 279.0,
+       "y": 1023.0
+      },
+      "end": {
+       "x": 279.0,
+       "y": 1348.5
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "RR1",
+      "start": {
+       "x": 746.9,
+       "y": 1023.0
+      },
+      "end": {
+       "x": 746.9,
+       "y": 1139.2
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "RR2",
+      "start": {
+       "x": 746.9,
+       "y": 1139.2
+      },
+      "end": {
+       "x": 746.9,
+       "y": 1348.5
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "B1",
+      "start": {
+       "x": 0.0,
+       "y": 1348.5
+      },
+      "end": {
+       "x": 279.0,
+       "y": 1348.5
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     },
+     {
+      "id": "B2",
+      "start": {
+       "x": 279.0,
+       "y": 1348.5
+      },
+      "end": {
+       "x": 746.9,
+       "y": 1348.5
+      },
+      "thickness": 12,
+      "height": 280,
+      "color": "#444444"
+     }
+    ],
+    "doors": [
+     {
+      "id": "d1",
+      "wallId": "C2",
+      "position": 0.153,
+      "width": 96,
+      "height": 210,
+      "type": "single",
+      "swingDirection": "right",
+      "flipSide": true
+     },
+     {
+      "id": "d2",
+      "wallId": "D1",
+      "position": 0.704,
+      "width": 81,
+      "height": 210,
+      "type": "single",
+      "swingDirection": "right",
+      "flipSide": true
+     },
+     {
+      "id": "d3",
+      "wallId": "D1",
+      "position": 0.816,
+      "width": 160,
+      "height": 210,
+      "type": "opening",
+      "swingDirection": "right",
+      "flipSide": false
+     },
+     {
+      "id": "d4",
+      "wallId": "P1",
+      "position": 0.365,
+      "width": 93,
+      "height": 210,
+      "type": "single",
+      "swingDirection": "left",
+      "flipSide": false
+     },
+     {
+      "id": "d5",
+      "wallId": "RR1",
+      "position": 0.5,
+      "width": 93,
+      "height": 210,
+      "type": "single",
+      "swingDirection": "right",
+      "flipSide": false
+     }
+    ],
+    "windows": [],
+    "furniture": [
+     {
+      "id": "c1",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 914.7,
+       "y": 66.8
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k1",
+      "catalogId": "desk",
+      "position": {
+       "x": 964.7,
+       "y": 66.8
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c2",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1084.7,
+       "y": 66.8
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k2",
+      "catalogId": "desk",
+      "position": {
+       "x": 1034.7,
+       "y": 66.8
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c3",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1177.7,
+       "y": 66.8
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k3",
+      "catalogId": "desk",
+      "position": {
+       "x": 1227.7,
+       "y": 66.8
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c4",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 85.5,
+       "y": 90.8
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k4",
+      "catalogId": "desk",
+      "position": {
+       "x": 85.5,
+       "y": 40.8
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c5",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 184.3,
+       "y": 90.8
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k5",
+      "catalogId": "desk",
+      "position": {
+       "x": 184.3,
+       "y": 40.8
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c6",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 303.4,
+       "y": 90.8
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k6",
+      "catalogId": "desk",
+      "position": {
+       "x": 303.4,
+       "y": 40.8
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c7",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 427.2,
+       "y": 91.5
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k7",
+      "catalogId": "desk",
+      "position": {
+       "x": 427.2,
+       "y": 41.5
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c8",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 733.5,
+       "y": 101.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k8",
+      "catalogId": "desk",
+      "position": {
+       "x": 733.5,
+       "y": 163.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 150,
+      "depth": 75,
+      "height": 75
+     },
+     {
+      "id": "c9",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 914.7,
+       "y": 184.3
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k9",
+      "catalogId": "desk",
+      "position": {
+       "x": 964.7,
+       "y": 184.3
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c10",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1084.7,
+       "y": 184.3
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k10",
+      "catalogId": "desk",
+      "position": {
+       "x": 1034.7,
+       "y": 184.3
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c11",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1177.7,
+       "y": 184.3
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k11",
+      "catalogId": "desk",
+      "position": {
+       "x": 1227.7,
+       "y": 184.3
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c12",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 85.5,
+       "y": 194.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k12",
+      "catalogId": "desk",
+      "position": {
+       "x": 85.5,
+       "y": 244.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c13",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 303.4,
+       "y": 194.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k13",
+      "catalogId": "desk",
+      "position": {
+       "x": 303.4,
+       "y": 244.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c14",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 184.3,
+       "y": 194.7
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k14",
+      "catalogId": "desk",
+      "position": {
+       "x": 184.3,
+       "y": 244.7
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c15",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 427.2,
+       "y": 194.7
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k15",
+      "catalogId": "desk",
+      "position": {
+       "x": 427.2,
+       "y": 244.7
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c16",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 915.4,
+       "y": 303.4
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k16",
+      "catalogId": "desk",
+      "position": {
+       "x": 965.4,
+       "y": 303.4
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c17",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1084.7,
+       "y": 303.4
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k17",
+      "catalogId": "desk",
+      "position": {
+       "x": 1034.7,
+       "y": 303.4
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c18",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1177.7,
+       "y": 303.4
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k18",
+      "catalogId": "desk",
+      "position": {
+       "x": 1227.7,
+       "y": 303.4
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c19",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 85.5,
+       "y": 364.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k19",
+      "catalogId": "desk",
+      "position": {
+       "x": 85.5,
+       "y": 314.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c20",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 184.3,
+       "y": 364.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k20",
+      "catalogId": "desk",
+      "position": {
+       "x": 184.3,
+       "y": 314.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c21",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 303.4,
+       "y": 364.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k21",
+      "catalogId": "desk",
+      "position": {
+       "x": 303.4,
+       "y": 314.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c22",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 427.2,
+       "y": 364.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k22",
+      "catalogId": "desk",
+      "position": {
+       "x": 427.2,
+       "y": 314.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c23",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 914.7,
+       "y": 427.2
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k23",
+      "catalogId": "desk",
+      "position": {
+       "x": 964.7,
+       "y": 427.2
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c24",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1084.7,
+       "y": 427.2
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k24",
+      "catalogId": "desk",
+      "position": {
+       "x": 1034.7,
+       "y": 427.2
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c25",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1177.7,
+       "y": 427.2
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k25",
+      "catalogId": "desk",
+      "position": {
+       "x": 1227.7,
+       "y": 427.2
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c26",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 85.5,
+       "y": 466.4
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k26",
+      "catalogId": "desk",
+      "position": {
+       "x": 85.5,
+       "y": 516.4
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c27",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 184.3,
+       "y": 466.4
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k27",
+      "catalogId": "desk",
+      "position": {
+       "x": 184.3,
+       "y": 516.4
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c28",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 303.4,
+       "y": 466.4
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k28",
+      "catalogId": "desk",
+      "position": {
+       "x": 303.4,
+       "y": 516.4
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c29",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 421.4,
+       "y": 467.2
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k29",
+      "catalogId": "desk",
+      "position": {
+       "x": 421.4,
+       "y": 517.2
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c30",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1084.7,
+       "y": 540.5
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k30",
+      "catalogId": "desk",
+      "position": {
+       "x": 1034.7,
+       "y": 540.5
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c31",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 914.7,
+       "y": 546.4
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k31",
+      "catalogId": "desk",
+      "position": {
+       "x": 964.7,
+       "y": 546.4
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c32",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1177.7,
+       "y": 546.4
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k32",
+      "catalogId": "desk",
+      "position": {
+       "x": 1227.7,
+       "y": 546.4
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c33",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 914.7,
+       "y": 659.7
+      },
+      "rotation": 270,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k33",
+      "catalogId": "desk",
+      "position": {
+       "x": 964.7,
+       "y": 659.7
+      },
+      "rotation": 90,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c34",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 87.1,
+       "y": 813.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k34",
+      "catalogId": "desk",
+      "position": {
+       "x": 87.1,
+       "y": 863.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c35",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 188.9,
+       "y": 813.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k35",
+      "catalogId": "desk",
+      "position": {
+       "x": 188.9,
+       "y": 863.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c36",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 302.2,
+       "y": 813.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k36",
+      "catalogId": "desk",
+      "position": {
+       "x": 302.2,
+       "y": 863.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c37",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 421.4,
+       "y": 813.0
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k37",
+      "catalogId": "desk",
+      "position": {
+       "x": 421.4,
+       "y": 863.0
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 115,
+      "depth": 55,
+      "height": 75
+     },
+     {
+      "id": "c38",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1171.1,
+       "y": 880.6
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "c39",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1232.2,
+       "y": 880.6
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "c40",
+      "catalogId": "office_chair",
+      "position": {
+       "x": 1159.5,
+       "y": 1045.5
+      },
+      "rotation": 180,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "id": "k40",
+      "catalogId": "desk",
+      "position": {
+       "x": 1159.5,
+       "y": 983.5
+      },
+      "rotation": 0,
+      "scale": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      },
+      "width": 150,
+      "depth": 75,
+      "height": 75
+     }
+    ],
+    "rooms": [],
+    "stairs": [],
+    "columns": [
+     {
+      "id": "col1",
+      "position": {
+       "x": 482.4,
+       "y": 726.5
+      },
+      "rotation": 0,
+      "shape": "square",
+      "diameter": 58,
+      "height": 280,
+      "color": "#9ca3af"
+     }
+    ],
+    "guides": [],
+    "measurements": [],
+    "annotations": [],
+    "textAnnotations": [],
+    "groups": []
+   }
+  ]
+ },
+ "labels": [
+  {
+   "x": 302.2,
+   "y": 502.8,
+   "name": "Team Area A",
+   "type": "office"
+  },
+  {
+   "x": 1086.9,
+   "y": 502.8,
+   "name": "Team Area B",
+   "type": "office"
+  },
+  {
+   "x": 127.9,
+   "y": 1142.1,
+   "name": "Pantry",
+   "type": "kitchen"
+  },
+  {
+   "x": 505.7,
+   "y": 1142.1,
+   "name": "Wellness Room",
+   "type": "other"
+  }
+ ]
+}

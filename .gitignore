@@ -4,5 +4,9 @@ cache/
 out/
 __pycache__/
 models/
-openPlan3D/
+# openPlan3D editor (copied from its own repo): source tracked, generated files not
+openPlan3D/node_modules/
+openPlan3D/build*/
+openPlan3D/.svelte-kit/
+openPlan3D/*.zip
 .DS_Store
