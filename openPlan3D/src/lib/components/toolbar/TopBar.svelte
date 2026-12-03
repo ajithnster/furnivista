@@ -24,7 +24,11 @@
   let quoteHint = $state(false);
   onMount(() => loadShopProducts());
   import type { FloorPosition, FloorSeed } from '$lib/stores/project';
-  import { currentProject, viewMode, undo, redo, addFloor, removeFloor, renameFloor, setActiveFloor, updateProjectName, createDefaultProject, snapEnabled, canvasZoom, canvasMinimumZoom, panMode, showFurnitureStore, layerVisibility, activeFloor, selectedElementId, elevationWallId, elevationPickMode } from '$lib/stores/project';
+  import { currentProject, viewMode, undo, redo, addFloor, removeFloor, renameFloor, setActiveFloor, updateProjectName, createDefaultProject, snapEnabled, canvasZoom, canvasMinimumZoom, panMode, showFurnitureStore, layerVisibility, activeFloor, selectedElementId, elevationWallId, elevationPickMode, selectedTool, activateMeasurementTool } from '$lib/stores/project';
+  import { isWorkplace } from '$lib/utils/siteMode';
+  /** Workplace plan: the toolbar in the Rockworth look (styles at the end), with a Measure button since
+   *  the Build tab is not offered there. Same controls and handlers as elsewhere. */
+  const workplace = isWorkplace();
   import { get } from 'svelte/store';
   import type { Floor } from '$lib/models/types';
   import { exportAsJSON } from '$lib/utils/export';
@@ -392,18 +396,19 @@
   }
 </script>
 
-<div class="h-12 bg-gradient-to-r from-slate-800 to-slate-700 flex items-center px-4 gap-2 max-xl:px-2 max-xl:gap-1 shrink-0 shadow-sm">
+<div class={workplace ? 'rw-shell' : 'contents'}>
+<div class="{workplace ? 'rw-bar' : 'h-12 bg-gradient-to-r from-slate-800 to-slate-700 shadow-sm'} flex items-center px-4 gap-2 max-xl:px-2 max-xl:gap-1 shrink-0">
   <!-- Back to Projects -->
   <a
     href={base || '/'}
-    class="flex items-center gap-1 text-white/70 hover:text-white text-sm transition-colors"
+    class="tb-text flex items-center gap-1 text-white/70 hover:text-white text-sm transition-colors"
     title={$t('projectToolbar.back')}
   >
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
     <span class="hidden sm:inline">{$t('projectToolbar.projects')}</span>
   </a>
 
-  <div class="h-5 w-px bg-white/20 max-xl:hidden"></div>
+  <div class="tb-sep h-5 w-px bg-white/20 max-xl:hidden"></div>
 
   {#if editingName}
     <input
@@ -417,16 +422,17 @@
     />
   {:else}
     <button
-      class="font-semibold text-white text-sm hover:bg-white/10 px-2 py-0.5 rounded transition-colors max-w-[12rem] truncate max-xl:max-w-[4rem]"
+      class="tb-name font-semibold text-white text-sm hover:bg-white/10 px-2 py-0.5 rounded transition-colors max-w-[12rem] truncate max-xl:max-w-[4rem]"
       onclick={() => editingName = true}
       title={$t('projectToolbar.rename')}
     >{projectName}</button>
   {/if}
 
-  <div class="h-5 w-px bg-white/20 max-xl:hidden"></div>
+  <div class="tb-sep h-5 w-px bg-white/20 max-xl:hidden"></div>
 
   <!-- Floor selector as buttons (in overflow menu on mobile) -->
-  <div class="flex items-center gap-1 max-xl:hidden">
+  <div class="tb-floor flex items-center gap-1 max-xl:hidden">
+    {#if workplace}<svg class="tb-floor-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5"/></svg>{/if}
     {#if editingFloorName && !moreOpen}
       <input
         use:focusInlineEditor={{ select: true }}
@@ -489,24 +495,24 @@
         </div>
       {/if}
     </div>
-    <span class="text-white/40 text-[10px] ml-1">{floors.length}F</span>
+    <span class="tb-count text-white/40 text-[10px] ml-1">{floors.length}F</span>
   </div>
 
   <div class="flex-1"></div>
 
-  <button onclick={undo} class="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors" title={$t('projectToolbar.undoHint')} aria-label={$t('projectToolbar.undo')}>
+  <button onclick={undo} class="tb-icon p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors" title={$t('projectToolbar.undoHint')} aria-label={$t('projectToolbar.undo')}>
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
   </button>
-  <button onclick={redo} class="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors" title={$t('projectToolbar.redoHint')} aria-label={$t('projectToolbar.redo')}>
+  <button onclick={redo} class="tb-icon p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors" title={$t('projectToolbar.redoHint')} aria-label={$t('projectToolbar.redo')}>
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/></svg>
   </button>
 
-  <div class="h-5 w-px bg-white/20 max-xl:hidden"></div>
+  <div class="tb-sep h-5 w-px bg-white/20 max-xl:hidden"></div>
 
   <!-- Snap to grid toggle: drawn from the store, which the Command Palette also toggles -->
   <button
     onclick={() => snapEnabled.update(v => !v)}
-    class="p-1.5 rounded transition-colors max-xl:hidden {$snapEnabled ? 'text-white bg-white/20' : 'text-white/40 hover:text-white/70 hover:bg-white/10'}"
+    class="tb-icon p-1.5 rounded transition-colors max-xl:hidden {$snapEnabled ? 'text-white bg-white/20' : 'text-white/40 hover:text-white/70 hover:bg-white/10'}"
     title={`${$t('toolbarView.snap')} (${$snapEnabled ? $t('toolbarView.on') : $t('toolbarView.off')})`}
     aria-label={$t('toolbarView.snap')}
     aria-pressed={$snapEnabled}
@@ -518,9 +524,10 @@
 
   <!-- Select / Pan toggle (mobile pans with two fingers; toggle lives in overflow menu) -->
   {#if mode === '2d'}
-  <div class="flex bg-white/15 rounded-full p-0.5 max-xl:hidden">
+  <div class="tb-seg flex bg-white/15 rounded-full p-0.5 max-xl:hidden">
     <button
       onclick={() => panMode.set(false)}
+      aria-pressed={!$panMode}
       class="px-2 py-1 text-xs font-semibold rounded-full transition-colors {!$panMode ? 'bg-white text-slate-800' : 'text-white/80 hover:text-white'}"
       title={$t('toolbarView.selectHint')}
       aria-label={$t('toolbarView.selectLabel')}
@@ -529,6 +536,7 @@
     </button>
     <button
       onclick={() => panMode.set(true)}
+      aria-pressed={$panMode}
       class="px-2 py-1 text-xs font-semibold rounded-full transition-colors {$panMode ? 'bg-white text-slate-800' : 'text-white/80 hover:text-white'}"
       title={$t('toolbarView.panHint')}
       aria-label={$t('toolbarView.panLabel')}
@@ -541,7 +549,8 @@
   <!-- Furniture visibility toggle -->
   <button
     onclick={() => layerVisibility.update(v => ({ ...v, furniture: !v.furniture }))}
-    class="p-1.5 rounded transition-colors max-xl:hidden {$showFurnitureStore ? 'text-white bg-white/20' : 'text-white/40 hover:text-white/70 hover:bg-white/10'}"
+    aria-pressed={$showFurnitureStore}
+    class="tb-icon p-1.5 rounded transition-colors max-xl:hidden {$showFurnitureStore ? 'text-white bg-white/20' : 'text-white/40 hover:text-white/70 hover:bg-white/10'}"
     title={`${$t('toolbarView.toggleFurniture')} (${$showFurnitureStore ? $t('toolbarView.visible') : $t('toolbarView.hidden')})`}
     aria-label={$t('toolbarView.toggleFurniture')}
   >
@@ -550,12 +559,12 @@
     </svg>
   </button>
 
-  <div class="h-5 w-px bg-white/20 max-xl:hidden"></div>
+  <div class="tb-sep h-5 w-px bg-white/20 max-xl:hidden"></div>
 
   <!-- Plan / Elevation sub-toggle (2D only) — sits left of the 2D/3D pill so the
        two switches read as a family; mobile (<md) uses the overflow menu instead -->
   {#if mode === '2d'}
-    <div class="flex bg-white/15 rounded-full p-0.5 max-xl:hidden">
+    <div class="tb-seg tb-seg-light flex bg-white/15 rounded-full p-0.5 max-xl:hidden">
       <button
         onclick={exitElevation}
         class="px-3 py-1 text-xs font-semibold rounded-full transition-colors flex items-center gap-1.5 {!$elevationWallId ? 'bg-white text-slate-800' : 'text-white/80 hover:text-white'}"
@@ -578,23 +587,35 @@
   {/if}
 
   <!-- 2D/3D pill toggle -->
-  <div class="flex bg-white/15 rounded-full p-0.5">
+  <div class="tb-seg flex bg-white/15 rounded-full p-0.5">
     <button
       onclick={() => setMode('2d')}
+      aria-pressed={mode === '2d'}
       class="px-3 max-xl:px-2 py-1 text-xs font-semibold rounded-full transition-colors {mode === '2d' ? 'bg-white text-slate-800' : 'text-white/80 hover:text-white'}"
     >2D</button>
     <button
       onclick={() => setMode('3d')}
+      aria-pressed={mode === '3d'}
       class="px-3 max-xl:px-2 py-1 text-xs font-semibold rounded-full transition-colors {mode === '3d' ? 'bg-white text-slate-800' : 'text-white/80 hover:text-white'}"
     >3D</button>
   </div>
 
   <!-- Zoom remains available on the canvas and in the compact toolbar menu. -->
 
+  {#if workplace}<div class="tb-sep h-5 w-px bg-white/20 max-xl:hidden"></div>{/if}
+
+  <!-- Measure (Workplace plan: the Build tab with its Measure tool is not offered there; M also works) -->
+  {#if workplace && mode === '2d'}
+    <button onclick={() => activateMeasurementTool('measure')} aria-pressed={$selectedTool === 'measure'}
+      class="tb-icon p-1.5 rounded max-xl:hidden" title={$t('buildTools.measureHelp')} aria-label={$t('buildTools.measure')}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 8.7 8.7 21.3a1 1 0 0 1-1.4 0l-4.6-4.6a1 1 0 0 1 0-1.4L15.3 2.7a1 1 0 0 1 1.4 0l4.6 4.6a1 1 0 0 1 0 1.4z"/><path d="m7.5 10.5 2 2M10.5 7.5l2 2M13.5 4.5l2 2M4.5 13.5l2 2"/></svg>
+    </button>
+  {/if}
+
   <!-- Version History button -->
   <button
     onclick={() => versionHistoryOpen = true}
-    class="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors max-xl:hidden"
+    class="tb-icon p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors max-xl:hidden"
     title={$t('versions.title')}
     aria-label={$t('versions.title')}
   >
@@ -604,7 +625,7 @@
   <!-- Area summary button -->
   <button
     onclick={() => areaOpen = true}
-    class="px-2 py-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors max-xl:hidden"
+    class="tb-icon px-2 py-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors max-xl:hidden"
     title={$t('areaSummary.title')}
     aria-label={$t('areaSummary.title')}
   >
@@ -614,7 +635,7 @@
   <!-- Settings button -->
   <button
     onclick={() => settingsOpen = true}
-    class="px-2 py-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors max-xl:hidden"
+    class="tb-icon px-2 py-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors max-xl:hidden"
     title={$t('settings.title')}
     aria-label={$t('settings.title')}
   >
@@ -626,7 +647,7 @@
     <button
       bind:this={moreButton}
       onclick={() => moreOpen = !moreOpen}
-      class="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors"
+      class="tb-icon p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded transition-colors"
       title={$t('toolbarView.more')}
       aria-label={$t('toolbarView.moreActions')}
     >
@@ -689,14 +710,14 @@
     {/if}
   </div>
 
-  <div class="h-5 w-px bg-white/20 max-xl:hidden"></div>
+  <div class="tb-sep h-5 w-px bg-white/20 max-xl:hidden"></div>
 
   {#if quoteUrl()}
     <!-- Quote for the store furniture placed in the plan (hosting site's quote page) -->
     <button
       onclick={() => { const counts = quoteItems($currentProject, $shopProducts); if (Object.keys(counts).length) openQuote(counts); else quoteHint = true; }}
       onmouseenter={() => { loadShopProducts(); quoteHint = false; }} onfocus={loadShopProducts}
-      class="px-3 py-1.5 max-xl:px-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+      class="tb-quote px-3 py-1.5 max-xl:px-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
       title={quoteHint ? $t('quote.empty') : $t('quote.tooltip')}
       aria-label={$t('quote.button')}
     >
@@ -709,7 +730,7 @@
   <div class="relative" bind:this={exportRef}>
     <button
       onclick={() => { exportOpen = !exportOpen; if (exportOpen) triggerTip('first-export', 300, 60); }}
-      class="px-3 py-1.5 max-xl:px-2 text-sm text-white/90 hover:text-white hover:bg-white/10 rounded transition-colors flex items-center gap-1.5"
+      class="tb-text-btn px-3 py-1.5 max-xl:px-2 text-sm text-white/90 hover:text-white hover:bg-white/10 rounded transition-colors flex items-center gap-1.5"
       title={$t('exportMenu.title')}
       aria-label={$t('exportMenu.title')}
     >
@@ -785,7 +806,7 @@
   </div>
 
   <!-- Reserve the widest translated status so autosave cannot move toolbar targets. -->
-  <span class="inline-grid shrink-0 text-[11px] font-medium max-xl:hidden">
+  <span class="tb-status inline-grid shrink-0 text-[11px] font-medium max-xl:hidden">
     {#each (['saveControls.saving', 'saveControls.saved', 'saveControls.unsaved'] as const) as key}
       <span aria-hidden="true" data-save-label={$t(key)} class="invisible col-start-1 row-start-1 whitespace-nowrap before:content-[attr(data-save-label)]"></span>
     {/each}
@@ -799,9 +820,10 @@
     {/if}
     </span>
   </span>
-  <button onclick={save} class="px-3 py-1.5 max-xl:px-2.5 text-sm bg-white text-slate-800 font-semibold rounded-lg hover:bg-blue-50 transition-colors shadow-sm">
+  <button onclick={save} class="tb-save px-3 py-1.5 max-xl:px-2.5 text-sm bg-white text-slate-800 font-semibold rounded-lg hover:bg-blue-50 transition-colors shadow-sm">
     {$t('saveControls.save')}
   </button>
+</div>
 </div>
 
 {#if $saveError}
@@ -842,3 +864,55 @@
 {#if assistantShareProject}<AssistantShareDialog project={assistantShareProject} onclose={() => assistantShareProject = null} />{/if}
 
 <ExportNotice />
+
+<style>
+  /* Workplace plan toolbar (Rockworth reference): a rounded charcoal-green bar on warm ivory; groups of
+     equal-height controls with subtle separators; olive for active states and Get a quote; an ivory Save. */
+  .rw-shell { flex: none; padding: 0.5rem 0.75rem; background: var(--rw-ivory, #f5f1e9); }
+  .rw-bar {
+    --tb-ink: #f5f1e9; --tb-muted: rgb(245 241 233 / 0.72); --tb-olive: #657c3e; --tb-hover: rgb(245 241 233 / 0.09);
+    height: 3.5rem; padding: 0 0.625rem; gap: 0.375rem; border-radius: 14px; background: #202923; color: var(--tb-ink);
+    box-shadow: 0 1px 2px rgb(32 41 35 / 0.2), 0 8px 24px -12px rgb(32 41 35 / 0.45);
+  }
+  /* Icons 18 px in the bar (menus keep theirs). */
+  .rw-bar :global(svg:not([data-popup] *)) { width: 18px; height: 18px; }
+  .rw-bar .tb-sep { height: 1.5rem; margin: 0 0.25rem; background: rgb(245 241 233 / 0.14); }
+  .rw-bar .tb-text { height: 2.25rem; padding: 0 0.5rem; border-radius: 10px; color: var(--tb-muted); font-size: 0.875rem; font-weight: 500; }
+  .rw-bar .tb-text:hover { color: var(--tb-ink); background: var(--tb-hover); }
+  .rw-bar .tb-name { min-width: 7rem; height: 2.25rem; padding: 0 0.625rem; border-radius: 10px; color: var(--tb-ink); font-size: 0.9375rem; font-weight: 600; }
+  .rw-bar .tb-name:hover { background: var(--tb-hover); }
+  .rw-bar .tb-floor { height: 2.25rem; padding: 0 0.375rem 0 0.75rem; gap: 0.25rem; border-radius: 999px; background: rgb(245 241 233 / 0.07); color: var(--tb-muted); }
+  .rw-bar .tb-floor :global(select) { width: 7.5rem; height: 2rem; background: transparent; color: var(--tb-ink); font-size: 0.875rem; font-weight: 500; border-radius: 8px; padding: 0 0.25rem; cursor: pointer; }
+  .rw-bar .tb-floor :global(select option) { color: #252925; }
+  .rw-bar .tb-floor :global(button) { color: var(--tb-muted); border-radius: 8px; }
+  .rw-bar .tb-floor :global(button:hover) { color: var(--tb-ink); background: var(--tb-hover); }
+  .rw-bar .tb-count { display: none; }   /* the floor list shows the floors */
+  .rw-bar .tb-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border-radius: 10px; color: var(--tb-muted); background: transparent; }
+  .rw-bar .tb-icon:hover { color: var(--tb-ink); background: var(--tb-hover); }
+  .rw-bar .tb-icon[aria-pressed="true"] { color: #fff; background: var(--tb-olive); }
+  .rw-bar .tb-seg { height: 2.25rem; padding: 3px; gap: 2px; border-radius: 999px; background: rgb(245 241 233 / 0.08); }
+  .rw-bar .tb-seg > :global(button) { height: 100%; padding: 0 0.75rem; border-radius: 999px; color: var(--tb-muted); background: transparent; font-size: 0.875rem; font-weight: 500; }
+  .rw-bar .tb-seg > :global(button:hover) { color: var(--tb-ink); }
+  .rw-bar .tb-seg > :global(button[aria-pressed="true"]) { color: #fff; background: var(--tb-olive); }
+  .rw-bar .tb-seg-light > :global(button[aria-pressed="true"]) { color: #202923; background: var(--tb-ink); }
+  .rw-bar .tb-quote { height: 2.25rem; padding: 0 1rem; border-radius: 999px; background: var(--tb-olive); color: #fff; font-size: 0.875rem; }
+  .rw-bar .tb-quote:hover { background: #71893f; }
+  .rw-bar .tb-text-btn { height: 2.25rem; padding: 0 0.75rem; border-radius: 10px; color: var(--tb-ink); font-size: 0.875rem; font-weight: 500; }
+  .rw-bar .tb-text-btn:hover { background: var(--tb-hover); }
+  .rw-bar .tb-status { font-size: 0.8125rem; padding: 0 0.25rem; }
+  .rw-bar .tb-status :global(.text-emerald-400) { color: #9db46a; }
+  .rw-bar .tb-save { height: 2.25rem; padding: 0 1.25rem; border-radius: 999px; background: var(--tb-ink); color: #202923; font-size: 0.875rem; box-shadow: none; }
+  .rw-bar .tb-save:hover { background: #fff; }
+  .rw-bar :focus-visible { outline: 2px solid #9db46a; outline-offset: 2px; }
+  /* Narrower desktops: Plan, Elevation and Export show their icons; the labels stay for screen readers
+     (and as tooltips), so every control remains in the bar. Below 1280 px the compact bar and its
+     overflow menu take over as elsewhere. */
+  @media (max-width: 1535px) {
+    .rw-bar { gap: 0.25rem; padding: 0 0.5rem; }
+    .rw-bar .tb-sep { margin: 0 0.125rem; }
+    .rw-bar .tb-seg-light > :global(button) { padding: 0 0.625rem; }
+    .rw-bar .tb-seg-light > :global(button span), .rw-bar .tb-text-btn > :global(span) {
+      position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+    }
+  }
+</style>

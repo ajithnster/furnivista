@@ -60,6 +60,24 @@
                     border-radius: 12px; background: #111827; }
   .planbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
   .planbar a { color: var(--ink); font-size: 12.5px; }
+  /* Branded sites (SITE.brand): a header above the plan editor (brand · product, then the note and
+     Open in a new tab) on warm ivory, matching the editor's Rockworth look. */
+  .planhead { display: none; align-items: center; gap: 18px; padding: 4px 2px 0; }
+  body.brand .planhead { display: flex; }
+  body.brand.plan .wrap { max-width: 1760px; }   /* the editor's full toolbar labels fit from ~1600 px */
+  body.brand { --bg: #f5f1e9; --line: #e2dccf; }
+  .brandmark { font-size: 27px; font-weight: 800; letter-spacing: -0.035em; color: #202923; line-height: 1; }
+  .brandmark sup { font-size: 9px; font-weight: 600; margin-left: 1px; vertical-align: top; position: relative; top: 1px; }
+  .planhead-sep { width: 1px; height: 28px; background: var(--line); }
+  .planhead-title { font-size: 19px; font-weight: 500; letter-spacing: -0.01em; color: #252925; }
+  .planhead-mark { margin-left: auto; width: 96px; height: 40px; border-radius: 0 12px 0 0;
+                   background: linear-gradient(118deg, transparent 0 38%, #d4dcbf 38% 55%, #8ea05f 55% 72%, #657c3e 72%); }
+  body.brand .planbar .note { font-size: 13.5px; color: #4a4741; }
+  .planbar a.newtab { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px;
+                      font-size: 13.5px; font-weight: 500; color: #252925; text-decoration: none; }
+  .planbar a.newtab:hover { background: rgba(37, 41, 37, .06); }
+  body.brand .planbox iframe { border: 0; border-radius: 16px; background: #f5f1e9; height: calc(100vh - 176px);
+                               box-shadow: 0 0 0 1px var(--line); }
   /* "View in your room": QR code for the phone upload page, bottom-right of the stage. */
   .phone { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 12px; align-items: center; max-width: 330px;
            background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 10px 10px;
@@ -129,9 +147,17 @@
       <button class="chip phoneOpen hide" id="phoneOpen" type="button">📱 View in your room</button>
     </div>
     <div class="planbox" id="planBox">
+      <div class="planhead">
+        <span class="brandmark"><span id="brandName"></span><sup>®</sup></span>
+        <span class="planhead-sep" aria-hidden="true"></span>
+        <span class="planhead-title" id="brandProduct"></span>
+        <span class="planhead-mark" aria-hidden="true"></span>
+      </div>
       <div class="planbar">
         <span class="note">Draw your <span class="planNameLc">house plan</span> in 2D, then view it in 3D. Plans are saved in this browser.</span>
-        <a href="plan/" target="_blank" rel="noopener">Open in a new tab ↗</a>
+        <a class="newtab" href="plan/" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+          Open in a new tab</a>
       </div>
       <iframe id="planFrame" title="Plan editor" allow="fullscreen; clipboard-write"></iframe>
     </div>
@@ -1814,6 +1840,11 @@ $("#meetDownload").onclick = () => { const k = meet.sel; meet.sel = -1; drawMeet
   const a = document.createElement("a"); a.download = "meeting-room.png"; a.href = meetCv.toDataURL("image/png"); a.click(); meet.sel = k; drawMeet(); };
 
 for (const el of document.querySelectorAll(".planName")) el.textContent = SITE.planName;
+if (SITE.brand) {
+  document.body.classList.add("brand");
+  $("#brandName").textContent = SITE.brand.name;
+  $("#brandProduct").textContent = SITE.brand.product;
+}
 for (const el of document.querySelectorAll(".planNameLc")) el.textContent = SITE.planName.toLowerCase();
 // Without the room tabs (office site) the page opens on the Meeting room.
 if (SITE.rooms) switchRoom(0);

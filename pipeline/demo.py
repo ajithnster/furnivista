@@ -64,7 +64,9 @@ MEETING_SAMPLE = HERE.parent / "rooms" / "meeting-room" / "sample-plan.jpg"
 SITES = {
     # Office showroom: real office chairs (Rockworth) instead of the home lounge chairs.
     "officein": {"rooms": False, "planName": "Workplace plan", "hide": ["emma-chair", "wallace-chair"],
-                 "categories": ["chair", "dining-chair", "dining-table"]},     # what the Meeting room offers
+                 "categories": ["chair", "dining-chair", "dining-table"],      # what the Meeting room offers
+                 # Header above the plan editor (Workplace plan tab): brand and product name.
+                 "brand": {"name": "Rockworth", "product": "Workspace Planner"}},
     "showroomin": {"rooms": True, "planName": "House plan"},
 }
 
