@@ -16,6 +16,7 @@ import { mergeRoomPlanFloors, selectableContentIds, type AddedContent } from '$l
 import { movePlanSelection } from '$lib/utils/moveToFloor';
 import { doorJoin } from '$lib/utils/scanAlignment';
 import { getCatalogItem } from '$lib/utils/furnitureCatalog';
+import { findRoomAt } from '$lib/utils/hitTesting';
 
 
 function uid(): string {
@@ -837,7 +838,8 @@ export function addCustomEntourage(name: string, dataUrl: string, aspect: number
 export const calibrationMode = writable<boolean>(false);
 export const calibrationPoints = writable<Point[]>([]);
 
-/** Delete a room's exclusive boundary and metadata, preserving neighboring rooms. */
+/** Delete a room's exclusive boundary, metadata and the furniture standing in it, preserving
+ *  neighboring rooms and what stands in them (a piece belongs to the innermost room around it). */
 export function removeRoom(id: string) {
   const floor = get(activeFloor);
   if (!floor) return;
@@ -845,8 +847,17 @@ export function removeRoom(id: string) {
   const room = rooms.find(room => room.id === id);
   if (!room) return;
   const retainedWalls = new Set(rooms.filter(room => room.id !== id).flatMap(room => room.walls));
+  const furnitureInRoom = new Set(floor.furniture
+    .filter(item => findRoomAt(item.position, rooms, floor.walls)?.id === id)
+    .map(item => item.id));
   beginUndoGroup();
   try {
+    if (furnitureInRoom.size) mutate(floor => {
+      floor.furniture = floor.furniture.filter(item => !furnitureInRoom.has(item.id));
+      if (floor.groups) floor.groups = floor.groups
+        .map(group => ({ ...group, elementIds: group.elementIds.filter(itemId => !furnitureInRoom.has(itemId)) }))
+        .filter(group => group.elementIds.length >= 2);
+    }, 'Deleted room');
     for (const wallId of room.walls) {
       if (!retainedWalls.has(wallId)) removeElement(wallId);
     }
