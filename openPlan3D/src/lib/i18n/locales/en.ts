@@ -622,6 +622,8 @@ export const en = {
   "buildTools.furniture": "Furniture",
   "buildTools.layouts": "Layouts",
   "buildTools.layoutsHelp": "Open a meeting room or office layout as a new plan. Your current plan stays in Projects.",
+  "buildTools.filters": "Filters",
+  "buildTools.noFavorites": "No favourites yet: tap the heart on a piece to keep it here.",
   "buildTools.tools": "Tools",
   "buildTools.select": "Select",
   "buildTools.selectHelp": "Click to select elements",

@@ -18,6 +18,7 @@
   import { createProjectFromRoomPlan, isRoomPlanJson } from '$lib/utils/roomplanImport';
   import TopBar from '$lib/components/toolbar/TopBar.svelte';
   import BuildPanel from '$lib/components/sidebar/BuildPanel.svelte';
+  import { isWorkplace } from '$lib/utils/siteMode';
   import PropertiesPanel from '$lib/components/sidebar/PropertiesPanel.svelte';
   import LayersPanel from '$lib/components/sidebar/LayersPanel.svelte';
 
@@ -45,6 +46,8 @@
   });
 
   let mode = $state<'2d' | '3d'>('2d');
+  /** Workplace plan in 2D: help, layers and history sit in the catalogue's fixed foot bar instead of floating over it. */
+  const utilitiesInPanel = $derived(isWorkplace() && mode === '2d');
   let ready = $state(false);
   let showHelp = $state(false);
   let shortcutCopyState = $state<'idle' | 'copying' | 'copied' | 'failed'>('idle');
@@ -241,7 +244,7 @@
           ></div>
         {/if}
         <div class="h-full max-md:fixed max-md:left-0 max-md:top-12 max-md:bottom-0 max-md:h-auto max-md:z-50 max-md:shadow-2xl max-md:transition-transform max-md:duration-200 {buildPanelOpen ? '' : 'max-md:-translate-x-full'}">
-          <BuildPanel />
+          <BuildPanel footer={utilitiesInPanel ? panelUtilities : undefined} />
         </div>
       {/if}
       <div class="flex-1 min-w-0 relative">
@@ -280,8 +283,22 @@
     </button>
   {/if}
 
+  {#snippet panelUtilities()}
+    <button class="grid place-items-center w-9 h-9 rounded-full bg-blue-500 text-white text-[15px] font-semibold hover:bg-blue-600 transition-colors"
+      onclick={() => showHelp = !showHelp} title={`${$t('shortcuts.title')} (?)`} aria-label={$t('shortcuts.title')}>?</button>
+    <span class="w-px h-6 bg-gray-200 mx-2" aria-hidden="true"></span>
+    <button class="grid place-items-center w-9 h-9 rounded-lg transition-colors {showLayers ? 'bg-blue-50 text-blue-500' : 'text-gray-700 hover:bg-gray-100'}"
+      onclick={() => showLayers = !showLayers} title={$t('editorPanels.layersTitle')} aria-label={$t('editorPanels.layers')} aria-expanded={showLayers}>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5"/></svg>
+    </button>
+    <button class="grid place-items-center w-9 h-9 rounded-lg transition-colors {showUndoHistory ? 'bg-blue-50 text-blue-500' : 'text-gray-700 hover:bg-gray-100'}"
+      onclick={(event) => toggleHistory(event.currentTarget)} title={$t('undoHistory.title')} aria-label={$t('editorPanels.history')} aria-expanded={showUndoHistory}>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+    </button>
+  {/snippet}
+
   <!-- Layers toggle button -->
-  {#if mode === '2d'}
+  {#if mode === '2d' && !utilitiesInPanel}
     <button
       class="max-md:hidden fixed bottom-4 left-14 w-8 h-8 rounded-full shadow-lg hover:bg-slate-600 transition-colors z-50 text-sm"
       class:bg-blue-600={showLayers}
@@ -296,6 +313,7 @@
   {/if}
 
   <!-- Undo History toggle button -->
+  {#if !utilitiesInPanel}
   <button
     class="max-md:hidden fixed bottom-4 left-24 w-8 h-8 rounded-full shadow-lg hover:bg-slate-600 transition-colors z-50 text-sm"
     class:bg-blue-600={showUndoHistory}
@@ -307,16 +325,19 @@
     aria-label={$t('editorPanels.history')}
       aria-expanded={showUndoHistory}
   >⟲</button>
+  {/if}
 
   <UndoHistoryPanel bind:visible={showUndoHistory} returnFocusTo={historyTrigger} />
 
   <!-- Help button (desktop only — keyboard shortcuts are meaningless on touch) -->
+  {#if !utilitiesInPanel}
   <button
     class="max-md:hidden fixed bottom-4 left-4 w-8 h-8 rounded-full bg-slate-700 text-white text-sm font-bold shadow-lg hover:bg-slate-600 transition-colors z-50"
     onclick={() => showHelp = !showHelp}
     title={`${$t('shortcuts.title')} (?)`}
     aria-label={$t('shortcuts.title')}
   >?</button>
+  {/if}
 
   <!-- Shortcuts overlay -->
   {#if showHelp}

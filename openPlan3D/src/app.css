@@ -8,16 +8,16 @@
    (600+, so primary buttons are charcoal); grey and slate = warm neutrals; emerald (quote, saved) =
    olive. The plan canvas maps its colours to the same tokens (src/lib/utils/brandCanvas.ts). */
 html[data-brand="rockworth"] {
-  --rw-charcoal: #2b2a27;
-  --rw-charcoal-deep: #232220;
-  --rw-ivory: #f6f3ec;
+  --rw-charcoal: #252925;
+  --rw-charcoal-deep: #1d201d;
+  --rw-ivory: #f5f1e9;
   --rw-ivory-deep: #efeadf;
-  --rw-surface: #fffdf9;
+  --rw-surface: #fbf9f5;
   --rw-line: #e2dccf;
   --rw-muted: #6e6a60;
-  --rw-olive: #6b7a45;
-  --rw-olive-deep: #56633a;
-  --rw-olive-soft: #eef0e4;
+  --rw-olive: #657c3e;
+  --rw-olive-deep: #52662f;
+  --rw-olive-soft: #eef1e5;
 
   --color-blue-50: var(--rw-olive-soft);
   --color-blue-100: #e3e8d2;

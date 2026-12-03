@@ -6,23 +6,23 @@
  * keep the neutral colours.
  */
 
-const OLIVE = '#6b7a45';
+const OLIVE = '#657c3e';
 
 /** Fixed canvas colours → Rockworth tokens (lower-case #rgb / #rrggbb; an alpha suffix is kept). */
 const ROCKWORTH: Record<string, string> = {
   // Selection, hover and snapping highlights: olive
-  '#3b82f6': OLIVE, '#2563eb': '#56633a', '#60a5fa': '#8a9a62', '#93c5fd': '#aab886', '#bfdbfe': '#cbd4ae',
+  '#3b82f6': OLIVE, '#2563eb': '#52662f', '#60a5fa': '#8a9a62', '#93c5fd': '#aab886', '#bfdbfe': '#cbd4ae',
   '#dbeafe': '#e3e8d2', '#eff6ff': '#eef0e4', '#6366f1': OLIVE,
   // Distance-to-wall badges of the selected piece
-  '#f97316': OLIVE, '#ea580c': '#56633a',
+  '#f97316': OLIVE, '#ea580c': '#52662f',
   // Ground and grid: warm ivory
-  '#f8f9fa': '#f6f3ec', '#fafafa': '#f6f3ec', '#f1f3f5': '#efeadf', '#f0f1f3': '#efeadf',
+  '#f8f9fa': '#f5f1e9', '#fafafa': '#f5f1e9', '#f1f3f5': '#efeadf', '#f0f1f3': '#efeadf',
   '#e8eaed': '#ebe5d8', '#e5e7eb': '#e2dccf', '#d1d5db': '#d9d1c0', '#cbd5e1': '#d6cfbf',
   // Walls and linework: charcoal
-  '#444': '#2b2a27', '#444444': '#2b2a27', '#404040': '#2b2a27', '#333333': '#232220', '#333': '#232220',
+  '#444': '#252925', '#444444': '#252925', '#404040': '#252925', '#333333': '#232220', '#333': '#232220',
   '#555': '#3a3835', '#666': '#4a4741', '#999': '#8a8478',
   // Labels and dimensions: high-contrast charcoal and warm grey
-  '#1e293b': '#2b2a27', '#374151': '#3a3835', '#64748b': '#6e6a60', '#6b7280': '#6e6a60', '#b0b8c4': '#7d776b',
+  '#1e293b': '#252925', '#374151': '#3a3835', '#64748b': '#6e6a60', '#6b7280': '#6e6a60', '#b0b8c4': '#7d776b',
 };
 const BLUE_RGB = /rgba?\(\s*59\s*,\s*130\s*,\s*246\s*(,\s*[\d.]+\s*)?\)/g;
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})([0-9a-f]{2})?$/;
@@ -34,7 +34,7 @@ export function brandColor(value: string): string {
     const mapped = ROCKWORTH[`#${hex[1]}`];
     return mapped ? mapped + (hex[2] ?? '') : value;
   }
-  return value.replace(BLUE_RGB, (_m, alpha?: string) => `rgba(107, 122, 69${alpha ?? ', 1'})`);
+  return value.replace(BLUE_RGB, (_m, alpha?: string) => `rgba(101, 124, 62${alpha ?? ', 1'})`);
 }
 
 /** Canvas text in the brand font instead of the generic sans-serif. */

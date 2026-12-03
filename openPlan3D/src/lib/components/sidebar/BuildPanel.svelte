@@ -7,7 +7,7 @@
   import { modalDialog } from '$lib/utils/modalDialog';
   import { openProject } from '$lib/services/projectOpening';
   import ImportError from '$lib/components/ImportError.svelte';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, type Snippet } from 'svelte';
   import { get } from 'svelte/store';
   import { activateMeasurementTool, selectedTool, placingFurnitureId, placingDoorType, placingWindowType, placingStair, addStair, placingColumn, placingColumnShape, activeFloor, setBackgroundImage, canvasCamX, canvasCamY, placingEntourageId, addCustomEntourage } from '$lib/stores/project';
   import type { Tool } from '$lib/stores/project';
@@ -29,6 +29,12 @@
   import { orderedFloors } from '$lib/utils/floors';
   import { selectableContentIds, type AddedContent } from '$lib/utils/roomplanMerge';
   import { interchangeProjectName } from '$lib/utils/interchange';
+
+  /** Utility buttons (help, layers, history) shown in a fixed bar at the panel's foot (Workplace plan). */
+  let { footer }: { footer?: Snippet } = $props();
+  let panel = $state<HTMLDivElement>();
+  /** Workplace catalogue: the Favourites filter behind the search box's filter button. */
+  let showFilters = $state(false);
 
   const openingLifetime = new AbortController();
   onDestroy(() => openingLifetime.abort());
@@ -387,11 +393,11 @@
   }
 
   function updateHoverPos(e: MouseEvent) {
-    const sidebarRight = 256; // w-64 = 16rem = 256px
+    const sidebarRight = panel?.getBoundingClientRect().right ?? 256;   // the panel's width varies by site and screen
     const viewportW = window.innerWidth;
     const tooltipW = 220;
     // Position to the right of sidebar, or left if no space
-    const x = (sidebarRight + tooltipW + 8) < viewportW ? sidebarRight + 8 : -tooltipW - 8;
+    const x = (sidebarRight + tooltipW + 8) < viewportW ? sidebarRight + 8 : Math.max(8, sidebarRight - tooltipW - 8);
     // Vertically align near the mouse, clamped to viewport
     const y = Math.min(Math.max(e.clientY - 40, 8), window.innerHeight - 200);
     hoverPos = { x, y };
@@ -415,14 +421,20 @@
   };
 </script>
 
-<div class="w-64 bg-white border-r border-gray-200 flex flex-col h-full overflow-hidden">
+<!-- Workplace plan: a wider warm-ivory catalogue (300 px, 352 px on wide screens; at most 88% of a phone). -->
+<div bind:this={panel} class="{workplace ? 'rw-panel w-[300px] xl:w-[352px] max-w-[88vw]' : 'w-64 bg-white'} border-r border-gray-200 flex flex-col h-full overflow-hidden">
   <!-- Tabs -->
   {#if workplace}
-    <div class="flex gap-1 p-2 m-3 mb-1 rounded-full bg-gray-100" role="tablist">
+    <div class="grid grid-cols-2 gap-2 px-4 pt-4 pb-3" role="tablist">
       {#each [['objects', 'buildTools.furniture'], ['layouts', 'buildTools.layouts']] as const as [tab, label]}
-        <button role="tab" aria-selected={activeTab === tab}
-          class="flex-1 py-1.5 rounded-full text-[13px] font-medium transition-colors {activeTab === tab ? 'bg-slate-800 text-white shadow-sm' : 'text-gray-500 hover:text-gray-800'}"
-          onclick={() => activeTab = tab}>{$t(label)}</button>
+        <button role="tab" aria-selected={activeTab === tab} class="rw-tab" class:rw-tab-active={activeTab === tab} onclick={() => activeTab = tab}>
+          {#if tab === 'objects'}
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v8H7zM5 12h14v3H5zM7 15v5M17 15v5"/></svg>
+          {:else}
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5"/></svg>
+          {/if}
+          {$t(label)}
+        </button>
       {/each}
     </div>
   {:else}
@@ -442,7 +454,7 @@
   </div>
   {/if}
 
-  <div class="flex-1 overflow-y-auto p-3">
+  <div class="flex-1 overflow-y-auto {workplace ? 'px-4 pt-1 pb-6' : 'p-3'}">
     {#if activeTab === 'draw'}
       <div class="space-y-1">
         <h3 class="text-xs font-semibold text-gray-400 uppercase mb-2">{$t('buildTools.tools')}</h3>
@@ -699,9 +711,87 @@
         {#if layoutError}<ImportError message={layoutError} onDismiss={() => layoutError = null} />{/if}
       </div>
 
+    {:else if activeTab === 'objects' && workplace}
+      <!-- Workplace catalogue: product cards in the Rockworth look. Same search, favourites, recent list,
+           click-to-place and drag-and-drop as the House plan catalogue below. -->
+      <div class="rw-catalogue">
+        <div class="rw-search">
+          <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
+          {#if search}
+            <button class="rw-search-button" onclick={() => search = ''} title={$t('objectControls.clear')} aria-label={$t('objectControls.clear')}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          {/if}
+          <button class="rw-search-button" class:rw-on={showFilters || selectedCategory === 'Favorites'} onclick={() => showFilters = !showFilters}
+            aria-expanded={showFilters} aria-label={$t('buildTools.filters')} title={$t('buildTools.filters')}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+          </button>
+        </div>
+        {#if showFilters}
+          <div class="flex gap-2">
+            <button class="rw-chip" class:rw-chip-on={selectedCategory !== 'Favorites'} onclick={() => selectedCategory = 'All'}>{$t('objectControls.all')}</button>
+            <button class="rw-chip" class:rw-chip-on={selectedCategory === 'Favorites'} onclick={() => selectedCategory = 'Favorites'}>
+              {$t('objectControls.favorites')}{favoriteIds.length ? ` (${favoriteItems.length})` : ''}
+            </button>
+          </div>
+        {/if}
+        {#if search}
+          <p class="rw-note">{$t(filtered.length === 1 ? 'objectControls.result' : 'objectControls.results', { count: filtered.length, query: search })}</p>
+        {/if}
+
+        <!-- Recent: one compact row of the last four pieces placed -->
+        {#if !search && selectedCategory !== 'Favorites' && recentItems.length > 0}
+          <section class="rw-recent">
+            <h3 class="rw-label">{$t('objectControls.recent')}</h3>
+            <div class="grid grid-cols-4 gap-2">
+              {#each recentItems.slice(0, 4) as item (item.id)}
+                <button class="rw-recent-item" class:rw-placing={currentPlacing === item.id}
+                  onclick={() => onFurnitureClick(item)} draggable="true"
+                  ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
+                  onmouseenter={(e) => onItemMouseEnter(e, item)} onmousemove={onItemMouseMove} onmouseleave={onItemMouseLeave}
+                  title={furnitureName(item.id, $locale)}>
+                  <span class="rw-recent-image"><FurnitureThumbnail catalogId={item.id} name={furnitureName(item.id, $locale)} color={item.color} /></span>
+                  <span class="rw-recent-name">{furnitureName(item.id, $locale)}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
+
+        <!-- Products: two columns of equal cards -->
+        <div class="grid grid-cols-2 gap-3">
+          {#each filtered as item (item.id)}
+            {@const name = furnitureName(item.id, $locale)}
+            <div class="relative">
+              <button class="rw-card" class:rw-placing={currentPlacing === item.id}
+                onclick={() => onFurnitureClick(item)} draggable="true"
+                ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
+                onmouseenter={(e) => onItemMouseEnter(e, item)} onmousemove={onItemMouseMove} onmouseleave={onItemMouseLeave}>
+                <span class="rw-card-image"><FurnitureThumbnail catalogId={item.id} {name} color={item.color} /></span>
+                <span class="rw-card-text">
+                  <span class="rw-card-name">{name}</span>
+                  <span class="rw-card-size">{item.width} × {item.depth} cm</span>
+                </span>
+              </button>
+              <button class="rw-heart" class:rw-heart-on={favoriteIds.includes(item.id)}
+                onclick={() => toggleFavorite(item.id)}
+                aria-label={$t(favoriteIds.includes(item.id) ? 'objectControls.remove' : 'objectControls.add', { name })}
+                aria-pressed={favoriteIds.includes(item.id)}
+                title={$t(favoriteIds.includes(item.id) ? 'objectControls.removeHint' : 'objectControls.addHint')}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill={favoriteIds.includes(item.id) ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.6 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>
+              </button>
+            </div>
+          {/each}
+        </div>
+        {#if selectedCategory === 'Favorites' && filtered.length === 0}
+          <p class="rw-note text-center py-6">{$t('buildTools.noFavorites')}</p>
+        {/if}
+      </div>
+
     {:else if activeTab === 'objects'}
       <div class="space-y-2">
-        {#if !workplace}<CustomModelPanel />{/if}
+        <CustomModelPanel />
         <!-- Search with clear button and result count -->
         <div class="relative">
           <input
@@ -723,8 +813,7 @@
         {#if search}
           <div class="text-[10px] text-gray-400 px-1">{$t(filtered.length === 1 ? 'objectControls.result' : 'objectControls.results', { count: filtered.length, query: search })}</div>
         {/if}
-        <!-- Category filter (the Workplace plan has one category: office furniture) -->
-        {#if !workplace}
+        <!-- Category filter -->
         <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
           <button
             class="px-2 py-0.5 rounded-full text-[10px] font-medium {selectedCategory === 'All' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}"
@@ -742,7 +831,6 @@
             >{catalogCategoryLabels[cat] ? $t(catalogCategoryLabels[cat]) : cat}</button>
           {/each}
         </div>
-        {/if}
 
         <!-- Recent Items -->
         {#if !search && selectedCategory === 'All' && recentItems.length > 0}
@@ -783,7 +871,7 @@
             {@const s = search.toLowerCase()}
             <div class="relative">
               <button
-                class="w-full h-full flex flex-col items-center gap-1 rounded-lg transition-colors cursor-grab active:cursor-grabbing {workplace ? 'p-2 border bg-white' : 'p-3 border-2'} {currentPlacing === item.id ? 'border-blue-400 bg-blue-50 ring-1 ring-blue-300' : workplace ? 'border-gray-200 hover:border-blue-500' : 'border-gray-100 hover:border-blue-300 hover:bg-blue-50'}"
+                class="w-full h-full flex flex-col items-center gap-1 p-3 rounded-lg border-2 transition-colors cursor-grab active:cursor-grabbing {currentPlacing === item.id ? 'border-blue-400 bg-blue-50 ring-1 ring-blue-300' : 'border-gray-100 hover:border-blue-300 hover:bg-blue-50'}"
                 onclick={() => onFurnitureClick(item)}
                 draggable="true"
                 ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
@@ -791,8 +879,7 @@
                 onmousemove={onItemMouseMove}
                 onmouseleave={onItemMouseLeave}
               >
-                <!-- Workplace: a large product picture on a warm tile, as on the shop's product cards -->
-                <div class={workplace ? 'w-full aspect-square rounded-md bg-gray-50 p-2 mb-1' : 'w-12 h-12'}><FurnitureThumbnail catalogId={item.id} name={furnitureName(item.id, $locale)} color={item.color} /></div>
+                <div class="w-12 h-12"><FurnitureThumbnail catalogId={item.id} name={furnitureName(item.id, $locale)} color={item.color} /></div>
                 {#if s && furnitureName(item.id, $locale).toLowerCase().includes(s)}
                   {@const idx = furnitureName(item.id, $locale).toLowerCase().indexOf(s)}
                   <span class="text-xs font-medium text-gray-600">{furnitureName(item.id, $locale).slice(0, idx)}<mark class="bg-yellow-200 text-gray-800 rounded-sm px-0.5">{furnitureName(item.id, $locale).slice(idx, idx + s.length)}</mark>{furnitureName(item.id, $locale).slice(idx + s.length)}</span>
@@ -812,8 +899,7 @@
           {/each}
         </div>
 
-        <!-- Entourage: 2D presentation symbols (people, cars, planting); not in the Workplace plan -->
-        {#if !workplace}
+        <!-- Entourage: 2D presentation symbols (people, cars, planting) -->
         <div class="pt-3 mt-2 border-t border-gray-100">
           <h3 class="text-xs font-semibold text-gray-400 uppercase mb-2">{$t('entourageLabels.title')}</h3>
           {#each entourageCategories as cat}
@@ -861,10 +947,13 @@
           {#if symbolUploadError}<p role="alert" class="text-xs text-red-700">{$t(`entourageLabels.${symbolUploadError}`)}</p>{/if}
           <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden" bind:this={entourageFileInput} onchange={onEntourageUpload} />
         </div>
-        {/if}
       </div>
     {/if}
   </div>
+  {#if footer}
+    <!-- Fixed utility bar: outside the scrolling catalogue, so it never covers a card -->
+    <div class="rw-footer">{@render footer()}</div>
+  {/if}
 </div>
 
 <!-- Furniture Hover Preview Tooltip -->
@@ -967,3 +1056,56 @@
 {#if importError}
   <ImportError message={importError} onDismiss={() => importError = null} />
 {/if}
+
+<style>
+  /* Workplace plan catalogue (Rockworth reference): warm ivory panel, charcoal text, olive accents,
+     10–14 px radii, subtle warm borders. Colours are the brand tokens in app.css. */
+  .rw-panel { background: var(--rw-ivory, #f5f1e9); color: var(--rw-charcoal, #252925); }
+  .rw-tab {
+    display: flex; align-items: center; justify-content: center; gap: 0.5rem; height: 2.75rem;
+    border: 1px solid var(--rw-line, #e2dccf); border-radius: 12px; background: var(--rw-surface, #fbf9f5);
+    font-size: 0.95rem; font-weight: 500; color: var(--rw-charcoal, #252925); transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .rw-tab:hover { border-color: var(--rw-olive, #657c3e); }
+  .rw-tab-active { background: var(--rw-olive, #657c3e); border-color: var(--rw-olive, #657c3e); color: #fff; box-shadow: 0 1px 2px rgb(37 41 37 / 0.15); }
+  .rw-catalogue { display: flex; flex-direction: column; gap: 0.875rem; }
+  .rw-search {
+    display: flex; align-items: center; gap: 0.25rem; height: 2.875rem; padding: 0 0.375rem 0 0.875rem;
+    border: 1px solid var(--rw-line, #e2dccf); border-radius: 12px; background: var(--rw-surface, #fbf9f5);
+    box-shadow: 0 1px 2px rgb(37 41 37 / 0.04);
+  }
+  .rw-search:focus-within { border-color: var(--rw-olive, #657c3e); box-shadow: 0 0 0 3px rgb(101 124 62 / 0.15); }
+  .rw-search-icon { flex: none; color: var(--rw-charcoal, #252925); }
+  .rw-search input { flex: 1; min-width: 0; height: 100%; padding: 0 0.375rem; background: transparent; border: 0; outline: none; font-size: 0.9375rem; color: var(--rw-charcoal, #252925); }
+  .rw-search input::placeholder { color: var(--rw-muted, #6e6a60); }
+  .rw-search-button { flex: none; display: grid; place-items: center; width: 2.125rem; height: 2.125rem; border-radius: 9px; color: var(--rw-charcoal, #252925); }
+  .rw-search-button:hover, .rw-search-button.rw-on { background: var(--rw-olive-soft, #eef0e4); color: var(--rw-olive, #657c3e); }
+  .rw-chip { padding: 0.375rem 0.875rem; border: 1px solid var(--rw-line, #e2dccf); border-radius: 999px; font-size: 0.8125rem; color: var(--rw-charcoal, #252925); background: var(--rw-surface, #fbf9f5); }
+  .rw-chip-on { background: var(--rw-olive, #657c3e); border-color: var(--rw-olive, #657c3e); color: #fff; }
+  .rw-note { font-size: 0.75rem; color: var(--rw-muted, #6e6a60); }
+  .rw-label { margin-bottom: 0.5rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--rw-charcoal, #252925); }
+  .rw-recent { padding-bottom: 0.875rem; border-bottom: 1px solid var(--rw-line, #e2dccf); }
+  .rw-recent-item { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; min-width: 0; cursor: grab; }
+  .rw-recent-item:active { cursor: grabbing; }
+  .rw-recent-image { display: block; width: 100%; height: 3.5rem; padding: 0.25rem; border-radius: 10px; background: #ece7dd; border: 1px solid transparent; transition: border-color 0.15s; }
+  .rw-recent-item:hover .rw-recent-image, .rw-recent-item.rw-placing .rw-recent-image { border-color: var(--rw-olive, #657c3e); }
+  .rw-recent-name { width: 100%; font-size: 0.6875rem; line-height: 1.2; text-align: center; color: var(--rw-charcoal, #252925); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .rw-card {
+    display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0; text-align: left; overflow: hidden;
+    border: 1px solid var(--rw-line, #e2dccf); border-radius: 14px; background: var(--rw-surface, #fbf9f5);
+    box-shadow: 0 1px 2px rgb(37 41 37 / 0.05); cursor: grab; transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+  }
+  .rw-card:active { cursor: grabbing; }
+  .rw-card:hover { border-color: #c9c1ae; box-shadow: 0 6px 18px -8px rgb(37 41 37 / 0.25); }
+  .rw-card.rw-placing { border-color: var(--rw-olive, #657c3e); box-shadow: 0 0 0 2px rgb(101 124 62 / 0.35); }
+  .rw-card-image { display: block; height: 8.25rem; padding: 0.75rem 0.75rem 0.5rem; background: linear-gradient(180deg, #f1ede5 0%, #e9e4d9 100%); }
+  .rw-card-text { display: flex; flex-direction: column; gap: 0.125rem; min-height: 4.875rem; padding: 0.625rem 0.75rem 0.75rem; }
+  .rw-card-name { font-size: 0.875rem; font-weight: 500; line-height: 1.25; letter-spacing: -0.005em; color: var(--rw-charcoal, #252925); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .rw-card-size { font-size: 0.75rem; color: var(--rw-muted, #6e6a60); font-variant-numeric: tabular-nums; }
+  .rw-heart { position: absolute; top: 0.5rem; right: 0.5rem; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; color: var(--rw-olive, #657c3e); transition: background-color 0.15s; }
+  .rw-heart:hover { background: rgb(255 255 255 / 0.7); }
+  .rw-footer {
+    flex: none; display: flex; align-items: center; gap: 0.25rem; height: 3.5rem; padding: 0 1rem;
+    border-top: 1px solid var(--rw-line, #e2dccf); background: var(--rw-surface, #fbf9f5);
+  }
+</style>

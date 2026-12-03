@@ -1,7 +1,11 @@
 <script lang="ts">
   import { getModelFile } from '$lib/utils/furnitureModelFiles';
+  import { productPhoto } from '$lib/utils/productPhotos';
 
   let { catalogId, name, color }: { catalogId: string; name: string; color: string } = $props();
+  /** A product photo, when this site has one for the piece; the 3D render is the fallback. */
+  let photo = $state<string | null>(null);
+  $effect(() => { photo = productPhoto(catalogId); });
   let element: HTMLDivElement;
   let src = $state<string | null>(null);
 
@@ -14,7 +18,7 @@
     const load = async () => {
       if (started) return;
       started = true;
-      if (!file) return;
+      if (!file || productPhoto(catalogId)) return;   // a photo needs no 3D render
       try {
         // Three.js and model bytes are needed only for visible catalog previews.
         const { generateThumbnail } = await import('$lib/utils/furnitureThumbnails');
@@ -35,7 +39,9 @@
 </script>
 
 <div bind:this={element} class="flex h-full w-full items-center justify-center">
-  {#if src}
+  {#if photo}
+    <img src={photo} alt={name} class="max-h-full max-w-full object-contain" loading="lazy" onerror={() => photo = null} />
+  {:else if src}
     <img {src} alt={name} class="max-h-full max-w-full object-contain" />
   {:else}
     <div class="w-8 h-8 rounded-lg flex items-center justify-center" style:background-color={`${color}20`}>

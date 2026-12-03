@@ -24,10 +24,10 @@ it('keeps the whole catalogue and the default look on the House plan', () => {
 
 it('paints the Workplace canvas in the Rockworth colours, keeping alpha and leaving other colours', async () => {
   const { brandColor, brandFont } = await import('$lib/utils/brandCanvas');
-  expect(brandColor('#3b82f6')).toBe('#6b7a45');
-  expect(brandColor('#3B82F680')).toBe('#6b7a4580');
-  expect(brandColor('#444')).toBe('#2b2a27');
-  expect(brandColor('rgba(59, 130, 246, 0.1)')).toBe('rgba(107, 122, 69, 0.1)');
+  expect(brandColor('#3b82f6')).toBe('#657c3e');
+  expect(brandColor('#3B82F680')).toBe('#657c3e80');
+  expect(brandColor('#444')).toBe('#252925');
+  expect(brandColor('rgba(59, 130, 246, 0.1)')).toBe('rgba(101, 124, 62, 0.1)');
   expect(brandColor('#ef4444')).toBe('#ef4444');
   expect(brandFont('bold 12px sans-serif')).toBe('bold 12px "DM Sans Variable", sans-serif');
 });

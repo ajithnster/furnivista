@@ -622,6 +622,8 @@ export const pt = {
   "buildTools.furniture": "Mobiliário",
   "buildTools.layouts": "Layouts",
   "buildTools.layoutsHelp": "Abra uma sala de reunião ou um layout de escritório como novo projeto. O projeto atual fica em Projetos.",
+  "buildTools.filters": "Filtros",
+  "buildTools.noFavorites": "Ainda sem favoritos: toque no coração de uma peça para guardá-la aqui.",
   "buildTools.tools": "Ferramentas",
   "buildTools.select": "Selecionar",
   "buildTools.selectHelp": "Clique para selecionar elementos",
