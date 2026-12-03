@@ -3,7 +3,7 @@
 cache/
 out/
 __pycache__/
-models/
+/models/
 # openPlan3D editor (copied from its own repo): source tracked, generated files not
 openPlan3D/node_modules/
 openPlan3D/build*/
