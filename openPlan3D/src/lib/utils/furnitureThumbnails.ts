@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import { disposeModel, loadCatalogModel } from './furnitureModelResources';
 
-const SIZE = 128;
+// 256 px: sharp in the Workplace plan's large product cards and on high-density screens.
+const SIZE = 256;
 const cache = new Map<string, string>();
 const pending = new Map<string, Promise<string | null>>();
 

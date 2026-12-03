@@ -20,6 +20,7 @@ import { getWallTextureCanvas, getFloorTextureCanvas } from '$lib/utils/textureG
 import { getEntourageDef } from '$lib/utils/entourageCatalog';
 import type { EntourageItem, CustomEntourageDef } from '$lib/models/types';
 import { interiorRoomExtent } from '$lib/utils/interiorArea';
+import { isWorkplace } from './siteMode';
 
 // ── Wall geometry helpers ────────────────────────────────────────────
 
@@ -922,7 +923,8 @@ export function drawFurnitureItem(cs: CanvasState, item: FurnitureItem, selected
   drawFurnitureIcon(ctx, item.catalogId, w, d, itemColor, strokeColor);
 
   const fontSize = Math.max(8, Math.min(12, Math.min(w, d) * 0.2));
-  if (Math.min(w, d) > 20) {
+  // The Workplace plan names a piece only while it is selected, so the layout reads clearly.
+  if (Math.min(w, d) > 20 && (selected || !isWorkplace())) {
     ctx.save();
     // Mirror the symbol, while keeping its caption readable.
     ctx.scale(Math.sign(sx) || 1, Math.sign(sy) || 1);
@@ -1411,7 +1413,7 @@ export function drawRoomFloorPattern(cs: CanvasState, room: Room, screenPoly: Po
     if (texCanvas) {
       ctx.save();
       traceRoomRings(ctx, screenPoly, holes); ctx.clip('evenodd');
-      ctx.globalAlpha = 0.5;
+      ctx.globalAlpha = isWorkplace() ? 0.3 : 0.5;   // softer floor textures on the Workplace plan
       const scale = zoom * 0.15;
       ctx.scale(scale, scale);
       const pat = ctx.createPattern(texCanvas, 'repeat');

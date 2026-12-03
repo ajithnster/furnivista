@@ -19,6 +19,9 @@
   import { furnitureCatalog, furnitureCategories, offeredInCatalog } from '$lib/utils/furnitureCatalog';
   import type { FurnitureDef } from '$lib/utils/furnitureCatalog';
   import { isWorkplace } from '$lib/utils/siteMode';
+  import { houseTemplates } from '$lib/utils/houseTemplates';
+  import { goto } from '$app/navigation';
+  import { base } from '$app/paths';
   import FurnitureThumbnail from './FurnitureThumbnail.svelte';
   import CustomModelPanel from './CustomModelPanel.svelte';
   import { createProjectFromRoomPlan, extractRoomJsonFromZip, importRoomPlanFloors, interchangeStateFromRoomPlan, roomPlanImportOptions, roomPlanStoryIndices, validateRoomPlan, ORTHO_VERSION } from '$lib/utils/roomplanImport';
@@ -35,9 +38,20 @@
   let unsupportedImage = $state(false);
 
   // AreaSummaryPanel moved to top bar dialog
-  // The Workplace plan (office showroom) shows only its office furniture: no Build or Rooms tabs for now.
+  // The Workplace plan (office showroom) has Furniture (office pieces) and Layouts (meeting rooms and
+  // office floors to start from): no Build or Rooms tabs for now.
   const workplace = isWorkplace();
-  let activeTab = $state<'draw' | 'rooms' | 'objects'>(workplace ? 'objects' : 'draw');
+  let activeTab = $state<'draw' | 'rooms' | 'objects' | 'layouts'>(workplace ? 'objects' : 'draw');
+  let layoutError = $state<string | null>(null);
+
+  /** Opens a layout as a new project; the open plan stays in the library. */
+  async function openLayout(index: number) {
+    layoutError = null;
+    try {
+      const project = await openProject(houseTemplates[index].create, 'new', openingLifetime.signal);
+      if (project) await goto(`${base}/editor?id=${encodeURIComponent(project.id)}`);
+    } catch (error) { layoutError = error instanceof Error ? error.message : String(error); }
+  }
   let constructionOpen = $state(true);
   let selectedCategory = $state<string>('All');
   // RoomPlan import dialog state
@@ -404,7 +418,13 @@
 <div class="w-64 bg-white border-r border-gray-200 flex flex-col h-full overflow-hidden">
   <!-- Tabs -->
   {#if workplace}
-    <h2 class="px-4 pt-4 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">{$t('buildTools.officeFurniture')}</h2>
+    <div class="flex gap-1 p-2 m-3 mb-1 rounded-full bg-gray-100" role="tablist">
+      {#each [['objects', 'buildTools.furniture'], ['layouts', 'buildTools.layouts']] as const as [tab, label]}
+        <button role="tab" aria-selected={activeTab === tab}
+          class="flex-1 py-1.5 rounded-full text-[13px] font-medium transition-colors {activeTab === tab ? 'bg-slate-800 text-white shadow-sm' : 'text-gray-500 hover:text-gray-800'}"
+          onclick={() => activeTab = tab}>{$t(label)}</button>
+      {/each}
+    </div>
   {:else}
   <div class="flex border-b border-gray-200">
     <button
@@ -663,6 +683,22 @@
         </div>
       </div>
 
+    {:else if activeTab === 'layouts'}
+      <div class="space-y-2">
+        <p class="text-xs text-gray-500 px-1">{$t('buildTools.layoutsHelp')}</p>
+        {#each houseTemplates as layout, i}
+          <button class="w-full text-left p-3 rounded-lg border border-gray-200 bg-white hover:border-blue-500 hover:bg-blue-50 transition-colors"
+            onclick={() => openLayout(i)}>
+            <span class="flex items-baseline justify-between gap-2">
+              <span class="text-sm font-medium text-gray-900">{layout.name}</span>
+              <span class="text-[11px] text-gray-500 shrink-0">{layout.area}</span>
+            </span>
+            <span class="block mt-1 text-xs text-gray-500 leading-snug">{layout.description}</span>
+          </button>
+        {/each}
+        {#if layoutError}<ImportError message={layoutError} onDismiss={() => layoutError = null} />{/if}
+      </div>
+
     {:else if activeTab === 'objects'}
       <div class="space-y-2">
         {#if !workplace}<CustomModelPanel />{/if}
@@ -747,7 +783,7 @@
             {@const s = search.toLowerCase()}
             <div class="relative">
               <button
-                class="w-full h-full flex flex-col items-center gap-1 p-3 rounded-lg border-2 transition-colors cursor-grab active:cursor-grabbing {currentPlacing === item.id ? 'border-blue-400 bg-blue-50 ring-1 ring-blue-300' : 'border-gray-100 hover:border-blue-300 hover:bg-blue-50'}"
+                class="w-full h-full flex flex-col items-center gap-1 rounded-lg transition-colors cursor-grab active:cursor-grabbing {workplace ? 'p-2 border bg-white' : 'p-3 border-2'} {currentPlacing === item.id ? 'border-blue-400 bg-blue-50 ring-1 ring-blue-300' : workplace ? 'border-gray-200 hover:border-blue-500' : 'border-gray-100 hover:border-blue-300 hover:bg-blue-50'}"
                 onclick={() => onFurnitureClick(item)}
                 draggable="true"
                 ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
@@ -755,7 +791,8 @@
                 onmousemove={onItemMouseMove}
                 onmouseleave={onItemMouseLeave}
               >
-                <div class="w-12 h-12"><FurnitureThumbnail catalogId={item.id} name={furnitureName(item.id, $locale)} color={item.color} /></div>
+                <!-- Workplace: a large product picture on a warm tile, as on the shop's product cards -->
+                <div class={workplace ? 'w-full aspect-square rounded-md bg-gray-50 p-2 mb-1' : 'w-12 h-12'}><FurnitureThumbnail catalogId={item.id} name={furnitureName(item.id, $locale)} color={item.color} /></div>
                 {#if s && furnitureName(item.id, $locale).toLowerCase().includes(s)}
                   {@const idx = furnitureName(item.id, $locale).toLowerCase().indexOf(s)}
                   <span class="text-xs font-medium text-gray-600">{furnitureName(item.id, $locale).slice(0, idx)}<mark class="bg-yellow-200 text-gray-800 rounded-sm px-0.5">{furnitureName(item.id, $locale).slice(idx, idx + s.length)}</mark>{furnitureName(item.id, $locale).slice(idx + s.length)}</span>

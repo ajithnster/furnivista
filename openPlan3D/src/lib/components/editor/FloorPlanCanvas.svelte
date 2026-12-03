@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { siteBrand } from '$lib/utils/siteMode';
+  import { brandContext } from '$lib/utils/brandCanvas';
   import { t, locale, translate } from '$lib/i18n';
   import { connectedWallGroup } from '$lib/utils/scanAlignment';
   import { furnitureName, customModelName } from '$lib/i18n/furnitureNames';
@@ -198,6 +200,8 @@
   let showLayerPanel = $state(false);
   let showMinimap = $state(true);
   let minimapCanvas = $state<HTMLCanvasElement>();
+  /** Mini-map canvases whose context already paints in the brand colours (it is re-created when shown again). */
+  const brandedCanvases = new WeakSet<HTMLCanvasElement>();
   const RULER_SIZE = 24;
 
   // These local display controls also change outside canvas pointer handlers.
@@ -1838,6 +1842,7 @@
 
   onMount(() => {
     ctx = canvas.getContext('2d')!;
+    if (siteBrand()) brandContext(ctx);   // Workplace plan: Rockworth canvas colours and font
     drawing = createDrawScheduler(draw);
     resize();
     const stopTextures = setTextureLoadCallback(markDirty);
@@ -2030,6 +2035,10 @@
 
   function drawMinimap() {
     if (!showMinimap || !minimapCanvas || !currentFloor) return;
+    if (siteBrand() && !brandedCanvases.has(minimapCanvas)) {
+      const minimapContext = minimapCanvas.getContext('2d');
+      if (minimapContext) { brandContext(minimapContext); brandedCanvases.add(minimapCanvas); }
+    }
     _drawMinimap(getCS(), minimapCanvas, currentFloor, getWorldBBox, layerVis);
   }
 

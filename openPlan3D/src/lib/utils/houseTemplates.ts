@@ -400,6 +400,22 @@ const homeTemplates: HouseTemplate[] = [
 /** Workplace plans (offices, meeting rooms) for the office showroom. To come: add them here. */
 const workplaceTemplates: HouseTemplate[] = [
   {
+    name: 'Meeting Room (8 seats)',
+    description: 'Meeting table for 8 with Rockworth chairs, door and window: swap chairs or colours to try options',
+    icon: '🪑',
+    area: '~27m²',
+    tags: ['office', 'meeting room'],
+    create: createMeetingRoom,
+  },
+  {
+    name: 'Huddle Room (4 seats)',
+    description: 'Round table for 4 with Rockworth chairs, for quick team meetings',
+    icon: '🪑',
+    area: '~12m²',
+    tags: ['office', 'meeting room'],
+    create: createHuddleRoom,
+  },
+  {
     name: 'Open-Plan Office (56 workstations)',
     description: 'Two team areas, 2 manager stations, a pantry and a wellness room: 56 workstations',
     icon: '🏢',
@@ -417,6 +433,37 @@ const workplaceTemplates: HouseTemplate[] = [
   },
 ];
 
+// Meeting rooms. Chairs face +y at rotation 0, so: above the table 0, below 180, left end 270, right end 90.
+function createMeetingRoom(): Project {
+  const walls = rectWalls(0, 0, 600, 450);
+  const doors = [door(walls[2].id, 0.85)];
+  const windows = [win(walls[0].id, 0.5, 'standard', 240)];
+  const chair = 'rockworth_poise';
+  const fur: FurnitureItem[] = [
+    furniture('meeting_table', 300, 225),
+    ...[200, 300, 400].map(x => furniture(chair, x, 135, 0)),
+    ...[200, 300, 400].map(x => furniture(chair, x, 315, 180)),
+    furniture(chair, 140, 225, 270),
+    furniture(chair, 460, 225, 90),
+  ];
+  return makeProject('Meeting Room', makeFloor(walls, doors, windows, fur));
+}
+
+function createHuddleRoom(): Project {
+  const walls = rectWalls(0, 0, 360, 330);
+  const doors = [door(walls[2].id, 0.8)];
+  const windows = [win(walls[0].id, 0.5, 'standard', 150)];
+  const chair = 'rockworth_aurex';
+  const fur: FurnitureItem[] = [
+    furniture('meeting_table_round', 180, 165),
+    furniture(chair, 180, 85, 0),
+    furniture(chair, 180, 245, 180),
+    furniture(chair, 100, 165, 270),
+    furniture(chair, 260, 165, 90),
+  ];
+  return makeProject('Huddle Room', makeFloor(walls, doors, windows, fur));
+}
+
 /** An office floor traced from its approved layout drawing (officein repo:
  * tools/workplace-templates/open_plan_office.py), with furniture; rooms are named from its label points. */
 function createOpenPlanOffice(source: unknown = openPlanOffice): Project {
@@ -428,7 +475,9 @@ function createOpenPlanOffice(source: unknown = openPlanOffice): Project {
 
 /** The templates this site offers: PUBLIC_TEMPLATE_SET=workplace (office showroom) or house (default).
  *  With none, the template buttons are hidden. */
+/** The Workplace plan's layouts, whichever site this is (for tests and tools). */
+export const workplaceTemplateList: readonly HouseTemplate[] = workplaceTemplates;
 export const houseTemplates: HouseTemplate[] = env.PUBLIC_TEMPLATE_SET === 'workplace' ? workplaceTemplates : homeTemplates;
 
 /** Subtitle of the template list for the workplace set (the home set uses its translated text). */
-export const workplaceTemplatesSubtitle: string | null = env.PUBLIC_TEMPLATE_SET === 'workplace' ? 'Office layouts with walls, doors and workstations' : null;
+export const workplaceTemplatesSubtitle: string | null = env.PUBLIC_TEMPLATE_SET === 'workplace' ? 'Meeting rooms and office floors, with walls, doors and furniture' : null;
