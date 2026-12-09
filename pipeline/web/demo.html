@@ -1734,6 +1734,7 @@ function meetingProject() {
 // ---------- floor plan chairs → the Meeting room photo (see "Meeting room photo ← floor plan" above) ----------
 const FIT_DEFAULT = () => [{ x: .28, y: .52 }, { x: .72, y: .52 }, { x: .98, y: .97 }, { x: .02, y: .97 }]
   .map(p => ({ x: p.x * stage.width, y: p.y * stage.height }));
+const FIT_WALL = 10, FIT_FRONT = 60;                    // cm: clear of the walls; past the front floor edge
 function buildFit(f) {
   const rm = roomBox(), k = f.k;
   const wIn = Math.max(50, (+$("#roomWidth").value || 600) - WALL_CM), dIn = Math.max(50, (+$("#roomDepth").value || 400) - WALL_CM);
@@ -1758,6 +1759,23 @@ function buildFit(f) {
     const mid = f.tables.length ? [f.tables[0].cu, f.tables[0].cv]
       : f.chairs.length ? [f.chairs.reduce((a, c) => a + c.u, 0) / f.chairs.length, f.chairs.reduce((a, c) => a + c.v, 0) / f.chairs.length] : [0.5, 0.5];
     const a = mv.ang * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    // Kept in the room: the turned set (chairs with their size, table outline) may not cross the side
+    // walls or the back wall (10 cm clear) and may come at most FIT_FRONT cm past the photo's front floor
+    // edge, toward the camera. Too big for the room one way: centred that way (back wall first).
+    const turned = ([u, v], r = 0) => {
+      const x = (u - mid[0]) * f.cmU, y = (v - mid[1]) * f.cmV;
+      return [mid[0] * f.cmU + x * cos - y * sin, mid[1] * f.cmV + x * sin + y * cos, r];
+    };
+    const pts = [...f.chairs.map(c => turned([c.u, c.v], Math.max(25, (c.cm || 50) / 2))),
+                 ...f.tables.flatMap(tb => tb.poly.map(p => turned(p)))];
+    if (pts.length) {
+      const fit = (lo, hi, d) => lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, d));
+      const x0 = Math.min(...pts.map(p => p[0] - p[2])), x1 = Math.max(...pts.map(p => p[0] + p[2]));
+      const y0 = Math.min(...pts.map(p => p[1] - p[2])), y1 = Math.max(...pts.map(p => p[1] + p[2]));
+      mv.dx = fit(FIT_WALL - x0, f.cmU - FIT_WALL - x1, mv.dx);
+      const yLo = FIT_WALL - y0, yHi = f.cmV + FIT_FRONT - y1;
+      mv.dy = yLo > yHi ? yLo : Math.min(yHi, Math.max(yLo, mv.dy));
+    }
     const T = ([u, v]) => {
       const x = (u - mid[0]) * f.cmU, y = (v - mid[1]) * f.cmV;
       return [mid[0] + (x * cos - y * sin + mv.dx) / f.cmU, mid[1] + (x * sin + y * cos + mv.dy) / f.cmV];
@@ -2000,9 +2018,9 @@ function groupPointerMove(pt) {
   const f = S().fit; if (!groupDrag || !f) return false;
   const [u, v] = quadToSquare(f.pts)({ x: pt.x, y: pt.y + groupDrag.down }), m = fitMove(f);
   if (!isFinite(u) || !isFinite(v)) return true;
-  // Within the room: the set's middle stays on the floor.
-  m.dx = Math.max(-0.6 * f.cmU, Math.min(0.6 * f.cmU, groupDrag.dx + (u - groupDrag.u) * f.cmU));
-  m.dy = Math.max(-0.8 * f.cmV, Math.min(0.8 * f.cmV, groupDrag.dy + (v - groupDrag.v) * f.cmV));
+  // buildFit keeps the set in the room.
+  m.dx = groupDrag.dx + (u - groupDrag.u) * f.cmU;
+  m.dy = groupDrag.dy + (v - groupDrag.v) * f.cmV;
   relayoutFit(f, false);                               // moving: chairs keep their look until let go
   return true;
 }
