@@ -98,6 +98,7 @@
   .meetbox, .meetcard, .meetviews { display: none; }
   body.meet .meetbox { display: block; }
   body.meet .meetcard { display: block; }
+  body.meet .meetcard.hide { display: none; }
   body.meet .meetviews { display: flex; }
   body.meet .stage, body.meet .roomcard { display: none; }
   .meetviews .chip { font-weight: 600; }
@@ -209,6 +210,16 @@
       <h2>Chair size</h2>
       <input type="range" id="seatScale" min="60" max="150" value="100" aria-label="Chair size">
       <div class="note" id="meetMsg" role="status" style="margin-top:8px"></div>
+    </div>
+    <div class="card meetcard hide" id="planColours">
+      <h2>Chair colours</h2>
+      <div class="chips" id="pcModels" style="margin-bottom:8px"></div>
+      <div class="chips" id="pcParts"></div>
+      <div id="pcPick">
+        <div class="swatches" id="pcSwatches" style="margin-top:10px"></div>
+        <div class="row"><input type="color" id="pcPicker" value="#3b5b7a"><span class="note" id="pcHex"></span></div>
+      </div>
+      <div class="note" id="pcNote" style="margin-top:6px"></div>
     </div>
     <div class="card meetcard">
       <h2>Floor plan</h2>
@@ -1683,6 +1694,44 @@ function placeChair(pid, pt) {
   renderUI(); drawMeet();
 }
 
+// Floor plan → Chair colours: part colours for every chair of one model (PART_COLOURS), the same ones
+// the Room photo uses (its chairs of that model change too). The selected chair's model, else the first.
+const pc = { pid: null, sel: 0 };
+function renderPlanColours() {
+  const pids = [...new Set(meet.seats.map(st => st.pid))].filter(pid => byId[pid].model);
+  $("#planColours").classList.toggle("hide", !pids.length);
+  if (!pids.length) return;
+  const st = meet.seats[meet.sel];
+  if (st && pids.includes(st.pid)) pc.pid = st.pid; else if (!pids.includes(pc.pid)) pc.pid = pids[0];
+  const p = byId[pc.pid];
+  $("#pcModels").replaceChildren(...(pids.length > 1 ? pids.map(pid => chip(byId[pid].name, pid === pc.pid, () => { pc.pid = pid; renderUI(); })) : []));
+  if (!(p.id in partsOf)) { partsOf[p.id] = null; modelParts(p).catch(() => []).then(v => { partsOf[p.id] = v; renderUI(); }); }
+  const parts = partsOf[p.id], ok = parts?.length > 1, set = PART_COLOURS[p.id] || [];
+  $("#pcPick").classList.toggle("hide", !ok);
+  $("#pcNote").textContent = !parts ? "Loading the chair's parts…"
+    : !ok ? `${p.name} is one colour, so it has no parts to colour.`
+    : `Colours every ${p.name} chair, here and in the Room photo. Pick a part, then its colour. `
+      + "Parts are the model's main colours, so one may cover several pieces.";
+  if (!ok) { $("#pcParts").replaceChildren(); return; }
+  pc.sel = Math.min(pc.sel, parts.length - 1);
+  $("#pcParts").replaceChildren(...parts.map((pt, k) => {
+    const b = chip(partName(parts.length, k), k === pc.sel, () => { pc.sel = k; renderUI(); });
+    const dot = document.createElement("span"); dot.className = "dot"; dot.style.background = set[k] || pt.swatch;
+    b.prepend(dot); return b;
+  }), chip("Original colours", false, () => setPlanPartColour(null, true)));
+  const shown = set[pc.sel] || parts[pc.sel].swatch;
+  $("#pcPicker").value = shown; $("#pcHex").textContent = set[pc.sel] ? shown : `${shown} (original)`;
+  document.querySelectorAll("#pcSwatches .sw").forEach(b => b.setAttribute("aria-pressed", b.dataset.c === shown));
+}
+function setPlanPartColour(c, all = false) {
+  const pid = pc.pid; if (!pid) return;
+  const set = list => { const out = [...(list || [])]; if (all) out.length = 0; else out[pc.sel] = c; return out; };
+  PART_COLOURS[pid] = set(PART_COLOURS[pid]);
+  for (const it of scenes[MEET_PHOTO.id].items) if (it.pid === pid && it.mode === "3d") { it.look = "parts"; it.parts = set(it.parts); refresh(it); }
+  renderUI(); drawMeet();
+}
+for (const c of PRESETS) { const b = chip("", false, () => setPlanPartColour(c), "sw"); b.style.background = c; b.dataset.c = c; b.title = c; $("#pcSwatches").append(b); }
+let pcPending; $("#pcPicker").oninput = e => { clearTimeout(pcPending); pcPending = setTimeout(() => setPlanPartColour(e.target.value), 30); };
 function renderMeet() {
   $("#chairCards").replaceChildren(...chairs.map(p => {
     const b = document.createElement("button"); b.type = "button"; b.className = "ccard"; b.draggable = true;
@@ -1730,6 +1779,7 @@ function renderMeet() {
   const box = document.createElement("div"); box.className = "seatlist";
   if (rows.length) box.replaceChildren(...rows); else box.innerHTML = '<div class="note">No chairs yet.</div>';
   $("#seatSummary").replaceChildren(box);
+  renderPlanColours();
   const st = meet.seats[meet.sel], tb = meet.tableSel && meet.table;
   $("#seatSel").textContent = st ? `Selected: ${byId[st.pid].name}` : tb ? "Selected: Meeting table" : "Chairs";
   $("#seatTurn").disabled = $("#seatRemove").disabled = !st && !tb;

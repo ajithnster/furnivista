@@ -110,6 +110,8 @@ colour replaces its texels by their shading times the colour (`partsMaterial`). 
 to every chair of that model in the photo ("All N of this model") and becomes the set's colours
 (`PART_COLOURS`): chairs placed from the Floor plan later take them and the plan's top-view chairs show
 them; "Only this one" changes the selected chair. A one-colour model (Rockworth Aurex) has no parts.
+On the **Floor plan** the same colours are set in the **Chair colours** card (`renderPlanColours`), per chair
+model, for every chair of it; the Room photo's chairs of that model change with them.
 Part colours are a preview: they are not sent to the quote or the phone hand-off yet.
 
 **Office chairs (Rockworth)**: /officein's chairs are six computer chairs from shop.rockworthindia.com
