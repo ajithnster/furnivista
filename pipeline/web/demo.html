@@ -635,9 +635,20 @@ function draw() {
     const f = s.fit, cam = cameraUV(f), toUV = quadToSquare(f.pts);
     behind = items.map(it => tables.some(tb => segCrosses(tb.poly, toUV({ x: it.cx * W, y: it.floor * H }), cam)));
   }
+  // The rest: whole, then the table top over their seats tucked under it, then again their parts higher
+  // than the top (chair backs on the camera's side).
   items.forEach((it, i) => { if (behind[i]) drawItem(it); });
-  for (const tb of tables) drawTable(s.fit, tb);
+  for (const tb of tables) drawTable(s.fit, tb, "base");
   items.forEach((it, i) => { if (!behind[i]) drawItem(it); });
+  if (tables.length) {
+    for (const tb of tables) drawTable(s.fit, tb, "top");
+    const toUV = quadToSquare(s.fit.pts);
+    items.forEach((it, i) => {
+      if (behind[i]) return;
+      const [u, v] = toUV({ x: it.cx * W, y: it.floor * H }), cut = it.floor * H - 75 * fitScale(s.fit, u, v);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, cut); ctx.clip(); drawItem(it); ctx.restore();
+    });
+  }
   if (s.fit?.aligning) drawFitOverlay(s.fit);
   const sel = s.items[s.sel];
   if (sel?.canvas) {
@@ -757,13 +768,13 @@ function drawFitOverlay(f) {
 }
 // The table in the photo, in perspective: the meeting table (rounded top in its finish on two dark
 // panel legs) or the plan's own table shown the same way. "Create AI picture" makes it realistic.
-function drawTable(f, tb) {
+function drawTable(f, tb, part = "all") {          // part: "base" (shadow, legs), "top" or "all"
   const H = squareToQuad(f.pts), up = ([u, v], cm) => { const p = H(u, v); return { x: p.x, y: p.y - cm * fitScale(f, u, v) }; };
   const fin = tableFinish(tb.finish), top = tb.poly.map(c => up(c, 75)), under = tb.poly.map(c => up(c, 71.5));
   const toward = (c, k) => [c[0] + (tb.cu - c[0]) * k, c[1] + (tb.cv - c[1]) * k];
   const poly = (pts, fill) => { ctx.fillStyle = fill; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.fill(); };
   ctx.save();
-  poly(tb.poly.map(c => H(...toward(c, 0.1))), "rgba(0,0,0,.2)");      // soft shadow on the floor
+  if (part !== "top") poly(tb.poly.map(c => H(...toward(c, 0.1))), "rgba(0,0,0,.2)");      // soft shadow on the floor
   // Two panel legs across the short side, 22% in from each end, joined by a bar under the top.
   const [c0, c1, c2, c3] = tb.corners, len01 = Math.hypot(c1[0] - c0[0], (c1[1] - c0[1]) * f.cmV / f.cmU);
   const len12 = Math.hypot(c2[0] - c1[0], (c2[1] - c1[1]) * f.cmV / f.cmU), along01 = len01 >= len12;
@@ -771,11 +782,12 @@ function drawTable(f, tb) {
   const legs = [0.22, 0.78].map(k => along01
     ? [lerp(lerp(c0, c1, k), lerp(c3, c2, k), 0.15), lerp(lerp(c0, c1, k), lerp(c3, c2, k), 0.85)]
     : [lerp(lerp(c1, c2, k), lerp(c0, c3, k), 0.15), lerp(lerp(c1, c2, k), lerp(c0, c3, k), 0.85)]);
-  for (const [a, b] of legs) {
+  for (const [a, b] of part === "top" ? [] : legs) {
     const A0 = up(a, 0), B0 = up(b, 0), A1 = up(a, 71), B1 = up(b, 71);
     poly([A0, B0, B1, A1], TABLE_BASE);
     ctx.strokeStyle = "rgba(255,255,255,.12)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(A0.x, A0.y); ctx.lineTo(A1.x, A1.y); ctx.stroke();
   }
+  if (part === "base") { ctx.restore(); return; }
   for (let i = 0; i < top.length; i++) { const j = (i + 1) % top.length; poly([top[i], top[j], under[j], under[i]], fin.edge); }
   const ys = top.map(p => p.y), g = ctx.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys));
   g.addColorStop(0, fin.top); g.addColorStop(1, fin.edge);
