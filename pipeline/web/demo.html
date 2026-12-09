@@ -625,16 +625,18 @@ function draw() {
     ctx.fillText("Background → “Upload your room…”, then “Remove furniture” and add chairs", W / 2, H / 2 + 34);
     ctx.restore();
   }
-  // Pieces back to front. The plan's table (Meeting room photo): a piece is behind it when the table's
-  // floor outline lies straight below the piece's floor spot in the photo (between it and the camera),
-  // whichever way the set is turned; those go first, then the table, then the rest.
+  // Pieces back to front. The plan's table (Meeting room photo): a piece is behind it when the table
+  // stands on the floor between the piece and the camera, whichever way the set is turned and wherever
+  // it is moved; those go first, then the table, then the rest.
   const items = s.items.filter(i => i.canvas).sort((a, b) => a.floor - b.floor);
   const tables = s.fit?.placed && s.fit.showTable ? s.fit.tables : [];
-  const map = tables.length ? squareToQuad(s.fit.pts) : null;
-  const feet = tables.map(tb => tb.poly.map(([u, v]) => map(u, v)));
-  const behind = items.map(it => feet.some(ft => tableBelow(ft, it.cx * W, it.floor * H)));
+  let behind = items.map(() => false);
+  if (tables.length) {
+    const f = s.fit, cam = cameraUV(f), toUV = quadToSquare(f.pts);
+    behind = items.map(it => tables.some(tb => segCrosses(tb.poly, toUV({ x: it.cx * W, y: it.floor * H }), cam)));
+  }
   items.forEach((it, i) => { if (behind[i]) drawItem(it); });
-  tables.map((tb, i) => ({ tb, y: Math.max(...feet[i].map(p => p.y)) })).sort((a, b) => a.y - b.y).forEach(({ tb }) => drawTable(s.fit, tb));
+  for (const tb of tables) drawTable(s.fit, tb);
   items.forEach((it, i) => { if (!behind[i]) drawItem(it); });
   if (s.fit?.aligning) drawFitOverlay(s.fit);
   const sel = s.items[s.sel];
@@ -660,12 +662,35 @@ function squareToQuad(q) {                           // unit square (0,0)(1,0)(1
   return (u, v) => { const w = g * u + h * v + 1; return { x: (a * u + b * v + p0.x) / w, y: (d * u + e * v + p0.y) / w }; };
 }
 const fitPoint = (f, u, v) => squareToQuad(f.pts)(u, v);
-// Does the outline (photo points) cross the line straight down from (x, y)? Then it is nearer the camera.
-function tableBelow(pts, x, y) {
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i], b = pts[(i + 1) % pts.length];
-    if ((a.x <= x) === (b.x <= x)) continue;
-    if (a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x) > y) return true;
+// Where the camera stands on the floor, in (u, v): from the 4 corners' homography (camera pose, principal
+// point at the picture's middle, focal length from the floor's right angles; the room in cm).
+function cameraUV(f) {
+  const [p0, p1, p2, p3] = f.pts, dx1 = p1.x - p2.x, dx2 = p3.x - p2.x, dy1 = p1.y - p2.y, dy2 = p3.y - p2.y;
+  const sx = p0.x - p1.x + p2.x - p3.x, sy = p0.y - p1.y + p2.y - p3.y;
+  let g = 0, h = 0;
+  if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) { const den = dx1 * dy2 - dx2 * dy1; g = (sx * dy2 - dx2 * sy) / den; h = (dx1 * sy - sx * dy1) / den; }
+  const cx = stage.width / 2, cy = stage.height / 2;
+  // Columns of the floor (cm) → picture (centred) homography.
+  const col = (x, y, z, k) => [(x - cx * z) / k, (y - cy * z) / k, z / k];
+  const h1 = col(p1.x - p0.x + g * p1.x, p1.y - p0.y + g * p1.y, g, f.cmU);
+  const h2 = col(p3.x - p0.x + h * p3.x, p3.y - p0.y + h * p3.y, h, f.cmV);
+  const h3 = col(p0.x, p0.y, 1, 1);
+  let f2 = -(h1[0] * h2[0] + h1[1] * h2[1]) / (h1[2] * h2[2]);
+  if (!(f2 > 0) || !isFinite(f2)) f2 = -(h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2) / (h1[2] ** 2 - h2[2] ** 2);
+  const fl = f2 > 0 && isFinite(f2) ? Math.sqrt(f2) : stage.width;
+  const K = v => [v[0] / fl, v[1] / fl, v[2]], r1 = K(h1), r2 = K(h2), t = K(h3);
+  const n1 = 1 / Math.hypot(...r1), n2 = 1 / Math.hypot(...r2), s = Math.sqrt(n1 * n2);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  // Camera centre C = −Rᵀt; its floor position −(r1·t, r2·t) (r unit, t scaled alike), sign-free.
+  const X = -dot(r1, t) * n1 * s, Y = -dot(r2, t) * n2 * s;
+  return [X / f.cmU, Y / f.cmV];
+}
+// Does the floor segment a→b cross the polygon (all in u, v)?
+function segCrosses(poly, a, b) {
+  const side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  for (let i = 0; i < poly.length; i++) {
+    const c = poly[i], d = poly[(i + 1) % poly.length];
+    if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return true;
   }
   return false;
 }
