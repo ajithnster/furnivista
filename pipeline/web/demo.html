@@ -38,6 +38,8 @@
   .swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
   .sw { aspect-ratio: 1; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); cursor: pointer; padding: 0; }
   .sw[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent); }
+  .chip .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px;
+               box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 0 0 2px #fff inset; }
   .row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
   input[type=color] { width: 42px; height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 2px; background: #fff; }
   .note { color: var(--muted); font-size: 12px; }
@@ -252,12 +254,18 @@
         <div class="note" id="viewNote" role="status" style="margin:6px 0 10px"></div>
       </div>
       <div class="chips" id="looks"></div>
+      <div id="partsBox" class="hide">
+        <h2>Parts</h2>
+        <div class="chips" id="partChips"></div>
+        <div class="chips" id="partScope" style="margin-top:8px"></div>
+        <div class="note" id="partNote" style="margin-top:6px"></div>
+      </div>
       <div id="materialBox">
         <h2>Material</h2>
         <div class="chips" id="materials"></div>
       </div>
       <div id="colourBox">
-        <h2>Any colour</h2>
+        <h2 id="colourHead">Any colour</h2>
         <div class="swatches" id="swatches"></div>
         <div class="row"><input type="color" id="picker" value="#3b5b7a"><span class="note" id="hex">#3b5b7a</span></div>
       </div>
@@ -401,8 +409,8 @@ async function refresh(it) {
   if (it.mode === "3d" && p.model) {
     const tok = it.tok3d = (it.tok3d || 0) + 1;
     try {
-      const finish = it.look === "custom" && p.neutral
-        ? { colour: it.colour, material: it.material, gain: p.finishGain?.[it.material] ?? 1 } : null;
+      const finish = it.look === "parts" ? { parts: it.parts || [] }
+        : it.look === "custom" && p.neutral ? { colour: it.colour, material: it.material, gain: p.finishGain?.[it.material] ?? 1 } : null;
       const c = await render3D(p.model, it.yaw || 0, p.modelTint, finish, it.elev);
       if (tok !== it.tok3d) return;                  // a newer turn is already rendering
       it.canvas = c; it.err3d = "";
@@ -507,10 +515,108 @@ function greyDetail(T, map, aniso) {
   const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.flipY = map.flipY; t.anisotropy = aniso;
   return t;
 }
+// ---------- Part colours (3D): as in the Workplace plan (openPlan3D/src/lib/utils/furnitureParts.ts) ----------
+// The chair models are one mesh with one photo texture, so their "parts" are the texture's 2–3 main
+// colours (an office chair: black frame, grey mesh), found with k-means over the texels the mesh uses,
+// darkest first. A part's colour replaces its texels by their shading (grey, evened out per part so a
+// dark frame can take a light colour) times the colour; parts left alone keep the original texture.
+const luma3 = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const dist3 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+function nearestC(cs, c) { let best = 0, bd = Infinity; cs.forEach((k, i) => { const d = dist3(k, c); if (d < bd) { bd = d; best = i; } }); return best; }
+function clusterColours(samples, maxK = 3, merge = 48, minShare = 0.06) {
+  if (!samples.length) return [];
+  const sorted = [...samples].sort((a, b) => luma3(a) - luma3(b));
+  let cs = Array.from({ length: maxK }, (_, i) => [...sorted[Math.floor((i + 0.5) / maxK * (sorted.length - 1))]]), counts = [];
+  for (let it = 0; it < 12; it++) {
+    const sums = cs.map(() => [0, 0, 0]); counts = cs.map(() => 0);
+    for (const s of samples) { const k = nearestC(cs, s); sums[k][0] += s[0]; sums[k][1] += s[1]; sums[k][2] += s[2]; counts[k]++; }
+    cs = cs.map((c, k) => counts[k] ? sums[k].map(v => v / counts[k]) : c);
+  }
+  let g = cs.map((c, k) => ({ c, n: counts[k] })).filter(x => x.n > 0);
+  for (let changed = true; changed && g.length > 1;) {          // merge close colours, fold in tiny ones
+    changed = false; let bi = -1, bj = -1, bd = Infinity;
+    for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const d = Math.sqrt(dist3(g[i].c, g[j].c)); if (d < bd) { bd = d; bi = i; bj = j; } }
+    const small = g.findIndex(x => x.n < minShare * samples.length);
+    if (bd < merge || small >= 0) {
+      let i = bi, j = bj;
+      if (bd >= merge) { i = small; j = -1; let d = Infinity; g.forEach((x, k) => { if (k !== small) { const e = dist3(x.c, g[small].c); if (e < d) { d = e; j = k; } } }); }
+      const a = g[i], b = g[j], n = a.n + b.n;
+      g = g.filter((_, k) => k !== i && k !== j).concat({ c: a.c.map((v, q) => (v * a.n + b.c[q] * b.n) / n), n });
+      changed = true;
+    }
+  }
+  return g.map(x => x.c).sort((a, b) => luma3(a) - luma3(b));
+}
+// The colour regions of a mesh's texture (null: one colour only, so no parts). Cached on the mesh.
+function meshRegions(o) {
+  if (o.userData.regions !== undefined) return o.userData.regions;
+  const img = o.userData.orig?.map?.image, uv = o.geometry.getAttribute("uv");
+  let info = null;
+  if (img?.width && uv) {
+    const W = img.width, H = img.height, c = document.createElement("canvas"); c.width = W; c.height = H;
+    const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0);
+    const data = x.getImageData(0, 0, W, H).data, flip = o.userData.orig.map.flipY;
+    const px = (u, v) => {
+      const X = Math.min(W - 1, Math.max(0, Math.floor((u - Math.floor(u)) * W)));
+      let fv = v - Math.floor(v); if (flip) fv = 1 - fv;
+      const i = (Math.min(H - 1, Math.max(0, Math.floor(fv * H))) * W + X) * 4;
+      return data[i + 3] > 8 ? [data[i], data[i + 1], data[i + 2]] : null;
+    };
+    // Only the texels the mesh uses: an AI texture atlas has unused padding.
+    const idx = o.geometry.getIndex(), tris = (idx ? idx.count : uv.count) / 3, step = Math.max(1, Math.floor(tris / 20000)), samples = [];
+    for (let t = 0; t < tris; t += step) {
+      const ids = [0, 1, 2].map(k => idx ? idx.getX(t * 3 + k) : t * 3 + k);
+      let u = 0, v = 0; for (const id of ids) { u += uv.getX(id); v += uv.getY(id); }
+      for (const [a, b] of [[u / 3, v / 3], [uv.getX(ids[0]), uv.getY(ids[0])]]) { const s = px(a, b); if (s) samples.push(s); }
+    }
+    const cs = clusterColours(samples);
+    if (cs.length > 1) info = { cs, W, H, data };
+  }
+  return o.userData.regions = info;
+}
+// Parts of a model (its first mesh with regions): [{ swatch }], darkest first; [] = no parts.
+async function modelParts(p) {
+  if (!p.model) return [];
+  const m = await loadModel(p.model, p.modelTint); let info = null;
+  m.root.traverse(o => { if (o.isMesh && !info) info = meshRegions(o); });
+  return info ? info.cs.map(c => ({ swatch: "#" + c.map(v => Math.round(v).toString(16).padStart(2, "0")).join("") })) : [];
+}
+const PART_COLOURS = {}, partsOf = {}, partUI = { sel: 0, all: true };   // see setPartColour
+const PART_NAMES = { 2: ["Dark part", "Light part"], 3: ["Dark part", "Middle part", "Light part"] };
+const partName = (n, k) => PART_NAMES[n]?.[k] || `Part ${k + 1}`;
+const partsKey = parts => (parts || []).map(c => c || "-").join(",");
+function partsMaterial(t, o, parts) {
+  const info = meshRegions(o), orig = o.userData.orig;
+  if (!info || !parts.some(Boolean)) return orig;
+  const key = partsKey(parts), cache = o.userData.partMats ??= new Map();
+  if (cache.has(key)) return cache.get(key);
+  const { cs, W, H, data } = info, n = W * H, region = new Uint8Array(n), sum = cs.map(() => 0), cnt = cs.map(() => 0);
+  for (let p = 0, i = 0; p < n; p++, i += 4) {
+    const k = nearestC(cs, [data[i], data[i + 1], data[i + 2]]); region[p] = k;
+    if (data[i + 3] > 8) { sum[k] += luma3([data[i], data[i + 1], data[i + 2]]); cnt[k]++; }
+  }
+  const tint = cs.map((_, k) => { const c = parts[k]; return c ? [1, 3, 5].map(j => parseInt(c.slice(j, j + 2), 16)) : null; });
+  const scale = cs.map((_, k) => cnt[k] && sum[k] ? 0.88 * 255 / (sum[k] / cnt[k]) : 1);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"), out = x.createImageData(W, H), d = out.data;
+  for (let p = 0, i = 0; p < n; p++, i += 4) {
+    const k = region[p], col = tint[k];
+    if (!col) { d[i] = data[i]; d[i + 1] = data[i + 1]; d[i + 2] = data[i + 2]; }
+    else { const g = Math.min(255, luma3([data[i], data[i + 1], data[i + 2]]) * scale[k]) / 255; d[i] = g * col[0]; d[i + 1] = g * col[1]; d[i + 2] = g * col[2]; }
+    d[i + 3] = data[i + 3];
+  }
+  x.putImageData(out, 0, 0);
+  const map = orig.map.clone(); map.source = new t.T.Source(c); map.needsUpdate = true;
+  const m = orig.clone(); m.map = map;
+  if (cache.size >= 12) { const [k0, old] = cache.entries().next().value; old.map.dispose(); old.dispose(); cache.delete(k0); }
+  cache.set(key, m);
+  return m;
+}
 function applyFinish(t, root, finish) {
   const T = t.T;
   root.traverse(o => {
     if (!o.isMesh) return;
+    if (finish?.parts) { o.material = partsMaterial(t, o, finish.parts); return; }
     if (!finish) { o.material = o.userData.orig; return; }
     const orig = o.userData.orig, f = FINISH_3D[finish.material] || FINISH_3D.plain;
     if (!o.userData.grey && orig.map) o.userData.grey = greyDetail(T, orig.map, t.aniso);
@@ -850,17 +956,40 @@ function renderUI() {
     $("#viewNote").textContent = it.err3d || (it.loading3d ? "Loading the 3D model…"
       : is3D ? "Use Turn below to spin it to any angle. Colour and material work in 3D too." : "Switch to 3D to turn the piece to any angle.");
     // 3D: the model's own finish ("Original", = the first photographed look) or a custom colour/material.
-    const looks = is3D ? [{ id: p.looks[0].id, name: "Original" }, ...(p.neutral ? [{ id: "custom", name: "Custom colour" }] : [])]
+    // Part colours (3D only, models whose texture has 2–3 main colours): see modelParts.
+    if (is3D && !(p.id in partsOf)) { partsOf[p.id] = null; modelParts(p).catch(() => []).then(v => { partsOf[p.id] = v; renderUI(); }); }
+    const parts = is3D ? partsOf[p.id] || [] : [], hasParts = parts.length > 1, onParts = hasParts && it.look === "parts";
+    const looks = is3D ? [{ id: p.looks[0].id, name: "Original" }, ...(p.neutral ? [{ id: "custom", name: "Custom colour" }] : []),
+                          ...(hasParts ? [{ id: "parts", name: "Part colours" }] : [])]
                        : [...(p.neutral ? [{ id: "custom", name: "Custom colour" }] : []), ...p.looks];
-    const lookOn = l => l.id === it.look || (is3D && l.id === p.looks[0].id && it.look !== "custom");
-    $("#looks").replaceChildren(...looks.map(l => chip(l.name, lookOn(l), () => { it.look = l.id; renderUI(); refresh(it); })));
+    const lookOn = l => l.id === it.look || (l.id === p.looks[0].id && (is3D ? !["custom", "parts"].includes(it.look) : it.look === "parts"));
+    $("#looks").replaceChildren(...looks.map(l => chip(l.name, lookOn(l), () => {
+      if (l.id === "parts" && !it.parts?.some(Boolean) && PART_COLOURS[p.id]?.some(Boolean)) it.parts = [...PART_COLOURS[p.id]];
+      it.look = l.id; renderUI(); refresh(it); })));
+    $("#partsBox").classList.toggle("hide", !onParts);
+    if (onParts) {
+      partUI.sel = Math.min(partUI.sel, parts.length - 1);
+      const same = s.items.filter(o => o.pid === it.pid && o.mode === "3d").length;
+      if (same < 2) partUI.all = true;
+      $("#partChips").replaceChildren(...parts.map((pt, k) => {
+        const b = chip(partName(parts.length, k), k === partUI.sel, () => { partUI.sel = k; renderUI(); });
+        const dot = document.createElement("span"); dot.className = "dot"; dot.style.background = it.parts?.[k] || pt.swatch;
+        b.prepend(dot); return b;
+      }), chip("Original colours", false, () => setPartColour(it, null, true)));
+      $("#partScope").replaceChildren(...(same > 1 ? [chip(`All ${same} of this model`, partUI.all, () => { partUI.all = true; renderUI(); }),
+                                                      chip("Only this one", !partUI.all, () => { partUI.all = false; renderUI(); })] : []));
+      $("#partNote").textContent = "Pick a part, then its colour below. Parts are the model's main colours, so one may cover several pieces"
+        + (R().id === MEET_PHOTO.id && partUI.all ? ". The Floor plan shows these colours too." : ".");
+    }
     // Material applies to the recolourable version; picking one switches to it.
-    $("#materialBox").classList.toggle("hide", !p.neutral);
+    $("#materialBox").classList.toggle("hide", !p.neutral || onParts);
     $("#materials").replaceChildren(...Object.entries(SofaRecolor.MATERIALS).map(([id, m]) =>
       chip(m.name, it.look === "custom" && it.material === id, () => { it.look = "custom"; it.material = id; renderUI(); refresh(it); })));
-    $("#colourBox").classList.toggle("hide", it.look !== "custom");
-    $("#picker").value = it.colour; $("#hex").textContent = it.colour;
-    document.querySelectorAll("#swatches .sw").forEach(b => b.setAttribute("aria-pressed", b.dataset.c === it.colour));
+    $("#colourBox").classList.toggle("hide", it.look !== "custom" && !onParts);
+    const shown = onParts ? it.parts?.[partUI.sel] || parts[partUI.sel].swatch : it.colour;
+    $("#colourHead").textContent = onParts ? `Colour · ${partName(parts.length, partUI.sel)}` : "Any colour";
+    $("#picker").value = shown; $("#hex").textContent = onParts && !it.parts?.[partUI.sel] ? `${shown} (original)` : shown;
+    document.querySelectorAll("#swatches .sw").forEach(b => b.setAttribute("aria-pressed", b.dataset.c === shown));
     $("#size").value = Math.round(it.w * 100);
     $("#mirror").setAttribute("aria-pressed", it.flip);
     const lim = is3D ? 180 : 25, ang = is3D ? it.yaw : it.turn;
@@ -936,7 +1065,18 @@ async function switchRoom(i) {
 }
 
 function current() { return S().items[S().sel]; }
-function setColour(c) { const it = current(); if (!it) return; it.colour = c; renderUI(); refresh(it); }
+function setColour(c) { const it = current(); if (!it) return; if (it.look === "parts") return setPartColour(it, c); it.colour = c; renderUI(); refresh(it); }
+// Part colours: the selected part (or, with all = true, every part) of this piece, or of every piece of
+// the same model in the room ("All … of this model", the default). Those are the set's colours
+// (PART_COLOURS): chairs placed from the Floor plan later take them, and the plan's chairs show them.
+function setPartColour(it, c, all = false) {
+  const set = list => { const out = [...(list || [])]; if (all) out.length = 0; else out[partUI.sel] = c; return out; };
+  if (partUI.all) PART_COLOURS[it.pid] = set(PART_COLOURS[it.pid]);
+  for (const o of partUI.all ? S().items.filter(o => o.pid === it.pid && o.mode === "3d") : [it]) {
+    o.look = "parts"; o.parts = set(o.parts); refresh(o);
+  }
+  renderUI(); drawMeet();
+}
 
 for (const c of PRESETS) { const b = chip("", false, () => setColour(c), "sw"); b.style.background = c; b.dataset.c = c; b.title = c; $("#swatches").append(b); }
 let pending; $("#picker").oninput = e => { clearTimeout(pending); pending = setTimeout(() => setColour(e.target.value), 30); };
@@ -1034,7 +1174,7 @@ const PHONE_OK = location.protocol !== "file:";
 function finishOf(it) {
   const p = byId[it.pid];
   if (it.look === "custom" && p.neutral) return { colour: it.colour.toLowerCase(), material: it.material || "plain" };
-  if (it.look && it.look !== p.looks[0].id) return { look: it.look };
+  if (it.look && it.look !== p.looks[0].id && it.look !== "parts") return { look: it.look };   // part colours: 3D preview only
   return null;
 }
 function phoneSelection() {
@@ -1172,7 +1312,7 @@ $("#phoneOpen").onclick = () => { ho.hidden = false; syncHandoff(); };
 function finishToken(it) {
   const p = byId[it.pid];
   if (it.look === "custom" && p.neutral) return `c-${it.colour.slice(1).toLowerCase()}-${it.material || "plain"}`;
-  if (it.look && it.look !== p.looks[0].id) return `l-${it.look}`;
+  if (it.look && it.look !== p.looks[0].id && it.look !== "parts") return `l-${it.look}`;
   return "";
 }
 function quoteItems() {
@@ -1339,10 +1479,13 @@ function setMeetView(v) {
 }
 
 // Chair seen from above, front facing down; c.fw / c.fd = the chair's width / depth as a share of the image.
+// Keyed by product and its part colours (PART_COLOURS), so the plan's chairs show the set's colours.
 const topViews = {}, topReady = {}, drawnReady = {};
-function topView(p) { return topViews[p.id] ??= (p.model && location.protocol !== "file:" ? renderTop(p) : Promise.reject())
-  .catch(() => drawnTop(p)).then(c => { topReady[p.id] = c; drawMeet(); return c; }); }
-async function renderTop(p) {
+const topKey = p => p.id + "|" + partsKey(PART_COLOURS[p.id]);
+function topView(p) { const key = topKey(p), parts = PART_COLOURS[p.id]?.some(Boolean) ? [...PART_COLOURS[p.id]] : null;
+  return topViews[key] ??= (p.model && location.protocol !== "file:" ? renderTop(p, parts) : Promise.reject())
+  .catch(() => drawnTop(p)).then(c => { topReady[key] = c; drawMeet(); return c; }); }
+async function renderTop(p, parts = null) {
   const t = await getThree(), m = await loadModel(p.model, p.modelTint), T = t.T, { x: sx, y: sy, z: sz } = m.size;
   const half = Math.max(sx, sz) / 2 * 1.15, asp = t.RW / t.RH;
   const cam = new T.OrthographicCamera(-half * asp, half * asp, half, -half, 0.01, sy * 4 + 10);
@@ -1354,7 +1497,7 @@ async function renderTop(p) {
     sc.updateProjectionMatrix();
   }
   t.ground.scale.set(rad * 6, rad * 6, 1);
-  applyFinish(t, m.root, null);
+  applyFinish(t, m.root, parts ? { parts } : null);
   t.pivot.rotation.y = 0; t.pivot.add(m.root); t.renderer.render(t.scene, cam); t.pivot.remove(m.root);
   const src = t.renderer.domElement, side = src.height, S = 512;     // the square in the middle of the render
   const c = document.createElement("canvas"); c.width = c.height = S;
@@ -1487,10 +1630,12 @@ function drawMeet() {
   drawMeetTable();
   meet.seats.forEach((st, i) => {
     const p = byId[st.pid];
-    if (!topReady[p.id]) topView(p);
-    // While the 3D model loads (a few seconds), show the drawn outline instead of nothing.
-    if (!topReady[p.id] && !(p.id in drawnReady)) { drawnReady[p.id] = null; drawnTop(p).then(c => { drawnReady[p.id] = c; drawMeet(); }); }
-    const tv = topReady[p.id] || drawnReady[p.id];
+    const key = topKey(p), prev = topReady[p.id + "|"];
+    if (!topReady[key]) topView(p);
+    // While the 3D model loads (a few seconds), show the drawn outline instead of nothing; while new
+    // colours render, the original-colour view.
+    if (!topReady[key] && !prev && !(p.id in drawnReady)) { drawnReady[p.id] = null; drawnTop(p).then(c => { drawnReady[p.id] = c; drawMeet(); }); }
+    const tv = topReady[key] || prev || drawnReady[p.id];
     if (!tv) return;
     const w = st.w * meet.scale, d = st.h * meet.scale, k = Math.min(w / (tv.fw * tv.width), d / (tv.fd * tv.height));
     mctx.save(); mctx.translate(st.cx, st.cy); mctx.rotate(st.rot * Math.PI / 180);
@@ -1822,7 +1967,8 @@ async function placeFromPlan() {
         try { cm = (await loadModel(pr.model, pr.modelTint)).size.x * 100; model = true; } catch {}
       }
       await addItem(c.pid, { cx: p.x / W, floor: p.y / H, w: cm * fitScale(f, c.u, c.v) / W, fromPlan: true, seat, cm,
-                             ...(model ? { mode: "3d", yaw, elev } : {}) });
+                             ...(model ? { mode: "3d", yaw, elev } : {}),
+                             ...(model && PART_COLOURS[c.pid]?.some(Boolean) ? { look: "parts", parts: [...PART_COLOURS[c.pid]] } : {}) });
     }
     s.sel = -1;
   } finally { placingFit = false; renderUI(); draw(); }

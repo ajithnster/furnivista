@@ -103,6 +103,14 @@ puts it back on the plan's spot. The offset (`fit.move`: dx, dy in cm, angle) is
 the plan changes. `buildFit` also keeps the set in the room: chairs (with their size) and table stay 10 cm
 clear of the side and back walls and come at most 140 cm past the photo's front floor edge
 (`FIT_WALL`, `FIT_FRONT`); a set wider than the room is centred, one deeper stays against the back wall.
+**Part colours** (any 3D piece, select it): as in the Workplace plan (`furnitureParts.ts`), the chair
+models are one mesh with one photo texture, so their parts are the texture's 2–3 main colours (k-means
+over the texels the mesh uses, darkest first: e.g. Cove's metal legs and its upholstery); a part's
+colour replaces its texels by their shading times the colour (`partsMaterial`). By default a colour goes
+to every chair of that model in the photo ("All N of this model") and becomes the set's colours
+(`PART_COLOURS`): chairs placed from the Floor plan later take them and the plan's top-view chairs show
+them; "Only this one" changes the selected chair. A one-colour model (Rockworth Aurex) has no parts.
+Part colours are a preview: they are not sent to the quote or the phone hand-off yet.
 
 **Office chairs (Rockworth)**: /officein's chairs are six computer chairs from shop.rockworthindia.com
 (Aurex, Clutch GT, Ergion, Ergion Mid Back, Poise, Tryst) instead of the Emma and Wallace lounge chairs
