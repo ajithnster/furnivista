@@ -317,6 +317,7 @@
       <div class="hide" id="fitMoveBox">
         <div class="row" style="flex-wrap:wrap;margin-top:8px">
           <button class="chip" id="fitMove" type="button" aria-pressed="false">✥ Move all</button>
+          <button class="chip" id="fitTurn90" type="button">↻ Turn 90°</button>
           <button class="chip" id="fitReset" type="button">Reset</button>
         </div>
         <label class="row note" style="margin-top:8px">Rotate all
@@ -1907,8 +1908,13 @@ let moveAll = false, groupDrag = null;
 const fitMove = f => (f.move ??= { dx: 0, dy: 0, ang: 0 });
 $("#fitMove").onclick = () => { moveAll = !moveAll; S().sel = -1; renderUI(); draw(); };
 $("#fitReset").onclick = () => { const f = S().fit; if (!f) return; f.move = { dx: 0, dy: 0, ang: 0 }; relayoutFit(f); renderUI(); };
+// The slider snaps to square angles (0, ±45, ±90, ±135, 180) within 6°, so the set lines up with the walls.
+const snapAng = a => { const q = Math.round(a / 45) * 45; return Math.abs(a - q) <= 6 ? q : a; };
 $("#fitRotate").oninput = e => { const f = S().fit; if (!f) return;
-  fitMove(f).ang = +e.target.value; $("#fitRotVal").textContent = `${f.move.ang}°`; relayoutFit(f); };
+  const a = snapAng(+e.target.value); e.target.value = a;
+  fitMove(f).ang = a; $("#fitRotVal").textContent = `${a}°`; relayoutFit(f); };
+$("#fitTurn90").onclick = () => { const f = S().fit; if (!f) return; const m = fitMove(f);
+  m.ang = snapAng(((m.ang + 90 + 180) % 360 + 360) % 360 - 180); relayoutFit(f); renderUI(); };
 function onTable(f, pt) {                            // is the point on the plan's table in the photo?
   if (!f.showTable || !f.tables.length) return false;
   const [u, v] = quadToSquare(f.pts)(pt);

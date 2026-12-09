@@ -97,7 +97,7 @@ table (75 cm, not a product). Coming back from the Floor plan re-places the chai
 alignment, so plan changes show in the photo. Then **Create AI picture** makes it photorealistic.
 **Move & rotate all** (shown once the plan's furniture is placed): drag the table to move the whole
 group across the floor; **✥ Move all** makes a drag on any piece move the group (and the mouse wheel
-turns it 5° a notch); the **Rotate all** slider turns it about the table's centre (−180°…180°); **Reset**
+turns it 5° a notch); the **Rotate all** slider turns it about the table's centre (−180°…180°, snapping to 0°, ±45°, ±90°… within 6°), **↻ Turn 90°** a quarter turn; **Reset**
 puts it back on the plan's spot. The offset (`fit.move`: dx, dy in cm, angle) is applied in plan space in
 `buildFit`, so chairs keep their places around the table and the 3D chairs turn with it; it is kept when
 the plan changes.
