@@ -26,13 +26,32 @@ class Seg:
 WORK_SIDE = 1024   # every threshold below is in pixels at this size
 
 
-def load_gray(path: str):
-    """Grey image normalised so its longer side is WORK_SIDE px (thresholds are tuned for that)."""
-    img = Image.open(path).convert('L')
-    k = WORK_SIDE / max(img.size)
-    if abs(k - 1) > 0.02:
-        img = img.resize((round(img.width * k), round(img.height * k)), Image.LANCZOS)
-    return np.array(img).astype(np.float32)
+def load_gray(path: str, keep_lines=False):
+    """Grey image normalised so its longer side is WORK_SIDE px (thresholds are tuned for that), ink dark
+    on light paper. CAD exports are often light or coloured lines on a black background (AutoCAD model
+    space): those are flipped, so any line colour reads as ink. Transparent PNGs go on white.
+    keep_lines: shrink a large image by keeping the darkest ink of each block, so 1 px CAD lines stay
+    lines instead of fading to light grey (the line-drawing reading uses it)."""
+    img = Image.open(path)
+    if img.mode in ('RGBA', 'LA', 'P', 'PA'):
+        img = img.convert('RGBA')
+        paper = Image.new('RGBA', img.size, (255, 255, 255, 255))
+        paper.alpha_composite(img)
+        img = paper
+    rgb = np.asarray(img.convert('RGB')).astype(np.float32)
+    if np.median(rgb.mean(axis=2)) < 110:                  # dark background: lines of any colour are ink
+        grey = 255 - rgb.max(axis=2)
+    else:
+        grey = np.asarray(img.convert('L')).astype(np.float32)
+    H0, W0 = grey.shape
+    k = WORK_SIDE / max(H0, W0)
+    if abs(k - 1) <= 0.02:
+        return grey
+    H, W = round(H0 * k), round(W0 * k)
+    if keep_lines and k < 1:
+        ys = (np.arange(H) / k).astype(int); xs = (np.arange(W) / k).astype(int)
+        return np.minimum.reduceat(np.minimum.reduceat(grey, ys, axis=0), xs, axis=1)
+    return np.asarray(Image.fromarray(grey.astype(np.uint8)).resize((W, H), Image.LANCZOS)).astype(np.float32)
 
 
 def wall_mask(path: str, dark=90, min_thick=7):
@@ -40,6 +59,101 @@ def wall_mask(path: str, dark=90, min_thick=7):
     dark_px = im < dark
     walls = ndi.binary_opening(dark_px, structure=np.ones((min_thick, min_thick)))
     return im, dark_px, walls
+
+
+def _straight_lines(ink, horizontal: bool, min_len: int):
+    """Long horizontal or vertical strokes as (centre, start, end, thickness)."""
+    k = np.ones((1, min_len)) if horizontal else np.ones((min_len, 1))
+    lab, _ = ndi.label(ndi.binary_opening(ink, structure=k))
+    out = []
+    for ys, xs in ndi.find_objects(lab):
+        if horizontal:
+            out.append([(ys.start + ys.stop - 1) / 2, xs.start, xs.stop - 1, ys.stop - ys.start])
+        else:
+            out.append([(xs.start + xs.stop - 1) / 2, ys.start, ys.stop - 1, xs.stop - xs.start])
+    return out
+
+
+def line_wall_candidates(im: np.ndarray, min_len=30, min_sep=3, max_sep=64, solid=6):
+    """Walls drawn as two thin parallel lines (CAD drawings, often hatched between them): every pair of
+    long parallel horizontal/vertical lines close together, as a candidate wall segment, and the
+    thicknesses the drawing uses most. Returns (candidates, thicknesses) with candidates as
+    (separation, clear, Seg); clear = no other long line runs between the two faces. Thicknesses are
+    the commonest separations of clear pairs (weighted by length), most used first."""
+    bg = float(np.percentile(im, 75))
+    ink = im < min(200.0, bg - 50)
+    cands = []
+    for horizontal in (True, False):
+        lines = _straight_lines(ink, horizontal, min_len)
+        for i, (c, a, b, t) in enumerate(lines):
+            for j, (c2, a2, b2, t2) in enumerate(lines):
+                sep = c2 - c
+                if not (min_sep <= sep <= max_sep):
+                    continue
+                lo, hi = max(a, a2), min(b, b2)
+                if hi - lo < max(min_len * 0.6, 0.3 * min(b - a, b2 - a2)):
+                    continue
+                clear = not any(c < c3 < c2 and min(hi, b3) - max(lo, a3) > 0.5 * (hi - lo)
+                                for k, (c3, a3, b3, t3) in enumerate(lines) if k not in (i, j))
+                top, bottom = c - t / 2, c2 + t2 / 2
+                cands.append((sep, clear, Seg(horizontal, (top + bottom) / 2, lo, hi, bottom - top)))
+        cands += [(t, True, Seg(horizontal, c, a, b, t)) for c, a, b, t in lines if t >= solid and b - a > t * 3]
+    hist = np.zeros(max_sep + 2)
+    for sep, clear, sg in cands:
+        if clear:
+            hist[min(len(hist) - 1, int(round(sep)))] += sg.b - sg.a
+    smooth = np.convolve(hist, [1, 1, 1], mode='same')      # length within +-1 px
+    peaks = [k for k in range(min_sep, len(smooth) - 1)
+             if smooth[k] > 0 and smooth[k] >= smooth[k - 1] and smooth[k] >= smooth[k + 1] and smooth[k] >= 0.05 * smooth.max()]
+    return cands, sorted(peaks, key=lambda k: -smooth[k])
+
+
+def line_wall_segments(cands, main_t):
+    """Wall segments for one wall thickness: pairs at that thickness joined up into one network (corners,
+    T-junctions, in line across door and window gaps); they may have lines between their faces (window
+    frames drawn along the wall). Thinner clear pairs (partitions) join only where they end on a wall
+    at a right angle, so window glazing, lying along a wall, does not. Furniture beside a wall (a
+    sofa, its back cushion, a cabinet, desk rows) and dimension lines stay out."""
+    near = lambda sep, k: abs(sep - k) <= max(1.5, 0.25 * k)
+    main = wall_network([sg for sep, clear, sg in cands if near(sep, main_t) and sg.b - sg.a >= 2 * sep])
+    thin = [sg for sep, clear, sg in cands if clear and sep < main_t and not near(sep, main_t) and sg.b - sg.a >= 3 * sep]
+    while True:
+        joined = [sg for sg in thin if any(o.horizontal != sg.horizontal and _end_on(sg, o) for o in main)]
+        if not joined:
+            return main
+        main += joined
+        thin = [sg for sg in thin if sg not in joined]
+
+
+def _end_on(s: Seg, o: Seg, tol=4.0):
+    return any(_contains(o, getattr(s, e), s.c, s.horizontal, pad=tol) for e in ('a', 'b'))
+
+
+def wall_network(segs, tol=4.0, max_gap=160):
+    """The main wall network: segments joined end-to-wall (corners, T-junctions) or continuing in line
+    across a door or window gap, grouped; the group with the most wall length is kept."""
+    n = len(segs)
+    parent = list(range(n))
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]; i = parent[i]
+        return i
+    for i in range(n):
+        for j in range(i + 1, n):
+            s, o = segs[i], segs[j]
+            if s.horizontal == o.horizontal:
+                joined = abs(s.c - o.c) <= max(s.t, o.t) / 2 + 2 and max(s.a, o.a) - min(s.b, o.b) <= max_gap
+            else:
+                joined = _end_on(s, o, tol) or _end_on(o, s, tol)
+            if joined:
+                parent[root(i)] = root(j)
+    length = {}
+    for i, sg in enumerate(segs):
+        length[root(i)] = length.get(root(i), 0) + sg.b - sg.a
+    if not length:
+        return []
+    best = max(length, key=length.get)
+    return [sg for i, sg in enumerate(segs) if root(i) == best]
 
 
 def bands(walls: np.ndarray, horizontal: bool, min_len=24):
@@ -163,8 +277,34 @@ def bridge_dangling(segs, max_gap_px):
 
 
 def geometry(path: str, max_gap_px=200, tol_px=8, door_gap_px=120, min_opening_px=15):
+    """Wall segments of the plan. Walls drawn as solid bands are read first; if they enclose no room,
+    the plan is read as a line drawing (CAD export: walls as pairs of thin lines). Returns
+    (image, ink mask, wall mask, segments, mode) with mode 'solid' or 'lines'."""
     im, dark_px, walls = wall_mask(path)
-    segs = bands(walls, True) + bands(walls, False)
+    segs = _segments(bands(walls, True) + bands(walls, False), max_gap_px, tol_px, door_gap_px, min_opening_px)
+    mode = 'solid'
+    if len(segs) < 3 or not regions(im.shape, segs)[1]:
+        # A line drawing (CAD export)? Try the wall thicknesses it uses most; keep the reading whose
+        # walls enclose the most floor (dimension lines and furniture enclose none).
+        line_im = load_gray(path, keep_lines=True)
+        cands, thicknesses = line_wall_candidates(line_im)
+        best = None
+        for main_t in thicknesses[:5]:
+            # Single rooms drawn large have doorways wider than a whole-house plan's: bridge farther.
+            found = _segments(line_wall_segments(cands, main_t), max_gap_px, tol_px, max(door_gap_px, 180), min_opening_px)
+            if len(found) < 3:
+                continue
+            area = sum(r['area_px'] for r in regions(line_im.shape, found)[1])
+            if area and (best is None or area > best[0]):
+                best = (area, found)
+        if best:
+            im, segs, mode = line_im, best[1], 'lines'
+            walls = raster(im.shape, segs, bridge=False)
+            dark_px = im < min(200.0, float(np.percentile(im, 75)) - 50)
+    return im, dark_px, walls, segs, mode
+
+
+def _segments(segs, max_gap_px, tol_px, door_gap_px, min_opening_px):
     segs = merge_collinear(segs, max_gap_px)
     segs = snap_ends(segs, tol_px)
     segs = merge_collinear(segs, 0)            # ends that now touch
@@ -175,7 +315,7 @@ def geometry(path: str, max_gap_px=200, tol_px=8, door_gap_px=120, min_opening_p
     # Slivers where a partition meets a wall are not openings: real doorways are much wider.
     for sg in segs:
         sg.gaps = sorted({(round(g0, 1), round(g1, 1)) for g0, g1 in sg.gaps if g1 - g0 >= max(min_opening_px, 2.5 * sg.t)})
-    return im, dark_px, walls, segs
+    return segs
 
 
 def raster(shape, segs, bridge=True):
@@ -263,8 +403,8 @@ def classify_openings(im: np.ndarray, segs, arc_ink=235, line_ink=190):
             # glazing: fraction of positions in the gap with >= 2 separate thin lines across the wall band
             glazed = 0
             for p in np.linspace(g0 + 2, g1 - 2, max(3, int(w // 3))):
-                pts = [(int(round(s.c + o)), int(round(p))) if s.horizontal else (int(round(p)), int(round(s.c + o)))
-                       for o in np.arange(-s.t / 2, s.t / 2 + 1)]
+                across = range(int(np.floor(s.c - s.t / 2)), int(np.ceil(s.c + s.t / 2)) + 1)   # every pixel row once
+                pts = [(v, int(round(p))) if s.horizontal else (int(round(p)), v) for v in across]
                 band = [bool(dark[y, x]) for y, x in pts if 0 <= y < H and 0 <= x < W]
                 runs = sum(1 for i in range(1, len(band)) if band[i] and not band[i - 1]) + (1 if band and band[0] else 0)
                 glazed += runs >= 2

@@ -466,7 +466,7 @@ class Handler(BaseHTTPRequestHandler):
                 err = done.stderr.decode(errors="replace")[-400:]
                 self.log_error("plan-import failed: %s", err)
                 if "cannot set the scale" in err or "No room" in err:
-                    return self.error(422, "Couldn't read walls and rooms from this image. Use a clear plan with dark walls on a light background.")
+                    return self.error(422, "Couldn't find walls that enclose a room in this image. Use a floor plan with the walls drawn clearly: solid, or as double lines as in an AutoCAD export (PNG or JPG, at least 1000 px wide).")
                 return self.error(502, "Couldn't convert this plan. Please try another image.")
             return self.send(200, done.stdout, "application/json")
 

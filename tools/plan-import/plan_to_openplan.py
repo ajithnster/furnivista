@@ -38,6 +38,11 @@ and an empty list [] if no label is printed there (do not guess a name). For eac
 case, "type" one of livingRoom, bedroom, kitchen, bathroom, diningRoom, laundryRoom, office, hallway,
 closet, pantry, entryway, balcony, other, and "dimensions" = the size text printed under it exactly as
 written, or "".
+CAD drawings (AutoCAD exports) often print no size under the name but have dimension lines along the
+walls, with numbers in millimetres (e.g. 625, 2250, 1544). Then, for the room the dimension lines measure,
+give "dimensions" as its full INSIDE width x depth from wall face to wall face, adding up chained
+dimensions along one side, with the unit, e.g. "5750 mm x 6000 mm". Leave it "" if the dimension lines do
+not give both sides. Give such a room an entry even when no room name is printed (labels with "text": "").
 
 openings: one entry per blue letter. "kind" is one of:
  door (single swing door: a quarter-circle arc), double_door (two arcs or two leaves, e.g. closet doors),
@@ -49,14 +54,15 @@ TYPES_TEXTURE = {'bathroom': 'ceramic-white', 'kitchen': 'porcelain', 'laundryRo
 
 
 def parse_ft_in(text):
-    """"11'-4\"" -> cm. Also accepts 11' 4", 11'4, 3.4 m, 340 cm."""
+    """"11'-4\"" -> cm. Also accepts 11' 4", 11'4, 3.4 m, 340 cm, 3400 mm."""
     text = text.replace('’', "'").replace('”', '"').replace('″', '"').replace('′', "'")
     m = re.match(r"\s*(\d+)\s*'\s*-?\s*(\d+(?:\.\d+)?)?\s*\"?\s*$", text)
     if m:
         return (int(m.group(1)) * 12 + float(m.group(2) or 0)) * 2.54
-    m = re.match(r"\s*(\d+(?:\.\d+)?)\s*(m|cm)\s*$", text)
+    m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(mm|m|cm)\s*$", text)
     if m:
-        return float(m.group(1)) * (100 if m.group(2) == 'm' else 1)
+        v = float(m.group(1).replace(',', '.'))
+        return v * {'mm': 0.1, 'cm': 1, 'm': 100}[m.group(2)]
     return None
 
 
@@ -99,7 +105,10 @@ def flatten_ai(ai):
         r['name'] = ' / '.join(l['text'].strip().capitalize() if l['text'].isupper() else l['text'].strip() for l in ls)
         r['type'] = ls[0].get('type', 'other') if ls else 'other'
         r['dimensions'] = ls[0].get('dimensions', '') if len(ls) == 1 else ''
-    ai['rooms'] = [r for r in ai.get('rooms', []) if r['name']]
+        if not ls:      # no name printed, but CAD dimension lines may still give the room's size
+            sized = [l.get('dimensions', '') for l in r.get('labels', []) if l.get('dimensions')]
+            r['dimensions'] = sized[0] if len(sized) == 1 else ''
+    ai['rooms'] = [r for r in ai.get('rooms', []) if r['name'] or r['dimensions']]
     return ai
 
 
@@ -131,7 +140,7 @@ def ask_gemini(clean_path, marked_path):
 
 
 def convert(path, out_json, debug_dir=None, ask=None):
-    im, dark, walls, segs = geometry(path)
+    im, dark, walls, segs, mode = geometry(path)
     lab, regs = regions(im.shape, segs)
     if len(segs) < 3 or not regs:
         raise SystemExit('No room walls found on this image; cannot set the scale.')
@@ -163,9 +172,12 @@ def convert(path, out_json, debug_dir=None, ask=None):
     else:
         # No written sizes: assume the median doorway (a bridged gap that is not a window) is 90 cm wide.
         gaps = sorted(g1 - g0 for s in segs for g0, g1 in s.gaps if 25 < g1 - g0 < 160)
-        if not gaps:
-            raise SystemExit('No room dimensions or doorways found on the plan; cannot set the scale.')
-        scale, spread, scale_from = float(np.median(gaps)) / 90.0, 0.0, 'door width (no dimensions on plan)'
+        if gaps:
+            scale, spread, scale_from = float(np.median(gaps)) / 90.0, 0.0, 'door width (no dimensions on plan)'
+        else:
+            # Nothing to measure by (e.g. a ceiling plan of one room, no door drawn): take the walls as
+            # 20 cm thick. Rough; the project description asks to check the sizes.
+            scale, spread, scale_from = float(np.median([s.t for s in segs])) / 20.0, 0.0, 'wall thickness (no dimensions or doors on plan)'
 
     # Cross-check: a label whose written size does not fit its region (e.g. read into a tiny neighbour)
     # moves to the region that fits best, if that region fits well.
@@ -262,7 +274,7 @@ def convert(path, out_json, debug_dir=None, ask=None):
     Path(out_json).write_text(json.dumps(project, indent=1))
     (debug / 'labels.json').write_text(json.dumps(labels))
     report = {'walls': len(walls_out), 'doors': len(doors_out), 'windows': len(windows_out),
-              'regions': len(regs), 'px_per_cm': round(scale, 4), 'scale_spread': round(spread, 3), 'scale_from': scale_from, 'ai': ai,
+              'regions': len(regs), 'mode': mode, 'px_per_cm': round(scale, 4), 'scale_spread': round(spread, 3), 'scale_from': scale_from, 'ai': ai,
               'openings_final': {o['letter']: o['kind'] for o in openings}}
     (debug / 'report.json').write_text(json.dumps(report, indent=1))
     return report

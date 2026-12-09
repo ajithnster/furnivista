@@ -75,7 +75,7 @@ export async function convertPlanImage(file: File, signal?: AbortSignal): Promis
   const now = new Date().toISOString();
   project.createdAt = now; project.updatedAt = now;
   project.description = data.scaleFrom && !/room dimensions/.test(data.scaleFrom)
-    ? 'Imported from an image. No room sizes were printed on the plan, so the scale was estimated from door widths: check the sizes.'
+    ? `Imported from an image. No room sizes were printed on the plan, so the scale was estimated from ${/wall thickness/.test(data.scaleFrom) ? 'the wall thickness' : 'door widths'}: check the sizes.`
     : 'Imported from an image. Check walls, doors and windows against the original.';
   return project;
 }

@@ -226,8 +226,14 @@ with the editor's own detection (`openPlan3D/src/lib/services/planImageImport.ts
 Server: `POST /showroom/api/plan-import` in `server/clear_room.py` runs `server/plan_import_worker.py`
 in `/opt/showroom-api/venv` (numpy, scipy, pillow) with `plan_import/` = `tools/plan-import/*.py`;
 uploads live only in a temp dir for the request. Same per-visitor and daily limits as the other AI
-features. Works best on clean plans (dark walls, light background); without printed room sizes the
-scale is estimated from door widths and the project description says so.
+features. Reads two kinds of drawing: presentation plans with walls as solid dark bands, and CAD line
+drawings (AutoCAD exports: walls as pairs of thin lines, often hatched; black or white background,
+coloured layers). For the second, the wall thickness that encloses the most floor is taken as the
+walls, thinner pairs ending on them as partitions, and furniture, dimension lines and window glazing
+are left out. Room sizes come from printed sizes or CAD dimension chains (mm); failing those, from door
+widths, then from the wall thickness (20 cm), and the project description says so. Windows drawn as
+continuous lines along a wall are read as wall. `tests/test_plan_import_cad.py` covers it with
+synthetic AutoCAD-style drawings (`tests/cad_plans.py`).
 
 Try locally: `.venv/bin/python tools/plan-import/plan_to_openplan.py plan.png out.json --debug DIR`
 (`DIR/plan-marked.png` shows what was detected), then `name_rooms.mjs` (see its header).
