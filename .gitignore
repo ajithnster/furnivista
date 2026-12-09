@@ -10,3 +10,6 @@ openPlan3D/build*/
 openPlan3D/.svelte-kit/
 openPlan3D/*.zip
 .DS_Store
+
+# Client drawings: never commit (traced by hand into the templates)
+*.private.*

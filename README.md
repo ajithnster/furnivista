@@ -160,11 +160,12 @@ the editor House plan. Build /showroomin's page with `SHOWROOM_SITE=showroomin`.
 
 **Workplace plan templates** (openPlan3D `workplaceTemplates`, shown only on /officein): plans traced
 from office layout drawings, with furniture. *Open-Plan Office*:
-`tools/workplace-templates/open_plan_office.py` (walls, doors and column traced from
-a client layout drawing (kept out of git) at 2.906 cm/px; chairs from the Meeting room chair finder, saved in
-`open-plan-office-seats.json`; each workstation chair faces its own desk) writes openPlan3D
-`src/lib/utils/templates/open-plan-office.json`. A 40-seat version of the same floor (team area A 20 + team area B 16
-workstations, 2 managers, 2 visitor chairs): run it with `40` as the third argument → `open-plan-office-40.json`. Rebuild and redeploy the office editor after changes
+`tools/workplace-templates/open_plan_office.py` (walls, doors and column traced by hand from a client's
+layout drawing at 2.906 cm/px; the drawing itself stays out of git as `*.private.webp`; chairs from the
+Meeting room chair finder, saved in `open-plan-office-seats.json`; each workstation chair faces its own
+desk) writes openPlan3D `src/lib/utils/templates/open-plan-office.json`. A 40-seat version of the same
+floor (team areas of 20 and 16 workstations, 2 managers, 2 visitor chairs): run it with `40` as the third
+argument → `open-plan-office-40.json`. Rebuild and redeploy the office editor after changes
 (`BASE_PATH=/officein/plan BUILD_DIR=build-officein npm run build`, copy to `/opt/openplan3d-office/build`,
 `systemctl restart openplan3d-office`).
 

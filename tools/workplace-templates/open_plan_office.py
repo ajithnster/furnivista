@@ -1,10 +1,11 @@
-"""Workplace plan template: Open-Plan Office.
+"""Workplace plan template: Open-Plan Office, one office floor with two team areas.
 
     python3 tools/workplace-templates/open_plan_office.py SEATS.json OUT.json [64|40]
 
-Two versions: 64 (every chair in the drawing) and 40 (team areas of 20 and 16 workstations, the
-2 managers and the 2 visitor chairs at the team area B manager; the middle cluster, the wellness room's seats,
-the short team-area-A row and the other visitor chairs are left out; walls and rooms unchanged).
+Two versions: 64 (every chair in the drawing) and 40 (team area A 20 + team area B 16 workstations, the
+2 managers and the 2 visitor chairs at team B's manager; the middle cluster, the wellness room's seats,
+the short row in team area A and the other visitor chairs are left out; walls and rooms unchanged).
+The source drawing is not in the repository (it is a client's; keep it as *.private.webp, ignored).
 
 Walls, doors and the column are traced by hand from the drawing (pixel positions in the 629x826 image;
 scale from the printed widths: 12700 mm across = 437 px, 2.906 cm/px, checked against 11400 mm on the
@@ -47,7 +48,7 @@ def along(wall, px):
 # "right" = hinge at the start jamb), flipSide (False = swing toward the wall's left normal (-dy, dx)).
 DOORS = [
     ("C2", 408.5, 33, "single", True, True),     # entry from the lift lobby, swings up into the entry
-    ("D1", 353, 28, "single", True, True),       # entry -> team area A / team area B side door
+    ("D1", 353, 28, "single", True, True),       # entry -> team areas side door
     ("D1", 397, 55, "opening", True, False),     # glazed opening (dashed in the drawing)
     ("P1", 131, 32, "single", False, False),     # pantry, swings in
     ("RR1", 449, 32, "single", True, False),     # recovery, swings in
@@ -62,7 +63,7 @@ FACING = {**{i: UP for i in (3, 4, 5, 6, 19, 20, 21, 22, 37, 38, 39, 23, 24, 41,
           **{i: LEFT for i in (1, 9, 17, 26, 34)}}
 VISITORS = {15, 51, 52, 49, 50}                   # no desk of their own
 MANAGERS = {7, 53}                                # bigger desk
-EXTRA = [(352.5, 170, UP, True), (475, 302, LEFT, False)]   # missed by the finder: visitor chair, chair under "Team Area B"
+EXTRA = [(352.5, 170, UP, True), (475, 302, LEFT, False)]   # missed by the finder: visitor chair, chair under the team B label
 VEC = {DOWN: (0, 1), LEFT: (-1, 0), UP: (0, -1), RIGHT: (1, 0)}
 
 LABELS = [(200, 250, "Team Area A", "office"), (470, 250, "Team Area B", "office"), (140, 470, "Pantry", "kitchen"),
@@ -73,8 +74,8 @@ LABELS = [(200, 250, "Team Area A", "office"), (470, 250, "Team Area B", "office
 DROP_40 = {54, 55, 56, 57, 58, 59, 60, 61,          # wellness room
            23, 24, 32, 33, 41, 42, 43, 44,          # middle cluster by the column
            37, 38, 39,                              # short team-area-A row
-           51, 52, 15, "e0",                        # visitor chairs (keep the team area B manager's two)
-           "e1"}                                    # the team area B chair under the label (columns stay full)
+           51, 52, 15, "e0",                        # visitor chairs (keep team B manager's two)
+           "e1"}                                    # the team B chair under the label (columns stay full)
 VERSIONS = {"64": set(), "40": DROP_40}
 
 

@@ -464,7 +464,7 @@ function createHuddleRoom(): Project {
   return makeProject('Huddle Room', makeFloor(walls, doors, windows, fur));
 }
 
-/** An office floor traced from its approved layout drawing (officein repo:
+/** An office floor traced from a layout drawing (officein repo:
  * tools/workplace-templates/open_plan_office.py), with furniture; rooms are named from its label points. */
 function createOpenPlanOffice(source: unknown = openPlanOffice): Project {
   const { plan, labels } = structuredClone(source) as unknown as { plan: PlanJson & Omit<Project, 'id' | 'createdAt' | 'updatedAt'>; labels: { x: number; y: number; name: string; type: string }[] };
