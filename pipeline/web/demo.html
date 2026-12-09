@@ -1734,7 +1734,7 @@ function meetingProject() {
 // ---------- floor plan chairs → the Meeting room photo (see "Meeting room photo ← floor plan" above) ----------
 const FIT_DEFAULT = () => [{ x: .28, y: .52 }, { x: .72, y: .52 }, { x: .98, y: .97 }, { x: .02, y: .97 }]
   .map(p => ({ x: p.x * stage.width, y: p.y * stage.height }));
-const FIT_WALL = 10, FIT_FRONT = 60;                    // cm: clear of the walls; past the front floor edge
+const FIT_WALL = 10, FIT_FRONT = 140;                   // cm: clear of the walls; past the front floor edge
 function buildFit(f) {
   const rm = roomBox(), k = f.k;
   const wIn = Math.max(50, (+$("#roomWidth").value || 600) - WALL_CM), dIn = Math.max(50, (+$("#roomDepth").value || 400) - WALL_CM);

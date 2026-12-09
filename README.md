@@ -101,7 +101,7 @@ turns it 5° a notch); the **Rotate all** slider turns it about the table's cent
 puts it back on the plan's spot. The offset (`fit.move`: dx, dy in cm, angle) is applied in plan space in
 `buildFit`, so chairs keep their places around the table and the 3D chairs turn with it; it is kept when
 the plan changes. `buildFit` also keeps the set in the room: chairs (with their size) and table stay 10 cm
-clear of the side and back walls and come at most 60 cm past the photo's front floor edge
+clear of the side and back walls and come at most 140 cm past the photo's front floor edge
 (`FIT_WALL`, `FIT_FRONT`); a set wider than the room is centred, one deeper stays against the back wall.
 
 **Office chairs (Rockworth)**: /officein's chairs are six computer chairs from shop.rockworthindia.com
