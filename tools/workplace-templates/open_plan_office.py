@@ -53,7 +53,7 @@ DOORS = [
     ("P1", 131, 32, "single", False, False),     # pantry, swings in
     ("RR1", 449, 32, "single", True, False),     # recovery, swings in
 ]
-COLUMNS = [(262, 327, 20)]                        # free-standing column in the team area A
+COLUMNS = [(262, 327, 20)]                        # free-standing column in team area A
 
 # Chair directions (0 faces down, 90 left, 180 up, 270 right), by chair-finder index.
 UP, DOWN, LEFT, RIGHT = 180, 0, 90, 270
