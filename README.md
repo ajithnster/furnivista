@@ -80,7 +80,10 @@ panel onto any chair drawn in it: every chair symbol that looks the same is foun
 (`pipeline/web/seats.js`, in the browser, no server call). Dropping onto chairs already placed swaps
 them all for the new chair ("Just that chair" changes one). Chairs are drawn from above using their
 3D model (the 3D view's / House plan's `.glb`), or a simple outline in the chair's colour when there is
-no model. Placed chairs count towards **Get a quote**. Sample plan: `rooms/meeting-room/sample-plan.jpg`.
+no model. Placed chairs count towards **Get a quote**. Sample plan: `rooms/meeting-room/sample-plan.jpg`. **Room photo** opens on a sample
+room until the visitor uploads their own: `rooms/meeting-room/empty-room.webp` (an empty meeting room
+generated with Gemini, no third-party photo) with its floor corners in `photo.json`, so the plan's chairs
+and table go straight into it; Remove furniture and Re-furnish wait for the visitor's own photo.
 
 **Room photo** (switch above the plan): the room composer for a photo of the meeting room: upload it,
 **Remove furniture** (same `api/clear-room`), place chairs, dining chairs and tables (photo or 3D,

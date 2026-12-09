@@ -1,0 +1,22 @@
+{
+ "photo": "empty-room.webp",
+ "floor": [
+  [
+   0.2413,
+   0.6722
+  ],
+  [
+   0.7516,
+   0.6745
+  ],
+  [
+   0.9818,
+   0.8255
+  ],
+  [
+   0.0079,
+   0.8255
+  ]
+ ],
+ "note": "Sample Room photo for the Meeting room tab: an empty meeting room generated with Gemini (gemini-3-pro-image), 2026-12-09; no third-party photo. floor = the 4 floor corners as fractions of the photo (back left, back right, front right, front left)."
+}

@@ -54,8 +54,10 @@ def _rooms(out_root: Path) -> list[dict]:
     return rooms
 
 
-# Meeting room tab: a sample floor plan shown until the visitor uploads their own.
+# Meeting room tab: a sample floor plan shown until the visitor uploads their own, and a sample room
+# photo (an empty meeting room, AI-generated, with its floor corners) for the Room photo view.
 MEETING_SAMPLE = HERE.parent / "rooms" / "meeting-room" / "sample-plan.jpg"
+MEETING_PHOTO = HERE.parent / "rooms" / "meeting-room" / "photo.json"
 
 
 # Sites built from this page. officein (medharank.com/officein): the office showroom, Meeting room
@@ -79,7 +81,12 @@ def _site() -> dict:
 
 
 def _meeting() -> dict:
-    return {"sample": _data_uri(MEETING_SAMPLE) if MEETING_SAMPLE.exists() else None}
+    out = {"sample": _data_uri(MEETING_SAMPLE) if MEETING_SAMPLE.exists() else None, "photo": None, "photoFloor": None}
+    if MEETING_PHOTO.exists():
+        meta = json.loads(MEETING_PHOTO.read_text())
+        out["photo"] = _data_uri(MEETING_PHOTO.parent / meta["photo"])
+        out["photoFloor"] = meta["floor"]
+    return out
 
 
 # Colour correction for the 3D view (linear RGB multipliers on the model's base colour), so each AI

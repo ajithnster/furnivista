@@ -797,9 +797,12 @@ function renderUI() {
   if (up) {
     $("#clearRoom").textContent = clearing ? "Removing furniture…" : s.cleared ? "Try again" : "Remove furniture";
     $("#clearRoom").disabled = clearing;
+    $("#clearRoom").classList.toggle("hide", !!s.sample);
     $("#showOriginal").classList.toggle("hide", !s.cleared);
     $("#showOriginal").setAttribute("aria-pressed", !!s.showOriginal);
-    $("#clearMsg").textContent = s.clearMsg || "Clears the furniture from your photo with AI so you can place new pieces.";
+    $("#clearMsg").textContent = s.clearMsg || (s.sample
+      ? "This is a sample room. To plan your own, upload a photo of it (Upload your room…, above)."
+      : "Clears the furniture from your photo with AI so you can place new pieces.");
     $("#blendBtn").textContent = blending ? "Creating AI picture…" : s.ai ? "Create again" : "Create AI picture";
     $("#blendBtn").disabled = blending || clearing || !s.items.length;
     $("#showAI").classList.toggle("hide", !s.ai);
@@ -879,6 +882,9 @@ for (const bg of BGS) {
 $("#upload").onchange = async e => { const f = e.target.files[0]; if (!f) return; e.target.value = "";
   setUpload(S(), await load(URL.createObjectURL(f))); renderUI(); draw(); };
 function setUpload(s, img, fromPhone = null) {
+  if (s.sample) {                     // the visitor's own photo replaces the sample room
+    s.sample = false; s.fit = null; s.items = s.items.filter(it => !it.fromPlan); s.sel = -1;
+  }
   s.upload = img; s.bg = { id: "upload" }; s.uploadOriginal = null; s.cleared = false; s.showOriginal = false;
   s.clearMsg = ""; s.ai = null; s.showAI = false; s.blendMsg = ""; s.refurnMsg = ""; s.fromPhone = fromPhone;
   s.aiKind = null; s.refurnImg = null;
@@ -1207,12 +1213,34 @@ async function openMeeting() {
   meetMode = true; document.body.classList.add("meet");
   planMode = false; document.body.classList.remove("plan");
   if (!meet.plan && MEETING.sample) await setPlan(await load(MEETING.sample), true);
-  renderUI(); drawMeet(); if (meetView === "photo") draw();
+  renderUI(); drawMeet(); if (meetView === "photo") { draw(); ensureSamplePhoto(); }
+}
+// Room photo opens on a sample room (an empty meeting room) until the visitor uploads their own. Its
+// floor corners are known, so the floor plan's chairs go straight into it.
+async function ensureSamplePhoto() {
+  const s = scenes[MEET_PHOTO.id];
+  if (!s.upload && !s.sampleTried && MEETING.photo) {
+  s.sampleTried = true;
+  const img = await load(MEETING.photo);
+  if (s.upload) return;                                  // the visitor uploaded meanwhile
+  setUpload(s, img); s.sample = true;
+  if (MEETING.photoFloor) {                              // photo fractions → stage px (the photo covers the stage)
+    const W = stage.width, H = stage.height, k = Math.max(W / img.width, H / img.height);
+    const ox = (W - img.width * k) / 2, oy = (H - img.height * k) / 2;
+    s.fit = { pts: MEETING.photoFloor.map(([x, y]) => ({ x: ox + x * img.width * k, y: oy + y * img.height * k })),
+              k: 0, showTable: true, placed: false };
+  }
+  }
+  // On the sample room the plan's chairs (and table) come in by themselves: its corners are known.
+  const here = meetMode && meetView === "photo" && S() === s;
+  if (here && s.sample && s.fit && !s.fit.placed && !s.fit.aligning && meet.seats.length) await placeFromPlan();
+  else if (here) { renderUI(); draw(); }
 }
 function setMeetView(v) {
   meetView = v; document.body.classList.remove("meetedit-on");
   if (S().sel >= S().items.length) S().sel = -1;
   renderUI(); if (v === "photo") draw(); else drawMeet();
+  if (v === "photo") ensureSamplePhoto();
   // Back in the photo after changing the plan: chairs follow the plan, in the same alignment.
   const f = S().fit;
   if (v === "photo" && f?.placed && !f.aligning) {
@@ -1683,10 +1711,10 @@ function renderFit() {
   const pid = planChair();
   $("#refurnTable").textContent = meet.table ? " and table" : "";
   $("#refurnBtn").textContent = refurnishing ? "Re-furnishing…" : "Re-furnish my photo";
-  $("#refurnBtn").disabled = refurnishing || !photo || !pid || clearing || blending;
+  $("#refurnBtn").disabled = refurnishing || !photo || !pid || clearing || blending || !!s.sample;
   $("#refurnToggle").classList.toggle("hide", !s.refurnImg);
   $("#refurnToggle").textContent = s.showAI && s.aiKind === "refurnish" ? "Show editable view" : "Show re-furnished photo";
-  $("#refurnMsg").textContent = s.refurnMsg || (!photo ? "Upload the photo of your meeting room first (with its furniture)."
+  $("#refurnMsg").textContent = s.refurnMsg || (!photo || s.sample ? "Upload the photo of your meeting room first (with its furniture)."
     : !pid ? "Put chairs on the Floor plan first: that chair (and the meeting table, if placed) goes into the photo."
     : `Uses your original photo${s.cleared ? " (before Remove furniture)" : ""} with ${byId[pid].name}${meet.table ? ` and the ${tableFinish(meet.table.finish).name.toLowerCase()} meeting table` : ""}.`);
 }
@@ -1743,7 +1771,7 @@ function shareRoom() {
   // The room with the furniture as placed (no selection outline, not the AI picture).
   if (s.bg.id === "upload" && s.upload) {
     const sel = s.sel, showAI = s.showAI; s.sel = -1; s.showAI = false; draw();
-    pictures.push(["Your room with the new furniture", jpegOf(stage)]);
+    pictures.push([s.sample ? "Sample room with the new furniture" : "Your room with the new furniture", jpegOf(stage)]);
     s.sel = sel; s.showAI = showAI; draw();
   }
   if (s.refurnImg) pictures.push(["Your photo, re-furnished", jpegOf(s.refurnImg)]);
