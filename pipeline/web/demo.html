@@ -104,6 +104,8 @@
   body.meet.meetphoto .roomcard { display: block; }
   body.meet.meetphoto .roomcard.hide { display: none; }
   body.meet.meetphoto .meetbox, body.meet.meetphoto .meetcard { display: none; }
+  /* The plan-furniture card (place, move & rotate all) first, beside the photo; the composer below it. */
+  body.meet.meetphoto #fitCard { order: -1; }
   .meetbox { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; position: relative; }
   .meetbox.over { outline: 3px dashed var(--accent); outline-offset: -3px; }
   canvas#meet { display: block; width: 100%; height: auto; touch-action: none; }
