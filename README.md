@@ -95,6 +95,12 @@ back wall). Each plan chair is placed at its spot in 3D, turned to its plan dire
 width (from its 3D model) and the photo's scale there; the plan's table is drawn as a plain wooden
 table (75 cm, not a product). Coming back from the Floor plan re-places the chairs in the same
 alignment, so plan changes show in the photo. Then **Create AI picture** makes it photorealistic.
+**Move & rotate all** (shown once the plan's furniture is placed): drag the table to move the whole
+group across the floor; **✥ Move all** makes a drag on any piece move the group (and the mouse wheel
+turns it 5° a notch); the **Rotate all** slider turns it about the table's centre (−180°…180°); **Reset**
+puts it back on the plan's spot. The offset (`fit.move`: dx, dy in cm, angle) is applied in plan space in
+`buildFit`, so chairs keep their places around the table and the 3D chairs turn with it; it is kept when
+the plan changes.
 
 **Office chairs (Rockworth)**: /officein's chairs are six computer chairs from shop.rockworthindia.com
 (Aurex, Clutch GT, Ergion, Ergion Mid Back, Poise, Tryst) instead of the Emma and Wallace lounge chairs

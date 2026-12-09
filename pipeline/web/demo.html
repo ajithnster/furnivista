@@ -312,6 +312,16 @@
         <button class="chip hide" id="fitCancel" type="button">Cancel</button>
       </div>
       <label class="row note hide" id="fitTableRow"><input type="checkbox" id="fitTable" checked> Show the plan's table</label>
+      <div class="hide" id="fitMoveBox">
+        <div class="row" style="flex-wrap:wrap;margin-top:8px">
+          <button class="chip" id="fitMove" type="button" aria-pressed="false">✥ Move all</button>
+          <button class="chip" id="fitReset" type="button">Reset</button>
+        </div>
+        <label class="row note" style="margin-top:8px">Rotate all
+          <input type="range" id="fitRotate" min="-180" max="180" step="1" value="0" style="flex:1" aria-label="Rotate all furniture">
+          <span id="fitRotVal" style="min-width:3.2em;text-align:right">0°</span></label>
+        <div class="note">Drag the table, or turn on Move all and drag anywhere, to move the table and chairs together. Mouse wheel turns them while Move all is on.</div>
+      </div>
       <h2>Re-furnish the original photo</h2>
       <div class="note">AI keeps your photo as it is and swaps its chairs<span id="refurnTable"></span> for the ones you chose, exactly where the originals stand.</div>
       <div class="row" style="flex-wrap:wrap"><button class="btn" id="refurnBtn" type="button">Re-furnish my photo</button>
@@ -640,6 +650,20 @@ function squareToQuad(q) {                           // unit square (0,0)(1,0)(1
   return (u, v) => { const w = g * u + h * v + 1; return { x: (a * u + b * v + p0.x) / w, y: (d * u + e * v + p0.y) / w }; };
 }
 const fitPoint = (f, u, v) => squareToQuad(f.pts)(u, v);
+function quadToSquare(q) {                           // inverse of squareToQuad: photo point → (u, v)
+  const H = squareToQuad(q), o = H(0, 0), du = H(1e-3, 0), dv = H(0, 1e-3);
+  return pt => {                                     // Newton steps on the exact mapping
+    let u = 0.5, v = 0.5;
+    for (let i = 0; i < 12; i++) {
+      const p = H(u, v), a = H(u + 1e-4, v), b = H(u, v + 1e-4);
+      const j11 = (a.x - p.x) / 1e-4, j12 = (b.x - p.x) / 1e-4, j21 = (a.y - p.y) / 1e-4, j22 = (b.y - p.y) / 1e-4;
+      const det = j11 * j22 - j12 * j21; if (!det) break;
+      const ex = pt.x - p.x, ey = pt.y - p.y;
+      u += (j22 * ex - j12 * ey) / det; v += (-j21 * ex + j11 * ey) / det;
+    }
+    return [u, v];
+  };
+}
 function fitScale(f, u, v) {                         // stage pixels per cm across the picture at (u, v)
   const H = squareToQuad(f.pts), p = H(u, v), e = 0.02;
   return Math.max(Math.abs(H(u + e, v).x - p.x) / (e * f.cmU), Math.abs(H(u, v + e).x - p.x) / (e * f.cmV));
@@ -656,7 +680,8 @@ function planUV(rm, k, x, y) {
 // way the 4 corners were set (room seen square-on or at an angle).
 const VEC = { 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] };   // plan direction → (u, v) step
 function photoFacing(f, c) {
-  const H = squareToQuad(f.pts), [vx, vy] = VEC[c.rot], step = (a, b) => [a * 10 / f.cmU, b * 10 / f.cmV];
+  const r = c.rot * Math.PI / 180, vx = -Math.sin(r), vy = Math.cos(r);       // VEC, for any angle
+  const H = squareToQuad(f.pts), step = (a, b) => [a * 10 / f.cmU, b * 10 / f.cmV];
   const p = H(c.u, c.v), img = ([du, dv]) => { const q = H(c.u + du, c.v + dv); return [q.x - p.x, q.y - p.y]; };
   const [dx, dy] = img(step(vx, vy)), [px, py] = img(step(-vy, vx));
   const s = Math.hypot(dx, px) || 1, sinE = Math.min(0.95, Math.max(0.08, Math.hypot(dy, py) / s));
@@ -1171,6 +1196,7 @@ stage.addEventListener("pointerdown", e => {
   if (S().showAI && S().ai && S().aiKind === "refurnish") return;
   if (S().showAI) { S().showAI = false; renderUI(); draw(); return; }
   if (fitPointerDown(e, toStage(e))) return;                               // aligning the plan to the photo
+  if (groupPointerDown(e, toStage(e))) return;                             // moving the whole set
   const pt = toStage(e), i = hit(pt), s = S(); s.sel = i; renderUI(); draw();
   if (i < 0) return; const it = s.items[i];
   drag = { pt, cx: it.cx, floor: it.floor }; stage.setPointerCapture(e.pointerId); stage.style.cursor = "grabbing";
@@ -1178,11 +1204,19 @@ stage.addEventListener("pointerdown", e => {
 stage.addEventListener("pointermove", e => {
   const pt = toStage(e);
   if (fitPointerMove(pt)) return;
-  if (!drag) { stage.style.cursor = hit(pt) >= 0 ? "grab" : "default"; return; }
+  if (groupPointerMove(pt)) return;
+  if (!drag) { stage.style.cursor = moveAll || hit(pt) >= 0 ? "grab" : "default"; return; }
   const it = current(); it.cx = drag.cx + (pt.x - drag.pt.x) / stage.width; it.floor = drag.floor + (pt.y - drag.pt.y) / stage.height; draw();
 });
-stage.addEventListener("pointerup", () => { drag = null; fitDrag = -1; stage.style.cursor = "default"; });
-stage.addEventListener("wheel", e => { const it = current(); if (!it) return; e.preventDefault();
+stage.addEventListener("pointerup", () => { groupPointerUp(); drag = null; fitDrag = -1; stage.style.cursor = "default"; });
+stage.addEventListener("wheel", e => {
+  const f = S().fit;
+  if (moveAll && f?.placed) {                          // Move all: the wheel turns the set, 5° a notch
+    e.preventDefault(); const m = fitMove(f);
+    m.ang = Math.max(-180, Math.min(180, m.ang + (e.deltaY < 0 ? 5 : -5)));
+    renderUI(); relayoutFit(f); return;
+  }
+  const it = current(); if (!it) return; e.preventDefault();
   it.w = Math.min(1, Math.max(0.05, it.w * (e.deltaY < 0 ? 1.05 : 0.95))); $("#size").value = Math.round(it.w * 100); draw(); }, { passive: false });
 $("#download").onclick = () => { const s = S(), k = s.sel; s.sel = -1; draw();
   const a = document.createElement("a"); a.download = `${R().id}.png`; a.href = stage.toDataURL("image/png"); a.click(); s.sel = k; draw(); };
@@ -1662,6 +1696,36 @@ function buildFit(f) {
     return { corners, poly, cu, cv, finish: tb.finish || "walnut" };
   });
   f.sig = JSON.stringify([meet.seats, meet.scale, meet.table, wIn, dIn]);
+  // Move & rotate all: the set turned about its middle (the table, else the chairs) and slid on the
+  // floor, in cm; each chair turns with it.
+  const mv = f.move || { dx: 0, dy: 0, ang: 0 };
+  if (mv.dx || mv.dy || mv.ang) {
+    const mid = f.tables.length ? [f.tables[0].cu, f.tables[0].cv]
+      : f.chairs.length ? [f.chairs.reduce((a, c) => a + c.u, 0) / f.chairs.length, f.chairs.reduce((a, c) => a + c.v, 0) / f.chairs.length] : [0.5, 0.5];
+    const a = mv.ang * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const T = ([u, v]) => {
+      const x = (u - mid[0]) * f.cmU, y = (v - mid[1]) * f.cmV;
+      return [mid[0] + (x * cos - y * sin + mv.dx) / f.cmU, mid[1] + (x * sin + y * cos + mv.dy) / f.cmV];
+    };
+    for (const c of f.chairs) { [c.u, c.v] = T([c.u, c.v]); c.rot = ((c.rot + mv.ang) % 360 + 360) % 360; }
+    for (const tb of f.tables) { tb.corners = tb.corners.map(T); tb.poly = tb.poly.map(T); [tb.cu, tb.cv] = T([tb.cu, tb.cv]); }
+  }
+}
+// The chairs already in the photo follow the set (no re-adding): new places and sizes at once; 3D
+// chairs re-drawn facing their new way.
+function relayoutFit(f, turn3d = true) {
+  buildFit(f);
+  const s = S(), W = stage.width, H = stage.height, map = squareToQuad(f.pts);
+  for (const it of s.items) {
+    const c = it.fromPlan && f.chairs[it.seat]; if (!c) continue;
+    const p = map(c.u, c.v);
+    it.cx = p.x / W; it.floor = p.y / H; it.w = it.cm * fitScale(f, c.u, c.v) / W;
+    if (it.mode === "3d" && turn3d) {
+      const { yaw, elev } = photoFacing(f, c);
+      if (yaw !== it.yaw || elev !== it.elev) { it.yaw = yaw; it.elev = elev; queue3D(it); }
+    }
+  }
+  draw();
 }
 function startFit() {
   const s = S();
@@ -1677,14 +1741,14 @@ async function placeFromPlan() {
     // The re-furnished photo doesn't depend on placed pieces: keep it (switch back any time).
     s.items = s.items.filter(it => !it.fromPlan); s.ai = null; s.aiKind = null; s.showAI = false;
     const W = stage.width, H = stage.height, map = squareToQuad(f.pts);
-    for (const c of f.chairs) {
+    for (const [seat, c] of f.chairs.entries()) {
       const p = map(c.u, c.v), { yaw, elev } = photoFacing(f, c), pr = byId[c.pid];
       // Real width from the 3D model (metres), so chairs and table are in proportion; else the plan's symbol.
       let cm = c.cm, model = false;
       if (pr.model && location.protocol !== "file:") {
         try { cm = (await loadModel(pr.model, pr.modelTint)).size.x * 100; model = true; } catch {}
       }
-      await addItem(c.pid, { cx: p.x / W, floor: p.y / H, w: cm * fitScale(f, c.u, c.v) / W, fromPlan: true,
+      await addItem(c.pid, { cx: p.x / W, floor: p.y / H, w: cm * fitScale(f, c.u, c.v) / W, fromPlan: true, seat, cm,
                              ...(model ? { mode: "3d", yaw, elev } : {}) });
     }
     s.sel = -1;
@@ -1707,6 +1771,11 @@ function renderFit() {
   $("#fitStart").disabled = !seats || !photo || placingFit;
   for (const id of ["#fitApply", "#fitTurn", "#fitCancel"]) $(id).classList.toggle("hide", !aligning);
   $("#fitTableRow").classList.toggle("hide", !f?.tables?.length);
+  const movable = !!(f?.placed && !aligning && photo);
+  $("#fitMoveBox").classList.toggle("hide", !movable);
+  if (!movable) moveAll = false;
+  $("#fitMove").setAttribute("aria-pressed", moveAll);
+  $("#fitRotate").value = Math.round(f?.move?.ang || 0); $("#fitRotVal").textContent = `${Math.round(f?.move?.ang || 0)}°`;
   $("#fitTable").checked = f?.showTable ?? true;
   const pid = planChair();
   $("#refurnTable").textContent = meet.table ? " and table" : "";
@@ -1832,6 +1901,54 @@ $("#fitApply").onclick = placeFromPlan;
 $("#fitTurn").onclick = () => { const f = S().fit; f.k = (f.k + 1) % 4; buildFit(f); draw(); };
 $("#fitCancel").onclick = () => { S().fit.aligning = false; renderUI(); draw(); };
 $("#fitTable").onchange = e => { const f = S().fit; if (f) { f.showTable = e.target.checked; draw(); } };
+let moveAll = false, groupDrag = null;
+const fitMove = f => (f.move ??= { dx: 0, dy: 0, ang: 0 });
+$("#fitMove").onclick = () => { moveAll = !moveAll; S().sel = -1; renderUI(); draw(); };
+$("#fitReset").onclick = () => { const f = S().fit; if (!f) return; f.move = { dx: 0, dy: 0, ang: 0 }; relayoutFit(f); renderUI(); };
+$("#fitRotate").oninput = e => { const f = S().fit; if (!f) return;
+  fitMove(f).ang = +e.target.value; $("#fitRotVal").textContent = `${f.move.ang}°`; relayoutFit(f); };
+function onTable(f, pt) {                            // is the point on the plan's table in the photo?
+  if (!f.showTable || !f.tables.length) return false;
+  const [u, v] = quadToSquare(f.pts)(pt);
+  return f.tables.some(tb => {                       // inside the table's top, on the floor
+    let inside = false;
+    for (let i = 0, j = tb.poly.length - 1; i < tb.poly.length; j = i++) {
+      const [ui, vi] = tb.poly[i], [uj, vj] = tb.poly[j];
+      if ((vi > v) !== (vj > v) && u < (uj - ui) * (v - vi) / (vj - vi) + ui) inside = !inside;
+    }
+    return inside;
+  });
+}
+function groupPointerDown(e, pt) {                   // drag the whole set: Move all, or grab the table
+  const s = S(), f = s.fit;
+  if (!f?.placed || f.aligning || !(s.bg.id === "upload" && s.upload)) return false;
+  // The table top stands 75 cm up: look for it a little below the pointer, on the floor.
+  const lift = f.tables.length ? 75 * fitScale(f, f.tables[0].cu, f.tables[0].cv) : 0;   // table top height, px
+  const onTop = onTable(f, pt) || onTable(f, { x: pt.x, y: pt.y + lift });
+  // The table wins over a chair behind it (the table top is drawn over that chair), not over one in front.
+  const i = hit(pt), tableFloor = f.tables.length ? fitPoint(f, f.tables[0].cu, f.tables[0].cv).y / stage.height : 0;
+  const chairInFront = i >= 0 && s.items[i].floor > tableFloor;
+  if (!moveAll && !(onTop && !chairInFront)) return false;
+  // Grabbed by the table top: follow the floor under it (75 cm lower), so the set moves as far as the pointer.
+  const down = !moveAll || (onTop && !chairInFront) ? lift : 0;
+  const [u, v] = quadToSquare(f.pts)({ x: pt.x, y: pt.y + down }), m = fitMove(f);
+  groupDrag = { u, v, dx: m.dx, dy: m.dy, down }; s.sel = -1;
+  stage.setPointerCapture(e.pointerId); stage.style.cursor = "grabbing"; renderUI();
+  return true;
+}
+function groupPointerMove(pt) {
+  const f = S().fit; if (!groupDrag || !f) return false;
+  const [u, v] = quadToSquare(f.pts)({ x: pt.x, y: pt.y + groupDrag.down }), m = fitMove(f);
+  if (!isFinite(u) || !isFinite(v)) return true;
+  // Within the room: the set's middle stays on the floor.
+  m.dx = Math.max(-0.6 * f.cmU, Math.min(0.6 * f.cmU, groupDrag.dx + (u - groupDrag.u) * f.cmU));
+  m.dy = Math.max(-0.8 * f.cmV, Math.min(0.8 * f.cmV, groupDrag.dy + (v - groupDrag.v) * f.cmV));
+  relayoutFit(f, false);                               // moving: chairs keep their look until let go
+  return true;
+}
+function groupPointerUp() {
+  const f = S().fit; if (!groupDrag) return; groupDrag = null; if (f) relayoutFit(f);
+}
 let fitDrag = -1;
 function fitPointerDown(e, pt) {                    // true when the alignment handled the click
   const f = S().fit; if (!f?.aligning) return false;
