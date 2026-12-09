@@ -705,19 +705,18 @@ function segCrosses(poly, a, b) {
   }
   return false;
 }
-function quadToSquare(q) {                           // inverse of squareToQuad: photo point → (u, v)
-  const H = squareToQuad(q), o = H(0, 0), du = H(1e-3, 0), dv = H(0, 1e-3);
-  return pt => {                                     // Newton steps on the exact mapping
-    let u = 0.5, v = 0.5;
-    for (let i = 0; i < 12; i++) {
-      const p = H(u, v), a = H(u + 1e-4, v), b = H(u, v + 1e-4);
-      const j11 = (a.x - p.x) / 1e-4, j12 = (b.x - p.x) / 1e-4, j21 = (a.y - p.y) / 1e-4, j22 = (b.y - p.y) / 1e-4;
-      const det = j11 * j22 - j12 * j21; if (!det) break;
-      const ex = pt.x - p.x, ey = pt.y - p.y;
-      u += (j22 * ex - j12 * ey) / det; v += (-j21 * ex + j11 * ey) / det;
-    }
-    return [u, v];
-  };
+function quadToSquare(q) {                           // inverse of squareToQuad: photo point → (u, v), exact
+  // squareToQuad's matrix [[A, B, C], [D, E, F], [G, Hh, 1]] from the corners, then its inverse (adjugate).
+  const [p0, p1, p2, p3] = q, dx1 = p1.x - p2.x, dx2 = p3.x - p2.x, dy1 = p1.y - p2.y, dy2 = p3.y - p2.y;
+  const sx = p0.x - p1.x + p2.x - p3.x, sy = p0.y - p1.y + p2.y - p3.y;
+  let g = 0, h = 0;
+  if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) { const den = dx1 * dy2 - dx2 * dy1; g = (sx * dy2 - dx2 * sy) / den; h = (dx1 * sy - sx * dy1) / den; }
+  const A = p1.x - p0.x + g * p1.x, B = p3.x - p0.x + h * p3.x, C = p0.x;
+  const D = p1.y - p0.y + g * p1.y, E = p3.y - p0.y + h * p3.y, F = p0.y;
+  const i11 = E - F * h, i12 = C * h - B, i13 = B * F - C * E;
+  const i21 = F * g - D, i22 = A - C * g, i23 = C * D - A * F;
+  const i31 = D * h - E * g, i32 = B * g - A * h, i33 = A * E - B * D;
+  return pt => { const w = i31 * pt.x + i32 * pt.y + i33; return [(i11 * pt.x + i12 * pt.y + i13) / w, (i21 * pt.x + i22 * pt.y + i23) / w]; };
 }
 function fitScale(f, u, v) {                         // stage pixels per cm across the picture at (u, v)
   const H = squareToQuad(f.pts), p = H(u, v), e = 0.02;
