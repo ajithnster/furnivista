@@ -26,7 +26,7 @@
   import FurnitureThumbnail from './FurnitureThumbnail.svelte';
   import CustomModelPanel from './CustomModelPanel.svelte';
   import CustomModelThumbnail from './CustomModelThumbnail.svelte';
-  import { placeCustomModelAt } from '$lib/services/customModelPlacement';
+  import { CUSTOM_PLACING } from '$lib/services/customModelPlacement';
   import { createProjectFromRoomPlan, extractRoomJsonFromZip, importRoomPlanFloors, interchangeStateFromRoomPlan, roomPlanImportOptions, roomPlanStoryIndices, validateRoomPlan, ORTHO_VERSION } from '$lib/utils/roomplanImport';
   import { addRoomPlanFloorToFloor, addRoomPlanFloorsToProject, currentProject, selectImportedElements } from '$lib/stores/project';
   import { orderedFloors } from '$lib/utils/floors';
@@ -156,11 +156,11 @@
   // Imported models (DXF / DWG, GLB) as cards at the head of the Workplace catalogue; the search finds them by name.
   let myModels = $derived(selectedCategory === 'Favorites' ? [] : ($currentProject?.customModels ?? [])
     .filter(model => !search || normalizeCatalogSearch(model.name).includes(normalizeCatalogSearch(search))));
-  let myModelError = $state('');
+  /** An imported model's card works like a catalogue card: it arms placing, and a click on a table in
+   *  the plan fills every table of that kind (Alt-click: just that one). */
   function placeMine(id: string) {
-    myModelError = '';
-    try { placeCustomModelAt(id, { x: get(canvasCamX), y: get(canvasCamY) }); }
-    catch (e) { myModelError = e instanceof Error ? e.message : String(e); }
+    selectedTool.set('furniture');
+    placingFurnitureId.set(CUSTOM_PLACING + id);
   }
   let filtered = $derived(
     (() => {
@@ -772,11 +772,10 @@
         {/if}
 
         <!-- Products: two columns of equal cards; the visitor's own imported models first -->
-        {#if myModelError}<p role="alert" class="rw-note text-red-700">{myModelError}</p>{/if}
         <div class="grid grid-cols-2 gap-3">
           {#each myModels as model (model.id)}
             <div class="relative">
-              <button class="rw-card" onclick={() => placeMine(model.id)} draggable="true" title={$t('customModel.place')}
+              <button class="rw-card" class:rw-placing={currentPlacing === CUSTOM_PLACING + model.id} onclick={() => placeMine(model.id)} draggable="true" title={$t('customModel.cardHint')}
                 ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'custom-model'); e.dataTransfer?.setData('application/o3d-id', model.id); }}>
                 <span class="rw-card-image"><CustomModelThumbnail modelId={model.id} sha256={model.sha256} name={model.name} /></span>
                 <span class="rw-card-text">

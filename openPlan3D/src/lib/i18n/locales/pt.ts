@@ -1466,6 +1466,7 @@ export const pt = {
   "customModel.placed": "Inserido no centro da visualização. Mova ou redimensione o item selecionado e salve.",
   "customModel.removed": "Modelo sem uso removido. Salve para manter esta alteração.",
   "customModel.source": "URL de origem (opcional)",
+  "customModel.cardHint": "Clique nele e depois clique na planta para inserir, ou clique numa mesa para colocá-lo em todas as mesas desse tipo (Alt-clique: só nessa). Também pode arrastá-lo para a planta.",
   "customModel.place": "Inserir no centro da visualização",
   "customModel.remove": "Remover modelo",
   "customModel.loading": "Verificando modelo e preparando prévia…",

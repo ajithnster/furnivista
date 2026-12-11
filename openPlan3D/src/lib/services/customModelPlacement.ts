@@ -4,11 +4,20 @@ import { get } from 'svelte/store';
 import { currentProject, commitItemDetails, selectedElementId, selectedElementIds, selectedTool } from '$lib/stores/project';
 import { placeCustomModel } from './customModels';
 
-export function placeCustomModelAt(id: string, position: { x: number; y: number }): string | null {
+/** placingFurnitureId for an imported model's card: `custom:<model id>` (catalogue cards use their catalogue id). */
+export const CUSTOM_PLACING = 'custom:';
+export const customPlacingId = (placingId: string | null | undefined): string | null =>
+  placingId?.startsWith(CUSTOM_PLACING) ? placingId.slice(CUSTOM_PLACING.length) : null;
+
+/** Place model `id` at `position`, turned `rotation` degrees. With `keepPlacing` the furniture tool stays
+ *  on (click-to-place from its card, as catalogue cards do); otherwise it switches to Select. */
+export function placeCustomModelAt(id: string, position: { x: number; y: number }, rotation = 0, keepPlacing = false): string | null {
   const project = get(currentProject); if (!project) return null;
   const next = placeCustomModel(project, id, position);
   const item = next.floors.find(floor => floor.id === next.activeFloorId)!.furniture.at(-1)!;
+  if (rotation) item.rotation = ((rotation % 360) + 360) % 360;
   commitItemDetails(project, next, 'Placed custom model');
-  selectedTool.set('select'); selectedElementId.set(item.id); selectedElementIds.set(new Set());
+  if (!keepPlacing) selectedTool.set('select');
+  selectedElementId.set(item.id); selectedElementIds.set(new Set());
   return item.id;
 }

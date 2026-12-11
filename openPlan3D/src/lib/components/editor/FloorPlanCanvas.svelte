@@ -8,12 +8,12 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { removeRoom, reorderFurniture } from '$lib/stores/project';
-  import { placeCustomModelAt } from '$lib/services/customModelPlacement';
+  import { placeCustomModelAt, customPlacingId, CUSTOM_PLACING } from '$lib/services/customModelPlacement';
   import { selectionContentBounds } from '$lib/utils/selectionContentBounds';
   import { planContentBounds, hasPlanContent } from '$lib/utils/planContentBounds';
   import { connectedWallEndpoints } from '$lib/utils/wallEditing';
   import { createDrawScheduler } from '$lib/utils/drawScheduler';
-  import { undo, isSeat, isChair, isTable, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, removeAllSeats, removeAllTables, clearSeatSpots, updateFurniture } from '$lib/stores/project';
+  import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, removeAllSeats, removeAllTables, clearSeatSpots, updateFurniture } from '$lib/stores/project';
   import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors } from '$lib/stores/project';
   import type { Point, Wall, Door, Window as Win, FurnitureItem, Stair, Column, GuideLine, Measurement, Annotation, TextAnnotation, CustomEntourageDef } from '$lib/models/types';
   import type { Floor, Room } from '$lib/models/types';
@@ -352,8 +352,7 @@
    *  else (Ctrl/Cmd-drag on a chair or table), so one kind moves as a group without the other. */
   function selectAllOfKind(kind: 'chairs' | 'tables'): number {
     if (!currentFloor) return 0;
-    const ids = new Set(currentFloor.furniture.filter(fi => kind === 'chairs' ? isSeat(fi.catalogId)
-      : isTable(fi.catalogId) && !isSeat(fi.catalogId)).map(fi => fi.id));
+    const ids = new Set(currentFloor.furniture.filter(fi => kind === 'chairs' ? isSeat(fi.catalogId) : isTableItem(fi)).map(fi => fi.id));
     clearAuxiliarySelection();
     selectedRoomId.set(null);
     selectedElementIds.set(ids);
@@ -366,9 +365,9 @@
     const f = id ? currentFloor?.furniture.find(x => x.id === id) : null;
     if (!f || !currentFloor) return null;
     const chairs = isSeat(f.catalogId);
-    if (!chairs && !isTable(f.catalogId)) return null;
+    if (!chairs && !isTableItem(f)) return null;
     const spot = f.catalogId === CHAIR_SPOT;
-    const count = currentFloor.furniture.filter(x => chairs ? isSeat(x.catalogId) : isTable(x.catalogId) && !isSeat(x.catalogId)).length;
+    const count = currentFloor.furniture.filter(x => chairs ? isSeat(x.catalogId) : isTableItem(x)).length;
     return { chairs, spot, count, word: chairs ? (spot ? 'chair spots' : 'chairs') : 'tables', kind: (chairs ? 'chairs' : 'tables') as 'chairs' | 'tables' };
   }
   function moveAllOfKind(kind: 'chairs' | 'tables') {
@@ -386,7 +385,7 @@
 
   /** Start moving every chair (or every table) from a press on `grabbed`; true if it started. */
   function startKindDrag(grabbed: FurnitureItem, wp: Point, blockMenu: boolean): boolean {
-    const kind = isSeat(grabbed.catalogId) ? 'chairs' : isTable(grabbed.catalogId) ? 'tables' : null;
+    const kind = isSeat(grabbed.catalogId) ? 'chairs' : isTableItem(grabbed) ? 'tables' : null;
     if (!kind || grabbed.locked) return false;
     const n = selectAllOfKind(kind);
     if (n > 1 && startMultiSelectionDrag(wp)) { kindSelection = true; kindMoved = { n, kind }; kindContextMenuBlock = blockMenu; return true; }
@@ -657,6 +656,8 @@
 
   function drawFurniturePreview() {
     if (!currentPlacingId) return;
+    const modelId = customPlacingId(currentPlacingId);
+    if (modelId) { drawCustomPreview(modelId); return; }
     const cat = getCatalogItem(currentPlacingId);
     if (!cat) return;
 
@@ -692,6 +693,21 @@
     ctx.rotate(angle);
     ctx.globalAlpha = 0.5;
     drawFurnitureIcon(ctx, currentPlacingId, w, d, cat.color, cat.color);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  /** An imported model's card armed for placing: its outline under the pointer, at its size. */
+  function drawCustomPreview(modelId: string) {
+    const model = get(currentProject)?.customModels?.find(m => m.id === modelId);
+    if (!model) return;
+    placementWallSnap = null;
+    const s = worldToScreen(mousePos.x, mousePos.y);
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate((currentPlacingRotation * Math.PI) / 180);
+    ctx.globalAlpha = 0.5;
+    drawFurnitureIcon(ctx, model.catalogId ?? 'custom-model', model.width * zoom, model.depth * zoom, '#a8a29e', '#57534e');
     ctx.globalAlpha = 1;
     ctx.restore();
   }
@@ -2526,6 +2542,12 @@
 
     if (tool === 'furniture' && currentPlacingId) {
       if (trySeatSwap(currentPlacingId, wp, !e.altKey)) return;
+      const placingModel = customPlacingId(currentPlacingId);
+      if (placingModel) {
+        try { placeCustomModelAt(placingModel, { x: snap(wp.x), y: snap(wp.y) }, currentPlacingRotation, true); }
+        catch { placingFurnitureId.set(null); }      // the model is gone (removed or undone)
+        return;
+      }
       const placingCat = getCatalogItem(currentPlacingId);
       const wallSnap = placingCat ? snapFurnitureToWall(wp, placingCat) : null;
       const pos = wallSnap ? wallSnap.position : { x: snap(wp.x), y: snap(wp.y) };
@@ -2568,7 +2590,7 @@
       // Chairs and tables: Ctrl/Cmd-drag moves every one of that kind; a plain drag moves only the one grabbed.
       const grabbed = !e.shiftKey && currentFloor ? findFurnitureAt(wp) : null;
       const grabbedKind = grabbed && !grabbed.locked
-        ? (isSeat(grabbed.catalogId) ? 'chairs' : isTable(grabbed.catalogId) ? 'tables' : null) : null;
+        ? (isSeat(grabbed.catalogId) ? 'chairs' : isTableItem(grabbed) ? 'tables' : null) : null;
       if (grabbed && grabbedKind) {
         const pending = kindPending; kindPending = null;
         if (e.ctrlKey || e.metaKey) {
@@ -3708,7 +3730,7 @@
   // spot to fill them all); with only spots left, "Clear chair spots" deletes them. One undo step each.
   const seatCount = $derived(($activeFloor?.furniture ?? []).filter(fi => isChair(fi.catalogId)).length);
   const spotCount = $derived(($activeFloor?.furniture ?? []).filter(fi => fi.catalogId === CHAIR_SPOT).length);
-  const tableCount = $derived(($activeFloor?.furniture ?? []).filter(fi => isTable(fi.catalogId) && !isSeat(fi.catalogId)).length);
+  const tableCount = $derived(($activeFloor?.furniture ?? []).filter(isTableItem).length);
   const pill = 'bg-white/95 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg border border-slate-200 hover:bg-white';
   /** After a drop that filled every piece of a kind: undo it and change only the piece dropped on. */
   let justOne = $state<{ targetId: string; catalogId: string; tables: boolean } | null>(null);
@@ -3716,7 +3738,7 @@
     const j = justOne; if (!j) return;
     justOne = null;
     undo();
-    const n = j.tables ? swapTables(j.targetId, j.catalogId, false) : swapSeats(j.targetId, j.catalogId, false);
+    const n = j.tables ? swapTables(j.targetId, j.catalogId, false, customPlacingId(j.catalogId) ?? undefined) : swapSeats(j.targetId, j.catalogId, false);
     notice(n ? 'Changed just this one' : null, 3000);
   }
   function notice(text: string | null, ms = 5000) {
@@ -3765,11 +3787,18 @@
 
   function trySeatSwap(catalogId: string, wp: Point, all: boolean): boolean {
     const hit = findFurnitureAt(wp);
-    if (!hit || (hit.catalogId === catalogId || ROW_PIECES.has(hit.catalogId) && ROW_PIECES.has(catalogId)) && !hit.customModelId) return false;
-    const from = getCatalogItem(hit.catalogId)?.name ?? 'chair', to = getCatalogItem(catalogId)?.name ?? 'chair';
+    if (!hit) return false;
+    const project = get(currentProject), modelId = customPlacingId(catalogId);
+    const model = modelId ? project?.customModels?.find(m => m.id === modelId) : undefined;
+    const from = customModelName(hit, project) ?? getCatalogItem(hit.catalogId)?.name ?? 'chair';
+    const to = model?.name ?? getCatalogItem(catalogId)?.name ?? 'chair';
+    // An imported table (DXF / DWG / GLB card) dropped on a table fills every table of that kind, in place.
+    if (modelId) {
+      if (!isTableModel(model) || !isTableItem(hit) || hit.customModelId === modelId) return false;
+    } else if (hit.catalogId === catalogId && !hit.customModelId || ROW_PIECES.has(hit.catalogId) && ROW_PIECES.has(catalogId) && !hit.customModelId) return false;
     // Tables: a table or workstation dropped on a table fills every table of that kind, in place.
-    if (isTable(catalogId) && isTable(hit.catalogId) && !isSeat(catalogId) && !isSeat(hit.catalogId)) {
-      const n = swapTables(hit.id, catalogId, all);
+    if (modelId || isTable(catalogId) && !isSeat(catalogId) && isTableItem(hit)) {
+      const n = swapTables(hit.id, catalogId, all, modelId ?? undefined);
       if (!n) return false;
       selectedElementId.set(null); selectedTool.set('select'); placingFurnitureId.set(null);
       notice(n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
@@ -3811,6 +3840,7 @@
       selectedTool.set('select');
       placingFurnitureId.set(null);
     } else if (itemType === 'custom-model') {      // an imported model's card (Workplace catalogue)
+      if (trySeatSwap(CUSTOM_PLACING + itemId, wp, !e.altKey)) return;
       try { placeCustomModelAt(itemId, pos); } catch { /* the model or floor is gone: nothing to place */ }
     } else if (itemType === 'door' || itemType === 'window') {
       const target = openingDropTarget(wp, currentFloor?.walls ?? []);

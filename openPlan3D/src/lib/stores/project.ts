@@ -4,7 +4,7 @@ import { splitWallGeometry } from '$lib/utils/splitWallGeometry';
 import { wallPathProfile } from '$lib/utils/wallProfiles';
 import { duplicatePlanSelection, pastePlanSelection, shiftedOpeningPosition } from '$lib/utils/duplicateSelection';
 import { writable, derived, get, type Writable } from 'svelte/store';
-import type { Project, Floor, Wall, Door, Window as Win, FurnitureItem, Point, Stair, Column, BackgroundImage, GuideLine, ElementGroup, EntourageItem, InterchangeState } from '$lib/models/types';
+import type { Project, Floor, Wall, Door, Window as Win, FurnitureItem, Point, Stair, Column, BackgroundImage, GuideLine, ElementGroup, EntourageItem, InterchangeState, CustomModelDef } from '$lib/models/types';
 import { planWallResize, finitePoint, validPositiveDimension, validOpeningPosition, type WallEndpoint } from '$lib/utils/wallEditing';
 import { getOuterWalls } from '$lib/utils/outerWalls';
 import { nextFloorLevel, floorLevelBelow, defaultFloorName, floorElevations, validFloorElevation, orderedFloors, DEFAULT_FLOOR_SPACING, MAX_FLOOR_NAME_LENGTH } from '$lib/utils/floors';
@@ -432,6 +432,20 @@ export function isTable(catalogId: string): boolean {
   return /desk|table|workstation/i.test(`${catalogId} ${getCatalogItem(catalogId)?.name ?? ''}`);
 }
 
+/** An imported model counts as a table when its Type is a table, desk or workstation, or (with no
+ *  Type set) when its name says so ("office_table_1200x600", "Desk 160"). */
+export function isTableModel(model: Pick<CustomModelDef, 'name' | 'catalogId'> | undefined): boolean {
+  if (!model) return false;
+  if (model.catalogId && model.catalogId !== 'custom-model') return isTable(model.catalogId) && !isSeat(model.catalogId);
+  return /desk|table|workstation|bench/i.test(model.name) && !/chair|stool|seat/i.test(model.name);
+}
+
+/** A placed table, desk or workstation: catalogue pieces by id and name, imported models by isTableModel. */
+export function isTableItem(fi: FurnitureItem): boolean {
+  if (fi.customModelId) return isTableModel(get(currentProject)?.customModels?.find(m => m.id === fi.customModelId));
+  return isTable(fi.catalogId) && !isSeat(fi.catalogId);
+}
+
 /** Workstations that join side by side in rows. One kind with four pieces, chosen by neighbours so only
  *  the two outer ends of a row are green and seats are separated by glass:
  *  on its own: single (green|green); in a row: start (green|open), middle (glass|open), end (glass|green). */
@@ -486,9 +500,13 @@ export function rowNeighbours(fi: FurnitureItem, items: FurnitureItem[]): { left
  *  this floor. Each keeps its position, direction and footprint (so a filled layout stays as drawn);
  *  colour and material overrides are dropped. Workstations then get their row pieces (see ROW_PIECES).
  *  One undo step. Returns the count. */
-export function swapTables(targetId: string, catalogId: string, all: boolean): number {
+export function swapTables(targetId: string, catalogId: string, all: boolean, customModelId?: string): number {
   const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
   if (!floor || !target) return 0;
+  // An imported model goes in with its own Type (or the plain custom outline) and height.
+  const model = customModelId ? get(currentProject)?.customModels?.find(m => m.id === customModelId) : undefined;
+  if (customModelId && !model) return 0;
+  if (model) catalogId = model.catalogId ?? 'custom-model';
   const fromKind = kindOf(target.catalogId), fromModel = target.customModelId;
   const hits = (fi: FurnitureItem) => all ? kindOf(fi.catalogId) === fromKind && fi.customModelId === fromModel : fi.id === targetId;
   const count = floor.furniture.filter(hits).length;
@@ -499,6 +517,7 @@ export function swapTables(targetId: string, catalogId: string, all: boolean): n
       fi.catalogId = catalogId;
       for (const k of ['customModelId', 'sourceCategory', 'height', 'color', 'material'] as const) delete fi[k];
       fi.width = w; fi.depth = d; fi.scale = { x: 1, y: 1, z: 1 };
+      if (model) { fi.customModelId = model.id; fi.height = model.height; }
     }
     assignRowPieces(f.furniture);
   }, count > 1 ? `Replaced ${count} tables` : 'Replaced table');
@@ -536,7 +555,7 @@ export function removeAllSeats(): number {
 /** Delete every table, desk and workstation on the active floor (one undo step). Returns how many. */
 export function removeAllTables(): number {
   const floor = get(activeFloor);
-  const ids = new Set((floor?.furniture ?? []).filter(fi => isTable(fi.catalogId) && !isSeat(fi.catalogId)).map(fi => fi.id));
+  const ids = new Set((floor?.furniture ?? []).filter(isTableItem).map(fi => fi.id));
   if (!ids.size) return 0;
   mutate((f) => {
     f.furniture = f.furniture.filter(fi => !ids.has(fi.id));
