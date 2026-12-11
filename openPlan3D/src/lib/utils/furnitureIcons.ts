@@ -912,6 +912,19 @@ function drawChairSpot(ctx: CanvasRenderingContext2D, w: number, d: number) {
   ctx.restore();
 }
 
+/** Table spot: the dashed outline of a removed table, to drop a new table onto. */
+function drawTableSpot(ctx: CanvasRenderingContext2D, w: number, d: number) {
+  ctx.save();
+  const dash = Math.max(3, Math.min(w, d) * 0.08);
+  ctx.setLineDash([dash, dash * 0.7]);
+  ctx.strokeStyle = '#64748b'; ctx.fillStyle = 'rgba(100,116,139,0.08)'; ctx.lineWidth = 1.4;
+  ctx.fillRect(-w / 2, -d / 2, w, d); ctx.strokeRect(-w / 2, -d / 2, w, d);
+  ctx.setLineDash([]); ctx.strokeStyle = 'rgba(100,116,139,0.55)'; ctx.lineWidth = 1;
+  const c = Math.min(w, d) * 0.12;                                                     // a small + in the middle
+  ctx.beginPath(); ctx.moveTo(-c, 0); ctx.lineTo(c, 0); ctx.moveTo(0, -c); ctx.lineTo(0, c); ctx.stroke();
+  ctx.restore();
+}
+
 /** Workstation from above: screen along the back (-d/2), each side green panel / glass / open, desk top,
  *  pedestal beside the knee space; seat side at +d/2. Matches the workstation_*.glb variants. */
 function workstationIcon(left: 'green' | 'glass' | 'open', right: 'green' | 'open'): DrawFn {
@@ -936,6 +949,7 @@ const iconDrawers: Record<string, DrawFn> = {
   workstation_row_mid: workstationIcon('glass', 'open'),
   workstation_row_end: workstationIcon('glass', 'green'),
   chair_spot: drawChairSpot,
+  table_spot: drawTableSpot,
   stairs: (ctx, w, d) => {
     ctx.fillRect(-w / 2, -d / 2, w, d);
     ctx.strokeRect(-w / 2, -d / 2, w, d);

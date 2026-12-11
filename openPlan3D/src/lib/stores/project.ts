@@ -552,16 +552,55 @@ export function removeAllSeats(): number {
   return sizes.size;
 }
 
-/** Delete every table, desk and workstation on the active floor (one undo step). Returns how many. */
-export function removeAllTables(): number {
+/** Placeholder left where a table was (catalogue 'table_spot', 2D only): the table's outline, kept so
+ *  the layout's table places survive. It counts as a table, so a table dropped on one fills every spot. */
+export const TABLE_SPOT = 'table_spot';
+
+/** Turn the tables, desks and workstations `ids` on the active floor (all of them when omitted) into
+ *  table spots: same position, direction and footprint. One undo step. Returns how many. */
+export function removeAllTables(ids?: Iterable<string>): number {
+  const floor = get(activeFloor), only = ids ? new Set(ids) : null;
+  const sizes = new Map((floor?.furniture ?? []).filter(fi => isTableItem(fi) && fi.catalogId !== TABLE_SPOT && (!only || only.has(fi.id)))
+    .map(fi => [fi.id, footprint(fi)]));
+  if (!sizes.size) return 0;
+  mutate((f) => {
+    for (const fi of f.furniture) {
+      const size = sizes.get(fi.id);
+      if (!size) continue;
+      fi.catalogId = TABLE_SPOT;
+      for (const k of ['customModelId', 'sourceCategory', 'height', 'color', 'material'] as const) delete fi[k];
+      fi.width = size.w * Math.abs(fi.scale?.x ?? 1); fi.depth = size.d * Math.abs(fi.scale?.y ?? 1); fi.scale = { x: 1, y: 1, z: 1 };
+    }
+    assignRowPieces(f.furniture);
+  }, sizes.size > 1 ? `Removed ${sizes.size} tables` : 'Removed table');
+  selectedElementId.set(null);
+  selectedElementIds.set(new Set());
+  return sizes.size;
+}
+
+/** Delete what the person asked to delete: a table, desk or workstation leaves a table spot (its place in
+ *  the layout stays); anything else, a table spot included, goes. One undo step. */
+export function deleteElements(ids: Iterable<string>): void {
+  const list = [...ids], floor = get(activeFloor);
+  const tables = new Set(list.filter(id => { const fi = floor?.furniture.find(f => f.id === id); return !!fi && isTableItem(fi) && fi.catalogId !== TABLE_SPOT; }));
+  if (!tables.size) { beginUndoGroup(); try { for (const id of list) removeElement(id); } finally { endUndoGroup(); } return; }
+  beginUndoGroup();
+  try { removeAllTables(tables); for (const id of list) if (!tables.has(id)) removeElement(id); }
+  finally { endUndoGroup(list.length > 1 ? 'Deleted selection' : 'Removed table'); }
+  selectedElementId.set(null);
+  selectedElementIds.set(new Set());
+}
+
+/** Delete every table spot on the active floor (one undo step). Returns how many. */
+export function clearTableSpots(): number {
   const floor = get(activeFloor);
-  const ids = new Set((floor?.furniture ?? []).filter(isTableItem).map(fi => fi.id));
+  const ids = new Set((floor?.furniture ?? []).filter(fi => fi.catalogId === TABLE_SPOT).map(fi => fi.id));
   if (!ids.size) return 0;
   mutate((f) => {
     f.furniture = f.furniture.filter(fi => !ids.has(fi.id));
     for (const g of f.groups ?? []) g.elementIds = g.elementIds.filter(id => !ids.has(id));
     f.groups = (f.groups ?? []).filter(g => g.elementIds.length > 1);
-  }, ids.size > 1 ? `Removed ${ids.size} tables` : 'Removed table');
+  }, ids.size > 1 ? `Cleared ${ids.size} table spots` : 'Cleared table spot');
   selectedElementId.set(null);
   selectedElementIds.set(new Set());
   return ids.size;

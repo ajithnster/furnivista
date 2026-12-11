@@ -1,4 +1,4 @@
-import { selectedTool, activateMeasurementTool, undo, redo, viewMode, selectedElementId, selectedElementIds, removeElement, panMode, beginUndoGroup, endUndoGroup, canvasZoom, canvasMinimumZoom } from '$lib/stores/project';
+import { selectedTool, activateMeasurementTool, undo, redo, viewMode, selectedElementId, selectedElementIds, deleteElements, panMode, canvasZoom, canvasMinimumZoom } from '$lib/stores/project';
 import { get } from 'svelte/store';
 import { manualSave } from '$lib/stores/saveStatus';
 import { hasOpenModal } from './modalDialog';
@@ -65,15 +65,14 @@ export function handleGlobalShortcut(e: KeyboardEvent, ctx: ShortcutContext = {}
   if (e.key === 'Delete' || e.key === 'Backspace') {
     e.preventDefault();
     const multiIds = get(selectedElementIds);
+    // Tables leave a table spot (deleteElements); deleting the spot removes it.
     if (multiIds.size > 0) {
-      beginUndoGroup();
-      for (const id of multiIds) removeElement(id);
-      endUndoGroup();
+      deleteElements(multiIds);
       selectedElementIds.set(new Set());
       selectedElementId.set(null);
     } else {
       const id = get(selectedElementId);
-      if (id) { removeElement(id); selectedElementId.set(null); }
+      if (id) { deleteElements([id]); selectedElementId.set(null); }
     }
     return true;
   }

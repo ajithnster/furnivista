@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
-  import { activeFloor, selectedElementId, removeElement, updateDoor, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateWall, selectedTool } from '$lib/stores/project';
+  import { activeFloor, selectedElementId, deleteElements, updateDoor, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateWall, selectedTool } from '$lib/stores/project';
   import type { Floor, Door } from '$lib/models/types';
 
   let { canvasRect = { x: 0, y: 0 }, worldToScreen = (x: number, y: number) => ({ x: 0, y: 0 }) }: {
@@ -49,7 +49,7 @@
 
   function onDelete() {
     if (selId) {
-      removeElement(selId);
+      deleteElements([selId]);
       selectedElementId.set(null);
     }
   }

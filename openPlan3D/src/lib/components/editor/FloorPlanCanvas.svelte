@@ -13,7 +13,7 @@
   import { planContentBounds, hasPlanContent } from '$lib/utils/planContentBounds';
   import { connectedWallEndpoints } from '$lib/utils/wallEditing';
   import { createDrawScheduler } from '$lib/utils/drawScheduler';
-  import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, removeAllSeats, removeAllTables, clearSeatSpots, updateFurniture } from '$lib/stores/project';
+  import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, removeAllSeats, removeAllTables, clearSeatSpots, clearTableSpots, TABLE_SPOT, deleteElements, updateFurniture } from '$lib/stores/project';
   import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors } from '$lib/stores/project';
   import type { Point, Wall, Door, Window as Win, FurnitureItem, Stair, Column, GuideLine, Measurement, Annotation, TextAnnotation, CustomEntourageDef } from '$lib/models/types';
   import type { Floor, Room } from '$lib/models/types';
@@ -366,9 +366,10 @@
     if (!f || !currentFloor) return null;
     const chairs = isSeat(f.catalogId);
     if (!chairs && !isTableItem(f)) return null;
-    const spot = f.catalogId === CHAIR_SPOT;
-    const count = currentFloor.furniture.filter(x => chairs ? isSeat(x.catalogId) : isTableItem(x)).length;
-    return { chairs, spot, count, word: chairs ? (spot ? 'chair spots' : 'chairs') : 'tables', kind: (chairs ? 'chairs' : 'tables') as 'chairs' | 'tables' };
+    const spot = f.catalogId === CHAIR_SPOT || f.catalogId === TABLE_SPOT;
+    // Tables and table spots are counted apart: "All tables" leaves spots, "All table spots" clears them.
+    const count = currentFloor.furniture.filter(x => chairs ? isSeat(x.catalogId) : isTableItem(x) && (x.catalogId === TABLE_SPOT) === spot).length;
+    return { id: f.id, chairs, spot, count, word: chairs ? (spot ? 'chair spots' : 'chairs') : spot ? 'table spots' : 'tables', kind: (chairs ? 'chairs' : 'tables') as 'chairs' | 'tables' };
   }
   function moveAllOfKind(kind: 'chairs' | 'tables') {
     const n = selectAllOfKind(kind);
@@ -376,8 +377,13 @@
     notice(n > 1 ? `Selected all ${n} ${kind}: drag any of them to move them all (Esc to cancel)` : null, 6000);
   }
   function removeAllOfKind(k: { chairs: boolean; spot: boolean }) {
-    const n = k.spot ? clearSeatSpots() : k.chairs ? removeAllSeats() : removeAllTables();
-    notice(k.chairs && !k.spot ? `Removed ${n} chairs: drop a chair on any dashed spot to fill them all` : `Removed ${n} ${k.spot ? 'chair spots' : 'tables'} (undo to bring them back)`, 6000);
+    const n = k.spot ? (k.chairs ? clearSeatSpots() : clearTableSpots()) : k.chairs ? removeAllSeats() : removeAllTables();
+    notice(!k.spot ? `Removed ${n} ${k.chairs ? 'chairs' : 'tables'}: drop a ${k.chairs ? 'chair' : 'table'} on any dashed spot to fill them all`
+      : `Removed ${n} ${k.chairs ? 'chair' : 'table'} spots (undo to bring them back)`, 6000);
+  }
+  /** "Remove this one" on a table: its place stays as a table spot (removing the spot deletes it). */
+  function removeOneTable(id: string) {
+    if (removeAllTables([id])) notice('Removed table: its dashed spot stays, to drop a table onto', 4000);
   }
 
   /** "Move all chairs / tables" (object toolbar): the next drag on one of them moves them all. */
@@ -3801,7 +3807,8 @@
       const n = swapTables(hit.id, catalogId, all, modelId ?? undefined);
       if (!n) return false;
       selectedElementId.set(null); selectedTool.set('select'); placingFurnitureId.set(null);
-      notice(n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
+      notice(hit.catalogId === TABLE_SPOT ? `Filled ${n > 1 ? `all ${n} table spots` : 'the table spot'} with ${to}`
+        : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
       if (n > 1) justOne = { targetId: hit.id, catalogId, tables: true };
       return true;
     }
@@ -4123,7 +4130,7 @@
 
       // Shared actions
       case 'delete':
-        if (id) { removeElement(id); selectedElementId.set(null); }
+        if (id) { deleteElements([id]); selectedElementId.set(null); }
         break;
       case 'properties':
         if (id) {
@@ -4503,12 +4510,12 @@
           aria-label={pieceKind(currentSelectedId) && currentSelectedIds.size === 0 ? 'Remove this one' : $t('contextMenu.delete')}
           onclick={() => {
             if (currentSelectedIds.size > 0) {
-              beginUndoGroup();
-              for (const id of currentSelectedIds) removeElement(id);
-              endUndoGroup();
+              deleteElements(currentSelectedIds);
               selectedElementIds.set(new Set());
               selectedElementId.set(null);
             } else if (currentSelectedId) {
+              const pk = pieceKind(currentSelectedId);
+              if (pk && !pk.chairs && !pk.spot) { removeOneTable(currentSelectedId); return; }
               removeElement(currentSelectedId);
               selectedElementId.set(null);
             }
@@ -4519,7 +4526,7 @@
         {#if el.type === 'furniture' && currentSelectedIds.size === 0 && (pieceKind(currentSelectedId)?.count ?? 0) > 1}
           {@const pk2 = pieceKind(currentSelectedId)!}
           <button class="h-7 px-2 rounded text-xs font-semibold text-red-600 hover:bg-red-50 whitespace-nowrap" onclick={() => removeAllOfKind(pk2)}
-            title={pk2.chairs && !pk2.spot ? 'Leaves a chair spot at each place, to drop new chairs onto' : ''}>All {pk2.word} ({pk2.count})</button>
+            title={pk2.spot ? '' : `Leaves a ${pk2.chairs ? 'chair' : 'table'} spot at each place, to drop new ${pk2.chairs ? 'chairs' : 'tables'} onto`}>All {pk2.word} ({pk2.count})</button>
         {/if}
       </div>
     {/if}

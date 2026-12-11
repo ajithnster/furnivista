@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { get } from 'svelte/store';
-import { createDefaultProject, loadProject, currentProject, undo, isTableModel, isTableItem, swapTables, removeAllTables } from '$lib/stores/project';
+import { createDefaultProject, loadProject, currentProject, undo, isTableModel, isTableItem, swapTables, removeAllTables, clearTableSpots, deleteElements, TABLE_SPOT } from '$lib/stores/project';
 import type { CustomModelDef } from '$lib/models/types';
 
 const model = (over: Partial<CustomModelDef> = {}): CustomModelDef => ({ id: 'm1', name: 'office_table_1200x600x750', assetName: 'm1.glb',
@@ -45,7 +45,34 @@ it('fills a single slot, swaps imported tables back to a catalogue table and rem
   expect(furniture().find(f => f.id === 'd2')!.customModelId).toBeUndefined();
   swapTables('d0', '', true, 'm1');
   expect(removeAllTables()).toBe(3);
+  expect(furniture().filter(f => f.catalogId === TABLE_SPOT).map(f => f.id)).toEqual(['d0', 'd1', 'd2']);
+});
+
+it('removing tables keeps their places as table spots, which a table refills; clearing spots deletes them', () => {
+  setup();
+  swapTables('d0', '', false, 'm1');                       // one imported 120 × 60 table in a desk slot
+  expect(removeAllTables()).toBe(3);
+  const spots = furniture().filter(f => f.catalogId === TABLE_SPOT);
+  expect(spots).toHaveLength(3);
+  for (const spot of spots) expect(spot).toMatchObject({ width: 140, depth: 70, rotation: 90 });
+  expect(spots[0].customModelId).toBeUndefined();
+  expect(furniture().find(f => f.id === 'c')!.catalogId).toBe('office_chair');
+  expect(removeAllTables()).toBe(0);                       // spots are not removed again
+  expect(swapTables('d1', '', true, 'm1')).toBe(3);          // a table on any spot fills them all
+  expect(furniture().filter(f => f.customModelId === 'm1')).toHaveLength(3);
+  undo();
+  expect(clearTableSpots()).toBe(3);
   expect(furniture().map(f => f.id)).toEqual(['c']);
+});
+
+it('Delete on a table leaves its spot; Delete on the spot, or on other furniture, removes it', () => {
+  setup();
+  deleteElements(['d0']);
+  expect(furniture().find(f => f.id === 'd0')!.catalogId).toBe(TABLE_SPOT);
+  deleteElements(['d0', 'd1', 'c']);
+  expect(furniture().map(f => [f.id, f.catalogId])).toEqual([['d1', TABLE_SPOT], ['d2', 'desk']]);
+  undo();
+  expect(furniture().map(f => [f.id, f.catalogId])).toEqual([['d0', TABLE_SPOT], ['d1', 'desk'], ['d2', 'desk'], ['c', 'office_chair']]);
 });
 
 it('refuses a model that is not in the project', () => {
