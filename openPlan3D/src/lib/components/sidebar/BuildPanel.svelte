@@ -27,7 +27,6 @@
   import CustomModelPanel from './CustomModelPanel.svelte';
   import CustomModelThumbnail from './CustomModelThumbnail.svelte';
   import { CUSTOM_PLACING } from '$lib/services/customModelPlacement';
-  import { cadFileText, CAD_MAX_BYTES, cadConvertEndpoint } from '$lib/services/cadFurniture';
   import { planImportEndpoint } from '$lib/services/planImageImport';
   import { createProjectFromRoomPlan, extractRoomJsonFromZip, importRoomPlanFloors, interchangeStateFromRoomPlan, roomPlanImportOptions, roomPlanStoryIndices, validateRoomPlan, ORTHO_VERSION } from '$lib/utils/roomplanImport';
   import { addRoomPlanFloorToFloor, addRoomPlanFloorsToProject, currentProject, selectImportedElements } from '$lib/stores/project';
@@ -85,11 +84,12 @@
     input.value = '';
     if (!file || cadBusy) return;
     layoutError = null; cadPlan = null;
-    if (file.size > CAD_MAX_BYTES) { layoutError = $t('cadLayout.tooLarge'); return; }
-    if (/\.dwg$/i.test(file.name) && !cadConvertEndpoint()) { layoutError = $t('cadLayout.noDwg'); return; }
     cadBusy = 'reading';
     try {
-      const { readLayout } = await import('$lib/services/cadLayout');
+      // Loaded only here, in the browser: the DXF reader is not part of the server's page.
+      const [{ readLayout }, { cadFileText, CAD_MAX_BYTES, cadConvertEndpoint }] = await Promise.all([import('$lib/services/cadLayout'), import('$lib/services/cadFurniture')]);
+      if (file.size > CAD_MAX_BYTES) { layoutError = $t('cadLayout.tooLarge'); return; }
+      if (/\.dwg$/i.test(file.name) && !cadConvertEndpoint()) { layoutError = $t('cadLayout.noDwg'); return; }
       const layout = readLayout(await cadFileText(file, openingLifetime.signal));
       cadPlan = { layout, name: file.name };
       cadUnit = cadUnits.reduce((best, u) => Math.abs(Math.log(u.cm / layout.unit.cm)) < Math.abs(Math.log(best.cm / layout.unit.cm)) ? u : best).cm;
