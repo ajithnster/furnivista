@@ -467,9 +467,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(502, "Something went wrong. Please try again.")
         self.send(200, json.dumps(out).encode())
 
-    def send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
+    def send(self, code: int, body: bytes, ctype: str = "application/json", headers: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -536,6 +538,11 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError) as e:
             self.log_error("cad-convert failed: %s", e)
             return self.error(422, "Couldn't read this DWG file. Save it as DXF in AutoCAD (Save As → DXF) and import that.")
+        # DXF is text, several times the DWG's size: gzipped it is 6–12× smaller, which is what makes a
+        # large layout arrive on a slow connection (nginx does not compress proxied answers).
+        if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            import gzip
+            return self.send(200, gzip.compress(out, 6), "text/plain; charset=utf-8", {"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
         self.send(200, out, "text/plain; charset=utf-8")
 
     def replace_furniture(self):

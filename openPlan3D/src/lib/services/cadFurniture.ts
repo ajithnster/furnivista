@@ -643,18 +643,36 @@ export async function modelToGLB(group: THREE.Group, name: string): Promise<File
   return new File([buf], `${name}.glb`, { type: 'model/gltf-binary' });
 }
 
-/** DWG → DXF text through the server (LibreDWG); DXF files are read as they are. */
-export async function cadFileText(file: File, signal?: AbortSignal): Promise<string> {
+/** Where a DWG is on its way: sent (0–1), being converted, or coming back (bytes so far). */
+export type CadProgress = { phase: 'upload'; done: number } | { phase: 'convert' } | { phase: 'download'; bytes: number };
+
+/** DWG → DXF text through the server (LibreDWG); DXF files are read as they are. The answer comes gzipped
+ *  (the browser unpacks it); `progress` follows the upload and the download, which on a slow line take long. */
+export async function cadFileText(file: File, signal?: AbortSignal, progress?: (p: CadProgress) => void): Promise<string> {
   if (file.size > CAD_MAX_BYTES) throw new Error('That drawing is too large (30 MB at most). Save just the piece of furniture as its own file.');
   if (!/\.dwg$/i.test(file.name)) return await file.text();
   const url = cadConvertEndpoint();
   if (!url) throw new Error('DWG import is not available on this site. Save the drawing as DXF in AutoCAD (Save As → DXF) and import that.');
-  const r = await fetch(url, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal });
-  if (!r.ok) {
-    let msg = ''; try { msg = (await r.json())?.error ?? ''; } catch { /* not JSON */ }
-    throw new Error(msg || (r.status === 413
-      ? 'That drawing is too large to upload (30 MB at most). Save just the piece of furniture as its own file, or save it as DXF and import that.'
-      : `Couldn't convert the DWG file (${r.status}). Save it as DXF in AutoCAD and import that.`));
-  }
-  return await r.text();
+  return await new Promise<string>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    const done = () => signal?.removeEventListener('abort', abort);
+    xhr.open('POST', url);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = e => { if (e.lengthComputable) progress?.({ phase: 'upload', done: e.loaded / e.total }); };
+    xhr.upload.onload = () => progress?.({ phase: 'convert' });
+    xhr.onprogress = e => progress?.({ phase: 'download', bytes: e.loaded });
+    xhr.onabort = () => { done(); reject(new DOMException('The upload was cancelled.', 'AbortError')); };
+    xhr.onerror = () => { done(); reject(new Error("Couldn't reach the converter. Check your connection and try again, or save the drawing as DXF in AutoCAD and import that.")); };
+    xhr.onload = () => {
+      done();
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.responseText);
+      let msg = ''; try { msg = JSON.parse(xhr.responseText)?.error ?? ''; } catch { /* not JSON */ }
+      reject(new Error(msg || (xhr.status === 413
+        ? 'That drawing is too large to upload (30 MB at most). Save just the piece of furniture as its own file, or save it as DXF and import that.'
+        : `Couldn't convert the DWG file (${xhr.status}). Save it as DXF in AutoCAD and import that.`)));
+    };
+    xhr.send(file);
+  });
 }

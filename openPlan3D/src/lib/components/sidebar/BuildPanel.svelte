@@ -72,6 +72,8 @@
   let cadPlan = $state.raw<{ layout: import('$lib/services/cadLayout').CadLayout; name: string } | null>(null);
   let cadUnit = $state(1);
   let cadBusy = $state<'reading' | 'opening' | null>(null);
+  /** What the reading is doing now (a large DWG takes a while on a slow line): shown on the button. */
+  let cadStep = $state('');
   const cadUnits = [{ cm: 0.1, key: 'cadLayout.unit.mm' }, { cm: 1, key: 'cadLayout.unit.cm' }, { cm: 100, key: 'cadLayout.unit.m' }, { cm: 2.54, key: 'cadLayout.unit.in' }, { cm: 30.48, key: 'cadLayout.unit.ft' }] as const;
   const cadSize = $derived(cadPlan ? {
     w: (cadPlan.layout.bounds.maxX - cadPlan.layout.bounds.minX) * cadUnit / 100,
@@ -84,13 +86,19 @@
     input.value = '';
     if (!file || cadBusy) return;
     layoutError = null; cadPlan = null;
-    cadBusy = 'reading';
+    cadBusy = 'reading'; cadStep = '';
     try {
       // Loaded only here, in the browser: the DXF reader is not part of the server's page.
       const [{ readLayout }, { cadFileText, CAD_MAX_BYTES, cadConvertEndpoint }] = await Promise.all([import('$lib/services/cadLayout'), import('$lib/services/cadFurniture')]);
       if (file.size > CAD_MAX_BYTES) { layoutError = $t('cadLayout.tooLarge'); return; }
       if (/\.dwg$/i.test(file.name) && !cadConvertEndpoint()) { layoutError = $t('cadLayout.noDwg'); return; }
-      const layout = readLayout(await cadFileText(file, openingLifetime.signal));
+      const text = await cadFileText(file, openingLifetime.signal, p => {
+        cadStep = p.phase === 'upload' ? $t('cadLayout.uploading', { pct: Math.round(p.done * 100), mb: (file.size / 1e6).toFixed(1) })
+          : p.phase === 'convert' ? $t('cadLayout.converting') : $t('cadLayout.downloading', { mb: (p.bytes / 1e6).toFixed(1) });
+      });
+      cadStep = $t('cadLayout.reading');
+      await new Promise(r => setTimeout(r, 30));              // let the button show it before the long read
+      const layout = readLayout(text);
       cadPlan = { layout, name: file.name };
       cadUnit = cadUnits.reduce((best, u) => Math.abs(Math.log(u.cm / layout.unit.cm)) < Math.abs(Math.log(best.cm / layout.unit.cm)) ? u : best).cm;
     } catch (error) { layoutError = error instanceof Error ? error.message : String(error); }
@@ -760,7 +768,7 @@
             <input type="file" accept=".dxf,.dwg" class="hidden" bind:this={layoutInput} onchange={chooseCadLayout} />
             <button type="button" class="w-full rounded-lg border border-gray-800 px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60"
               disabled={cadBusy !== null} onclick={() => layoutInput?.click()}>
-              {cadBusy === 'reading' ? $t('cadLayout.reading') : $t('cadLayout.import')}</button>
+              {cadBusy === 'reading' ? cadStep || $t('cadLayout.reading') : $t('cadLayout.import')}</button>
             <p class="text-xs leading-relaxed text-gray-500">{$t('cadLayout.help')}</p>
             {#if cadPlan && cadSize}
               <div class="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700 space-y-2">
