@@ -17,6 +17,7 @@ import { movePlanSelection } from '$lib/utils/moveToFloor';
 import { doorJoin } from '$lib/utils/scanAlignment';
 import { getCatalogItem } from '$lib/utils/furnitureCatalog';
 import { findRoomAt } from '$lib/utils/hitTesting';
+import { getRoomPolygon } from '$lib/utils/roomDetection';
 
 
 function uid(): string {
@@ -409,12 +410,12 @@ export function isSeat(catalogId: string): boolean {
 /** Swap the seat `targetId` for catalogue item `catalogId`; with `all`, every seat of the same kind on
  *  this floor (same catalogue id and custom model). Position and direction stay; size, colour and
  *  material overrides belonged to the old model and are dropped. One undo step. Returns the count. */
-export function swapSeats(targetId: string, catalogId: string, all: boolean): number {
+export function swapSeats(targetId: string, catalogId: string, all: boolean, within?: ReadonlySet<string>): number {
   const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
   if (!floor || !target) return 0;
   // Compare with the kind as it was: the target itself changes during the loop.
   const fromId = target.catalogId, fromModel = target.customModelId;
-  const hits = (fi: FurnitureItem) => all ? fi.catalogId === fromId && fi.customModelId === fromModel : fi.id === targetId;
+  const hits = (fi: FurnitureItem) => all ? fi.catalogId === fromId && fi.customModelId === fromModel && (!within || within.has(fi.id)) : fi.id === targetId;
   const count = floor.furniture.filter(hits).length;
   mutate((f) => {
     for (const fi of f.furniture) {
@@ -500,7 +501,7 @@ export function rowNeighbours(fi: FurnitureItem, items: FurnitureItem[]): { left
  *  this floor. Each keeps its position, direction and footprint (so a filled layout stays as drawn);
  *  colour and material overrides are dropped. Workstations then get their row pieces (see ROW_PIECES).
  *  One undo step. Returns the count. */
-export function swapTables(targetId: string, catalogId: string, all: boolean, customModelId?: string): number {
+export function swapTables(targetId: string, catalogId: string, all: boolean, customModelId?: string, within?: ReadonlySet<string>): number {
   const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
   if (!floor || !target) return 0;
   // An imported model goes in with its own Type (or the plain custom outline) and height.
@@ -508,7 +509,7 @@ export function swapTables(targetId: string, catalogId: string, all: boolean, cu
   if (customModelId && !model) return 0;
   if (model) catalogId = model.catalogId ?? 'custom-model';
   const fromKind = kindOf(target.catalogId), fromModel = target.customModelId;
-  const hits = (fi: FurnitureItem) => all ? kindOf(fi.catalogId) === fromKind && fi.customModelId === fromModel : fi.id === targetId;
+  const hits = (fi: FurnitureItem) => all ? kindOf(fi.catalogId) === fromKind && fi.customModelId === fromModel && (!within || within.has(fi.id)) : fi.id === targetId;
   const count = floor.furniture.filter(hits).length;
   mutate((f) => {
     for (const fi of f.furniture) {
@@ -522,6 +523,18 @@ export function swapTables(targetId: string, catalogId: string, all: boolean, cu
     assignRowPieces(f.furniture);
   }, count > 1 ? `Replaced ${count} tables` : 'Replaced table');
   return count;
+}
+
+/** The furniture on the active floor standing in the same room as `targetId` (by its centre; the smallest
+ *  room holding it), or null when it is in no room. For "fill just this room". */
+export function sameRoomIds(targetId: string): Set<string> | null {
+  const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
+  if (!floor || !target || !floor.rooms?.length) return null;
+  const polygons = new Map(floor.rooms.map(r => [r.id, getRoomPolygon(r, floor.walls)]));   // once, not per piece
+  const roomOf = (fi: FurnitureItem) => findRoomAt(fi.position, floor.rooms, floor.walls, polygons)?.id;
+  const room = roomOf(target);
+  if (!room) return null;
+  return new Set(floor.furniture.filter(fi => roomOf(fi) === room).map(fi => fi.id));
 }
 
 /** Placeholder left where a chair was (catalogue 'chair_spot', 2D only). It counts as a seat, so a

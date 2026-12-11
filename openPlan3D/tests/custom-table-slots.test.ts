@@ -79,3 +79,22 @@ it('refuses a model that is not in the project', () => {
   setup([]);
   expect(swapTables('d0', '', true, 'gone')).toBe(0);
 });
+
+it('fills only the chairs and tables in one room when asked (the room the dropped-on piece stands in)', async () => {
+  const { detectRooms } = await import('$lib/utils/roomDetection');
+  const { sameRoomIds, swapSeats, CHAIR_SPOT } = await import('$lib/stores/project');
+  const project = createDefaultProject(), floor = project.floors[0];
+  const w = (id: string, x0: number, y0: number, x1: number, y1: number) => ({ id, start: { x: x0, y: y0 }, end: { x: x1, y: y1 }, thickness: 10, height: 280, color: '#fff' });
+  floor.walls = [w('a', 0, 0, 600, 0), w('b', 600, 0, 600, 300), w('c', 600, 300, 0, 300), w('d', 0, 300, 0, 0), w('m', 300, 0, 300, 300)];
+  floor.rooms = detectRooms(floor.walls);
+  expect(floor.rooms).toHaveLength(2);
+  floor.furniture = [50, 150, 250, 350, 450].map((x, i) => ({ id: `s${i}`, catalogId: CHAIR_SPOT, position: { x, y: 150 }, rotation: 0, scale: { x: 1, y: 1, z: 1 } }));
+  floor.furniture.push({ id: 't', catalogId: TABLE_SPOT, position: { x: 150, y: 220 }, rotation: 0, scale: { x: 1, y: 1, z: 1 } });
+  loadProject(project);
+  const room = sameRoomIds('s1')!;
+  expect([...room].sort()).toEqual(['s0', 's1', 's2', 't']);
+  expect(swapSeats('s1', 'office_chair', true, room)).toBe(3);
+  expect(furniture().map(f => f.catalogId)).toEqual(['office_chair', 'office_chair', 'office_chair', CHAIR_SPOT, CHAIR_SPOT, TABLE_SPOT]);
+  expect(swapTables('t', 'desk', true, undefined, room)).toBe(1);
+  expect(sameRoomIds('s4')).toEqual(new Set(['s3', 's4']));
+});

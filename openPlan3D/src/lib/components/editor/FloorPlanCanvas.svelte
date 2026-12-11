@@ -13,7 +13,7 @@
   import { planContentBounds, hasPlanContent } from '$lib/utils/planContentBounds';
   import { connectedWallEndpoints } from '$lib/utils/wallEditing';
   import { createDrawScheduler } from '$lib/utils/drawScheduler';
-  import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, removeAllSeats, removeAllTables, clearSeatSpots, clearTableSpots, TABLE_SPOT, deleteElements, updateFurniture } from '$lib/stores/project';
+  import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, sameRoomIds, removeAllSeats, removeAllTables, clearSeatSpots, clearTableSpots, TABLE_SPOT, deleteElements, updateFurniture } from '$lib/stores/project';
   import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors } from '$lib/stores/project';
   import type { Point, Wall, Door, Window as Win, FurnitureItem, Stair, Column, GuideLine, Measurement, Annotation, TextAnnotation, CustomEntourageDef } from '$lib/models/types';
   import type { Floor, Room } from '$lib/models/types';
@@ -3739,13 +3739,28 @@
   const tableCount = $derived(($activeFloor?.furniture ?? []).filter(isTableItem).length);
   const pill = 'bg-white/95 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg border border-slate-200 hover:bg-white';
   /** After a drop that filled every piece of a kind: undo it and change only the piece dropped on. */
-  let justOne = $state<{ targetId: string; catalogId: string; tables: boolean } | null>(null);
+  let justOne = $state<{ targetId: string; catalogId: string; tables: boolean; room?: { ids: Set<string>; count: number } } | null>(null);
   function onlyThisOne() {
     const j = justOne; if (!j) return;
     justOne = null;
     undo();
     const n = j.tables ? swapTables(j.targetId, j.catalogId, false, customPlacingId(j.catalogId) ?? undefined) : swapSeats(j.targetId, j.catalogId, false);
     notice(n ? 'Changed just this one' : null, 3000);
+  }
+  /** After a drop that filled every piece of a kind: undo it and fill only those in the same room. */
+  function onlyThisRoom() {
+    const j = justOne; if (!j?.room) return;
+    justOne = null;
+    undo();
+    const n = j.tables ? swapTables(j.targetId, j.catalogId, true, customPlacingId(j.catalogId) ?? undefined, j.room.ids) : swapSeats(j.targetId, j.catalogId, true, j.room.ids);
+    notice(n ? `Changed the ${n} in this room` : null, 4000);
+  }
+  /** Which pieces a fill-all changed in the target's room: offered as "This room (n)" when that is some, not all. */
+  function roomOffer(targetId: string, before: Map<string, string>, n: number) {
+    const ids = sameRoomIds(targetId); if (!ids) return undefined;
+    const sig = (f: FurnitureItem) => `${f.catalogId}|${f.customModelId ?? ''}`;
+    const count = (currentFloor?.furniture ?? []).filter(f => ids.has(f.id) && before.get(f.id) !== sig(f)).length;
+    return count > 1 && count < n ? { ids, count } : undefined;
   }
   function notice(text: string | null, ms = 5000) {
     if (text !== seatSwapNotice) justOne = null;
@@ -3804,15 +3819,17 @@
     } else if (hit.catalogId === catalogId && !hit.customModelId || ROW_PIECES.has(hit.catalogId) && ROW_PIECES.has(catalogId) && !hit.customModelId) return false;
     // Tables: a table or workstation dropped on a table fills every table of that kind, in place.
     if (modelId || isTable(catalogId) && !isSeat(catalogId) && isTableItem(hit)) {
+      const before = new Map((currentFloor?.furniture ?? []).map(f => [f.id, `${f.catalogId}|${f.customModelId ?? ''}`]));
       const n = swapTables(hit.id, catalogId, all, modelId ?? undefined);
       if (!n) return false;
       selectedElementId.set(null); selectedTool.set('select'); placingFurnitureId.set(null);
       notice(hit.catalogId === TABLE_SPOT ? `Filled ${n > 1 ? `all ${n} table spots` : 'the table spot'} with ${to}`
         : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
-      if (n > 1) justOne = { targetId: hit.id, catalogId, tables: true };
+      if (n > 1) justOne = { targetId: hit.id, catalogId, tables: true, room: roomOffer(hit.id, before, n) };
       return true;
     }
     if (!isSeat(catalogId) || !isSeat(hit.catalogId)) return false;
+    const before = new Map((currentFloor?.furniture ?? []).map(f => [f.id, `${f.catalogId}|${f.customModelId ?? ''}`]));
     const n = swapSeats(hit.id, catalogId, all);
     if (!n) return false;
     selectedElementId.set(null);
@@ -3821,7 +3838,7 @@
     const spots = hit.catalogId === CHAIR_SPOT;
     notice(spots ? `Filled all ${n} chair spot${n === 1 ? '' : 's'} with ${to}`
       : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
-    if (n > 1) justOne = { targetId: hit.id, catalogId, tables: false };
+    if (n > 1) justOne = { targetId: hit.id, catalogId, tables: false, room: roomOffer(hit.id, before, n) };
     return true;
   }
 
@@ -4198,6 +4215,9 @@
     <div role="status" class="absolute bottom-16 left-1/2 -translate-x-1/2 z-30 bg-slate-800/90 text-white text-xs font-medium pl-3.5 {justOne ? 'pr-1' : 'pr-3.5'} py-1 rounded-full shadow-lg flex items-center gap-2 {justOne ? '' : 'pointer-events-none'}">
       <span>{seatSwapNotice}</span>
       {#if justOne}
+        {#if justOne.room}
+          <button type="button" onclick={onlyThisRoom} class="bg-white text-slate-800 font-semibold px-2.5 py-1 rounded-full hover:bg-slate-100">Just this room ({justOne.room.count})</button>
+        {/if}
         <button type="button" onclick={onlyThisOne} class="bg-white text-slate-800 font-semibold px-2.5 py-1 rounded-full hover:bg-slate-100">Just this one</button>
       {/if}
     </div>
