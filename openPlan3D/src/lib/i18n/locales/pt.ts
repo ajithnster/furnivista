@@ -1433,6 +1433,7 @@ export const pt = {
   "undoAction.matchingColors": "Cores de móveis iguais alteradas",
   "customModel.heading": "Meus modelos 3D",
   "customModel.import": "Importar modelo GLB",
+  "customModel.mine": "Meu modelo",
   "customModel.help": "Arquivos GLB estáticos de até 16 MiB. Os arquivos ficam neste projeto.",
   "cadModel.open": "Importar desenho DXF / DWG",
   "cadModel.help": "Desenhos de móveis do AutoCAD (DXF, ou DWG convertido no nosso servidor). Desenhos 3D mantêm forma e cores; uma vista 2D de cima é elevada à altura que você indicar.",

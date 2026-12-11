@@ -1433,6 +1433,7 @@ export const en = {
   "undoAction.matchingColors": "Changed colors of matching furniture",
   "customModel.heading": "My 3D models",
   "customModel.import": "Import GLB model",
+  "customModel.mine": "My model",
   "customModel.help": "Static GLB files up to 16 MiB. Files stay in this project.",
   "cadModel.open": "Import DXF / DWG drawing",
   "cadModel.help": "AutoCAD furniture drawings (DXF, or DWG converted on our server). 3D drawings keep their shape and colours; a 2D top view is raised to the height you give.",

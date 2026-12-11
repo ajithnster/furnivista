@@ -8,6 +8,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { removeRoom, reorderFurniture } from '$lib/stores/project';
+  import { placeCustomModelAt } from '$lib/services/customModelPlacement';
   import { selectionContentBounds } from '$lib/utils/selectionContentBounds';
   import { planContentBounds, hasPlanContent } from '$lib/utils/planContentBounds';
   import { connectedWallEndpoints } from '$lib/utils/wallEditing';
@@ -3809,6 +3810,8 @@
       selectedElementId.set(id);
       selectedTool.set('select');
       placingFurnitureId.set(null);
+    } else if (itemType === 'custom-model') {      // an imported model's card (Workplace catalogue)
+      try { placeCustomModelAt(itemId, pos); } catch { /* the model or floor is gone: nothing to place */ }
     } else if (itemType === 'door' || itemType === 'window') {
       const target = openingDropTarget(wp, currentFloor?.walls ?? []);
       if (target) {

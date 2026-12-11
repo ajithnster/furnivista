@@ -25,6 +25,8 @@
   import { base } from '$app/paths';
   import FurnitureThumbnail from './FurnitureThumbnail.svelte';
   import CustomModelPanel from './CustomModelPanel.svelte';
+  import CustomModelThumbnail from './CustomModelThumbnail.svelte';
+  import { placeCustomModelAt } from '$lib/services/customModelPlacement';
   import { createProjectFromRoomPlan, extractRoomJsonFromZip, importRoomPlanFloors, interchangeStateFromRoomPlan, roomPlanImportOptions, roomPlanStoryIndices, validateRoomPlan, ORTHO_VERSION } from '$lib/utils/roomplanImport';
   import { addRoomPlanFloorToFloor, addRoomPlanFloorsToProject, currentProject, selectImportedElements } from '$lib/stores/project';
   import { orderedFloors } from '$lib/utils/floors';
@@ -151,6 +153,15 @@
     (favoriteIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog)
   );
 
+  // Imported models (DXF / DWG, GLB) as cards at the head of the Workplace catalogue; the search finds them by name.
+  let myModels = $derived(selectedCategory === 'Favorites' ? [] : ($currentProject?.customModels ?? [])
+    .filter(model => !search || normalizeCatalogSearch(model.name).includes(normalizeCatalogSearch(search))));
+  let myModelError = $state('');
+  function placeMine(id: string) {
+    myModelError = '';
+    try { placeCustomModelAt(id, { x: get(canvasCamX), y: get(canvasCamY) }); }
+    catch (e) { myModelError = e instanceof Error ? e.message : String(e); }
+  }
   let filtered = $derived(
     (() => {
       const s = normalizeCatalogSearch(search);
@@ -760,8 +771,22 @@
           </section>
         {/if}
 
-        <!-- Products: two columns of equal cards -->
+        <!-- Products: two columns of equal cards; the visitor's own imported models first -->
+        {#if myModelError}<p role="alert" class="rw-note text-red-700">{myModelError}</p>{/if}
         <div class="grid grid-cols-2 gap-3">
+          {#each myModels as model (model.id)}
+            <div class="relative">
+              <button class="rw-card" onclick={() => placeMine(model.id)} draggable="true" title={$t('customModel.place')}
+                ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'custom-model'); e.dataTransfer?.setData('application/o3d-id', model.id); }}>
+                <span class="rw-card-image"><CustomModelThumbnail modelId={model.id} sha256={model.sha256} name={model.name} /></span>
+                <span class="rw-card-text">
+                  <span class="rw-card-name">{model.name}</span>
+                  <span class="rw-card-size">{Math.round(model.width * 10) / 10} × {Math.round(model.depth * 10) / 10} cm</span>
+                </span>
+              </button>
+              <span class="rw-mine">{$t('customModel.mine')}</span>
+            </div>
+          {/each}
           {#each filtered as item (item.id)}
             {@const name = furnitureName(item.id, $locale)}
             <div class="relative">
@@ -1105,6 +1130,8 @@
   .rw-card-size { font-size: 0.75rem; color: var(--rw-muted, #6e6a60); font-variant-numeric: tabular-nums; }
   .rw-heart { position: absolute; top: 0.5rem; right: 0.5rem; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; color: var(--rw-olive, #657c3e); transition: background-color 0.15s; }
   .rw-heart:hover { background: rgb(255 255 255 / 0.7); }
+  .rw-mine { position: absolute; top: 0.55rem; left: 0.55rem; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.68rem; font-weight: 600;
+    background: var(--rw-olive, #657c3e); color: #fff; pointer-events: none; }
   .rw-footer {
     flex: none; display: flex; align-items: center; gap: 0.25rem; height: 3.5rem; padding: 0 1rem;
     border-top: 1px solid var(--rw-line, #e2dccf); background: var(--rw-surface, #fbf9f5);
