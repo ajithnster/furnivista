@@ -26,16 +26,36 @@ export interface CadLayout {
   pieces: LayoutPiece[];
 }
 
-const CHAIR = /chair|seat|stool/i;
-const TABLE = /desk|table|workstation|wkstn|wrkstn|work.?station|bench|cubicle/i;
+// Whole words only ("editable" is not a table); "CH 01" is a chair, "1350 X 700 WS" a workstation.
+const CHAIR = /chair|seat|stool|(^|[^a-z])ch[\s_-]*\d/i;
+const TABLE = /desk|(^|[^a-z])table|workstation|wkstn|wrkstn|work.?station|(^|[^a-z])ws([^a-z]|$)|bench|cubicle/i;
 /** Layers of furniture and equipment: under the plan as background, not read as walls. */
 const FURN_LAYER = /furn|^f[-_]|[-_]f[-_]|^fur|ff&?e|equip|eqpm|plant|appliance|fixture/i;
 const DIM_LAYER = /dim/i;
+/** Blocks that are never a chair or desk, whatever their size: doors, columns, plants, sanitaryware, services, symbols. */
+const NOT_FURNITURE = /door|(^|[^a-z])dr([^a-z]|$)|window|column|pillar|plant|pot([^a-z]|$)|tree|(^|[^a-z])wc|toilet|urinal|sink|basin|wash|cistern|shower|bath|fixture|sanit|dim|tag|text|anno|title|track|light|lamp|outlet|data|elec|socket|switch|ups|hvac|duct|sprinkler|cctv|stair|lift|symbol|arrow|level|grid|frame|bracket|lock|handle|hinge|hatch/i;
+/** A bound external reference's blocks and layers are named "<drawing>$0$<name>": the name is the last part. */
+export const baseName = (s: unknown) => String(s ?? '').split('$0$').pop()!;
+/** How many times each block is placed (in model space and inside other blocks), and the blocks of which
+ *  any copy is named or layered as a door, fixture… (the same door block also sits on a wall layer). */
+function insertCounts(dxf: Any): { count: Map<string, number>; never: Set<string> } {
+  const count = new Map<string, number>(), never = new Set<string>();
+  const tally = (entities: Any[]) => { for (const e of entities ?? []) if (e.type === 'INSERT') {
+    count.set(e.name, (count.get(e.name) ?? 0) + 1);
+    if (NOT_FURNITURE.test(`${baseName(e.name)} ${baseName(e.layer)}`)) never.add(e.name);
+  } };
+  tally(dxf.entities);
+  for (const blk of Object.values(dxf.blocks ?? {}) as Any[]) tally(blk.entities);
+  return { count, never };
+}
 
-const kindOf = (e: Any): PieceKind | null => {
-  const words = `${e.name ?? ''} ${e.layer ?? ''}`;
-  return CHAIR.test(words) && !/sofa|lounge|couch/i.test(words) ? 'chair' : TABLE.test(words) ? 'table' : null;
-};
+/** What a footprint of w × d cm is: a chair (40–90 cm, near square) or a desk (100–240 × 50–100 cm). */
+export function shapeKind(w: number, d: number): PieceKind | null {
+  const long = Math.max(w, d), short = Math.min(w, d);
+  if (short >= 40 && long <= 90 && long / short <= 1.4) return 'chair';
+  if (short >= 50 && short <= 100 && long >= 100 && long <= 240 && long / short >= 1.35) return 'table';
+  return null;
+}
 
 /** Read the drawing: building lines, furniture lines, texts and chair / table pieces. */
 export function readLayout(text: string): CadLayout {
@@ -46,6 +66,28 @@ export function readLayout(text: string): CadLayout {
   // Kept aside in case no building lines are found: lines on furniture layers (not inside a desk or chair:
   // a whole plan inside a block on a "Furniture layout" layer) and lines on note / frame layers.
   const furnitureLayerLines: XY[][] = [], noteLines: XY[][] = [], layerCount = new Map<string, number>();
+
+  // Centimetres per unit for telling chairs and desks by size: the stated unit, else from the drawing's
+  // saved extent (an office floor is 5–200 m), else millimetres, which most office plans are drawn in.
+  const statedUnit = UNIT_M[dxf.header?.$INSUNITS as number];
+  const saved = Math.max(Math.abs((dxf.header?.$EXTMAX?.x ?? 0) - (dxf.header?.$EXTMIN?.x ?? 0)), Math.abs((dxf.header?.$EXTMAX?.y ?? 0) - (dxf.header?.$EXTMIN?.y ?? 0)));
+  const cmPerUnit = statedUnit ? statedUnit[0] * 100 : saved > 0 && saved < 1e9 ? guessUnit(saved).cm : 0.1;
+  const { count: placedTimes, never } = insertCounts(dxf);
+  /** A chair or table: by its block's name or layer (and a size that fits), else, for a block placed three
+   *  times or more that is not a door, plant, fixture…, by its size alone (blocks are often named "A$C6E0C578C"). */
+  const kindOf = (e: Any): PieceKind | null => {
+    const name = baseName(e.name), layer = baseName(e.layer), words = `${name} ${layer}`;
+    const named = CHAIR.test(words) && !/sofa|lounge|couch/i.test(words) ? 'chair' : TABLE.test(words) ? 'table' : null;
+    if (!named && (never.has(e.name) || (placedTimes.get(e.name) ?? 0) < 3)) return null;
+    const box = blockBox(e.name); if (box.isEmpty()) return null;
+    const size = box.getSize(new THREE.Vector2());
+    const w = size.x * Math.abs(e.xScale ?? 1) * cmPerUnit, d = size.y * Math.abs(e.yScale ?? 1) * cmPerUnit;
+    const long = Math.max(w, d), short = Math.min(w, d);
+    // A "chair" 5 m wide is a group of seats, a "table" 3 m deep a meeting set: not one piece.
+    if (named === 'chair') return long <= 150 ? 'chair' : null;
+    if (named === 'table') return short <= 250 && long <= 1000 ? 'table' : null;
+    return shapeKind(w, d);
+  };
 
   // Does block `name` hold chairs or tables of its own (a workstation cluster)? Then it is opened up.
   const holds = new Map<string, boolean>();
@@ -65,6 +107,27 @@ export function readLayout(text: string): CadLayout {
     walk(blk?.entities ?? [], new THREE.Matrix4().makeTranslation(-base.x, -base.y, 0), 'box', 0, box);
     return box;
   };
+
+  /** In a block that holds chairs (a workstation, a meeting set), its desk or table is often a plain
+   *  rectangle beside them: a closed four-corner outline 1–8 m long and 0.5–2.5 m deep becomes a table. */
+  function tableOutlines(entities: Any[], m: THREE.Matrix4, name: string) {
+    for (const e of entities ?? []) {
+      if (e.type !== 'LWPOLYLINE' && e.type !== 'POLYLINE') continue;
+      const closed = e.type === 'LWPOLYLINE' ? !!e.shape : !!(e.flags & 1);
+      let vs: Any[] = e.vertices ?? [];
+      if (vs.length === 5 && Math.hypot(vs[4].x - vs[0].x, vs[4].y - vs[0].y) < 1e-6) vs = vs.slice(0, 4);
+      if (!closed && (e.vertices ?? []).length !== 5) continue;
+      if (vs.length !== 4 || vs.some(v => v.bulge)) continue;
+      const [a, b, c, d] = vs.map(v => { const p = new THREE.Vector3(v.x, v.y, 0).applyMatrix4(m); return new THREE.Vector2(p.x, p.y); });
+      const ab = b.clone().sub(a), bc = c.clone().sub(b);
+      const w = ab.length(), dd = bc.length();
+      if (!w || !dd || Math.abs(ab.dot(bc)) > 0.05 * w * dd || a.distanceTo(c) < 1e-9 || Math.abs(b.distanceTo(d) - a.distanceTo(c)) > 0.02 * a.distanceTo(c)) continue;
+      const long = Math.max(w, dd) * cmPerUnit, short = Math.min(w, dd) * cmPerUnit;
+      if (short < 50 || short > 250 || long < 100 || long > 800 || shapeKind(long, short) === 'chair') continue;
+      const mid = a.clone().add(c).multiplyScalar(0.5);
+      pieces.push({ kind: 'table', name, x: mid.x, y: mid.y, w, d: dd, rotation: Math.atan2(ab.y, ab.x) * 180 / Math.PI });
+    }
+  }
 
   function walk(entities: Any[], m: THREE.Matrix4, mode: 'plan' | 'furniture' | 'piece' | 'box', depth: number, box?: THREE.Box2) {
     const line = (pts: Any[], closed: boolean, e: Any, mm: THREE.Matrix4) => {
@@ -103,6 +166,7 @@ export function readLayout(text: string): CadLayout {
               .multiply(new THREE.Matrix4().makeScale(e.xScale ?? 1, e.yScale ?? 1, 1));
             const im = placed.clone().multiply(new THREE.Matrix4().makeTranslation(-base.x, -base.y, 0));
             walk(blk.entities, im, inner, depth + 1, box);
+            if (mode !== 'box' && mode !== 'piece' && !(kind && !cluster) && holdsPieces(e.name)) tableOutlines(blk.entities, im, e.name);
             if (kind && !cluster) {
               const b = blockBox(e.name); if (b.isEmpty()) continue;
               const mid = b.getCenter(new THREE.Vector2()), size = b.getSize(new THREE.Vector2());
@@ -171,13 +235,15 @@ export function readLayout(text: string): CadLayout {
   const keep = (paths: XY[][]) => paths.filter(path => path.some(insideBox));
 
   const extent = Math.max(maxX - minX, maxY - minY);
-  const stated = UNIT_M[dxf.header?.$INSUNITS as number];
-  // Not stated: an office floor is ~5–200 m across, so its size says which unit it was drawn in.
-  const unit = stated ? { cm: stated[0] * 100, name: stated[1], guessed: false }
-    : extent >= 4000 ? { cm: 0.1, name: 'millimetres', guessed: true }
-    : extent >= 400 ? { cm: 1, name: 'centimetres', guessed: true } : { cm: 100, name: 'metres', guessed: true };
+  const unit = statedUnit ? { cm: statedUnit[0] * 100, name: statedUnit[1], guessed: false } : guessUnit(extent);
   return { unit, bounds: { minX, minY, maxX, maxY }, building: keep(building), furniture: keep(furniture),
     texts: texts.filter(insideBox), pieces: pieces.filter(insideBox) };
+}
+
+/** No unit stated: an office floor is ~5–200 m across, so its size says which unit it was drawn in. */
+function guessUnit(extent: number) {
+  return extent >= 4000 ? { cm: 0.1, name: 'millimetres', guessed: true }
+    : extent >= 400 ? { cm: 1, name: 'centimetres', guessed: true } : { cm: 100, name: 'metres', guessed: true };
 }
 
 /** The building's extent: the lines that lie together (grouped on a coarse grid), heaviest group by line

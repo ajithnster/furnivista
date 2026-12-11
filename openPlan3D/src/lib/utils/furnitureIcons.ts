@@ -902,12 +902,15 @@ const drawSymGasLine: DrawFn = (ctx, w, d, color) => {
 
 /** Registry mapping catalogId → custom draw function */
 /** A chair spot: dashed outline of where a chair was, with a mark on the side it faced (+d/2). */
+/** Spots are blue, to stand out on an imported drawing (beige, grey and black lines underneath). */
+const SPOT = '#2563eb', SPOT_FILL = 'rgba(37,99,235,0.22)';
+
 function drawChairSpot(ctx: CanvasRenderingContext2D, w: number, d: number) {
   ctx.save();
   ctx.setLineDash([Math.max(2, w * 0.12), Math.max(2, w * 0.08)]);
-  ctx.strokeStyle = '#64748b'; ctx.fillStyle = 'rgba(100,116,139,0.10)'; ctx.lineWidth = 1.2;
+  ctx.strokeStyle = SPOT; ctx.fillStyle = SPOT_FILL; ctx.lineWidth = 1.6;
   roundRect(ctx, -w / 2, -d / 2, w, d, Math.min(w, d) * 0.2); ctx.fill(); ctx.stroke();
-  ctx.setLineDash([]); ctx.fillStyle = '#64748b';
+  ctx.setLineDash([]); ctx.fillStyle = SPOT;
   ctx.beginPath(); ctx.moveTo(-w * 0.15, d * 0.28); ctx.lineTo(w * 0.15, d * 0.28); ctx.lineTo(0, d * 0.45); ctx.closePath(); ctx.fill();
   ctx.restore();
 }
@@ -917,9 +920,9 @@ function drawTableSpot(ctx: CanvasRenderingContext2D, w: number, d: number) {
   ctx.save();
   const dash = Math.max(3, Math.min(w, d) * 0.08);
   ctx.setLineDash([dash, dash * 0.7]);
-  ctx.strokeStyle = '#64748b'; ctx.fillStyle = 'rgba(100,116,139,0.08)'; ctx.lineWidth = 1.4;
+  ctx.strokeStyle = SPOT; ctx.fillStyle = SPOT_FILL; ctx.lineWidth = 1.8;
   ctx.fillRect(-w / 2, -d / 2, w, d); ctx.strokeRect(-w / 2, -d / 2, w, d);
-  ctx.setLineDash([]); ctx.strokeStyle = 'rgba(100,116,139,0.55)'; ctx.lineWidth = 1;
+  ctx.setLineDash([]); ctx.strokeStyle = SPOT; ctx.lineWidth = 1.2;
   const c = Math.min(w, d) * 0.12;                                                     // a small + in the middle
   ctx.beginPath(); ctx.moveTo(-c, 0); ctx.lineTo(c, 0); ctx.moveTo(0, -c); ctx.lineTo(0, c); ctx.stroke();
   ctx.restore();

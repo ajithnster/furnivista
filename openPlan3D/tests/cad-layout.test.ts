@@ -85,3 +85,13 @@ it('reads a very large drawing whose lines are all on a furniture layer without 
   const dxf = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${lines.join('')}0\nENDSEC\n0\nEOF\n`;
   expect(readLayout(dxf).building.length).toBe(200_000);
 }, 60_000);
+
+it('finds chairs by size when blocks have no telling name, and desks drawn as rectangles beside their chair', () => {
+  const { pieces } = readLayout(readFileSync(new URL('./fixtures/cad/office-unnamed.dxf', import.meta.url), 'utf8'));
+  const chairs = pieces.filter(p => p.kind === 'chair'), tables = pieces.filter(p => p.kind === 'table');
+  expect(chairs).toHaveLength(19);                          // 4 loose + 3 at workstations + 12 round the meeting table
+  for (const c of chairs) expect([Math.round(c.w), Math.round(c.d)]).toEqual([620, 860]);        // seat 620 × 560 and its back arc
+  // The door (also placed on a wall layer), the "editable" grab rail and the 5 m "12 seat" group are not pieces.
+  expect(tables.map(t => [Math.round(Math.max(t.w, t.d)), Math.round(Math.min(t.w, t.d))]).sort()).toEqual([[1350, 700], [1350, 700], [1350, 700], [4000, 1200]]);
+  expect(pieces.every(p => p.x < 14000)).toBe(true);
+});

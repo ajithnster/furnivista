@@ -74,8 +74,8 @@ export const furnitureCatalog: FurnitureDef[] = [
   { id: 'workstation_row_mid', name: 'Workstation (row middle)', category: 'Office', icon: '🖥️', color: '#7fa43c', width: 129, depth: 68, height: 125, hidden: true },
   { id: 'workstation_row_end', name: 'Workstation (row end)', category: 'Office', icon: '🖥️', color: '#7fa43c', width: 129, depth: 68, height: 125, hidden: true },
   // Where a chair was: left by "Remove all chairs"; drop a chair on one to fill every spot. 2D only.
-  { id: 'chair_spot', name: 'Chair spot', category: 'Office', icon: '⬚', color: '#64748b', width: 50, depth: 50, height: 1, symbol: true, hidden: true },
-  { id: 'table_spot', name: 'Table spot', category: 'Office', icon: '⬚', color: '#64748b', width: 140, depth: 70, height: 1, symbol: true, hidden: true },
+  { id: 'chair_spot', name: 'Chair spot', category: 'Office', icon: '⬚', color: '#2563eb', width: 50, depth: 50, height: 1, symbol: true, hidden: true },
+  { id: 'table_spot', name: 'Table spot', category: 'Office', icon: '⬚', color: '#2563eb', width: 140, depth: 70, height: 1, symbol: true, hidden: true },
   // Meeting tables (generic, walnut): with the Rockworth chairs they lay out a meeting room on the Workplace plan.
   { id: 'meeting_table', name: 'Meeting Table', category: 'Office', icon: '🟫', color: '#6b4a32', width: 240, depth: 110, height: 75 },
   { id: 'conference_table', name: 'Conference Table', category: 'Office', icon: '🟫', color: '#6b4a32', width: 360, depth: 120, height: 75 },
