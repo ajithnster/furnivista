@@ -2,7 +2,8 @@
 is a bound external reference (every block and layer named "<drawing>$0$<name>"); chairs are anonymous blocks
 ("A$C6E0C578C") on wrong layers, known only by their size; a desk is a plain rectangle inside a block with its
 chair ("1350 X 700 WS"); a door block is also placed on a wall layer; a "Grab rail editable" is not a table, and
-a "12 seat" group 5 m wide is not one chair. Run with ezdxf: python make_layout_unnamed.py <dir>"""
+a "12 seat" group 5 m wide is not one chair;
+tables drawn as a diamond or as loose lines are found by the chairs round them, a desk-sized cabinet with no chair is not. Run with ezdxf: python make_layout_unnamed.py <dir>"""
 import sys
 from pathlib import Path
 import ezdxf
@@ -39,4 +40,15 @@ group.add_lwpolyline([(0, 0), (4000, 0), (4000, 1200), (0, 1200)], close=True)
 for i in range(6):
     group.add_blockref(X + 'A$C6E0C578C', (330 + i * 670, -400)); group.add_blockref(X + 'A$C6E0C578C', (330 + i * 670, 1600), dxfattribs={'rotation': 180})
 msp.add_blockref(X + '12 seat', (9000, 6000), dxfattribs={'layer': X + 'I-FURN'})
+# A training table drawn as a diamond (a square turned 45°) with a chair on each side, a table drawn as four
+# loose lines with two chairs, and a 2000 × 900 cabinet block (desk-sized) with no chair near it.
+r = 707
+msp.add_lwpolyline([(4000 + r, 6000), (4000, 6000 + r), (4000 - r, 6000), (4000, 6000 - r)], close=True, dxfattribs={'layer': X + 'I-FURN'})
+for dx, dy in ((1100, 0), (-1100, 0), (0, 1100), (0, -1100)): msp.add_blockref(X + 'A$C6E0C578C', (4000 + dx, 6000 + dy), dxfattribs={'layer': X + 'I-FURN'})
+for a, b in (((7000, 10000), (8800, 10000)), ((8800, 10000), (8800, 10800)), ((8800, 10800), (7000, 10800)), ((7000, 10800), (7000, 10000))):
+    msp.add_line(a, b, dxfattribs={'layer': X + 'I-FURN'})
+for x in (7500, 8300): msp.add_blockref(X + 'A$C6E0C578C', (x, 9600), dxfattribs={'layer': X + 'I-FURN'})
+cab = doc.blocks.new(X + 'A$C999')
+cab.add_lwpolyline([(0, 0), (2000, 0), (2000, 900), (0, 900)], close=True)
+for i in range(3): msp.add_blockref(X + 'A$C999', (11500, 500 + i * 1500), dxfattribs={'layer': X + 'I-FURN'})
 doc.saveas(out / 'office-unnamed.dxf')

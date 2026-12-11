@@ -66,6 +66,10 @@ export function readLayout(text: string): CadLayout {
   // Kept aside in case no building lines are found: lines on furniture layers (not inside a desk or chair:
   // a whole plan inside a block on a "Furniture layout" layer) and lines on note / frame layers.
   const furnitureLayerLines: XY[][] = [], noteLines: XY[][] = [], layerCount = new Map<string, number>();
+  // Closed furniture outlines (not inside a chair or desk): tables drawn as shapes, found by the chairs round them.
+  const outlines: XY[][] = [], loose: XY[][] = [], wallOutlines: XY[][] = [], wallLoose: XY[][] = [];
+  // Tables known by their block's name or layer: kept even with no chair beside them.
+  const namedTables = new Set<LayoutPiece>();
 
   // Centimetres per unit for telling chairs and desks by size: the stated unit, else from the drawing's
   // saved extent (an office floor is 5–200 m), else millimetres, which most office plans are drawn in.
@@ -137,8 +141,8 @@ export function readLayout(text: string): CadLayout {
       if (mode === 'box') { for (const p of out) box!.expandByPoint(new THREE.Vector2(p.x, p.y)); return; }
       layerCount.set(e.layer ?? '0', (layerCount.get(e.layer ?? '0') ?? 0) + 1);
       if (mode === 'piece') furniture.push(out);
-      else if (mode === 'furniture' || FURN_LAYER.test(e.layer ?? '')) { furniture.push(out); furnitureLayerLines.push(out); }
-      else if (!ANNOTATION.test(e.layer ?? '')) building.push(out);
+      else if (mode === 'furniture' || FURN_LAYER.test(e.layer ?? '')) { furniture.push(out); furnitureLayerLines.push(out); if (closed && out.length >= 4) outlines.push(out); else if (!closed) loose.push(out); }
+      else if (!ANNOTATION.test(e.layer ?? '')) { building.push(out); (closed ? wallOutlines : wallLoose).push(out); }
       else if (!DIM_LAYER.test(e.layer ?? '')) noteLines.push(out);
     };
     for (const e of entities ?? []) {
@@ -173,7 +177,9 @@ export function readLayout(text: string): CadLayout {
               const at = new THREE.Vector3(mid.x, mid.y, 0).applyMatrix4(placed);
               const ax = new THREE.Vector3(1, 0, 0).transformDirection(placed), el = placed.elements;
               const sx = Math.hypot(el[0], el[1]), sy = Math.hypot(el[4], el[5]);
-              pieces.push({ kind, name: e.name, x: at.x, y: at.y, w: size.x * sx, d: size.y * sy, rotation: Math.atan2(ax.y, ax.x) * 180 / Math.PI });
+              const piece: LayoutPiece = { kind, name: e.name, x: at.x, y: at.y, w: size.x * sx, d: size.y * sy, rotation: Math.atan2(ax.y, ax.x) * 180 / Math.PI };
+              pieces.push(piece);
+              if (kind === 'table' && TABLE.test(`${baseName(e.name)} ${baseName(e.layer)}`)) namedTables.add(piece);
             }
           }
           break;
@@ -236,8 +242,94 @@ export function readLayout(text: string): CadLayout {
 
   const extent = Math.max(maxX - minX, maxY - minY);
   const unit = statedUnit ? { cm: statedUnit[0] * 100, name: statedUnit[1], guessed: false } : guessUnit(extent);
+  const shapes = [...outlines, ...joinedShapes(loose, 0.5 / cmPerUnit)];
+  // A table drawn on a wall layer: from those shapes, only one with three chairs or more round it.
+  const wallShapes = [...wallOutlines.filter(p => p.length >= 4), ...joinedShapes(wallLoose, 0.5 / cmPerUnit)];
+  const found = tablesByChairs(pieces.filter(insideBox), namedTables, shapes.filter(path => path.some(insideBox)), cmPerUnit,
+    wallShapes.filter(path => path.some(insideBox)));
   return { unit, bounds: { minX, minY, maxX, maxY }, building: keep(building), furniture: keep(furniture),
-    texts: texts.filter(insideBox), pieces: pieces.filter(insideBox) };
+    texts: texts.filter(insideBox), pieces: found };
+}
+
+/** Tables go with chairs. A table known only by its size or as a rectangle (no "desk" / "table" in its name)
+ *  is kept when a chair stands beside it: a sofa, a cabinet or a stair landing of desk size has none. And a
+ *  closed furniture outline of table size (a diamond, a boat-shaped boardroom table, a round café table) with
+ *  two or more chairs beside it is a table, its size and direction those of the tightest rectangle round it. */
+function tablesByChairs(pieces: LayoutPiece[], named: Set<LayoutPiece>, outlines: XY[][], cm: number, wallShapes: XY[][] = []): LayoutPiece[] {
+  const chairs = pieces.filter(p => p.kind === 'chair'), reach = 80 / cm;      // a chair's centre within 80 cm of the edge
+  const cell = 200 / cm, grid = new Map<string, LayoutPiece[]>(), at = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  for (const c of chairs) { const k = at(c.x, c.y); grid.set(k, [...(grid.get(k) ?? []), c]); }
+  const chairsBeside = (t: LayoutPiece) => {
+    const a = t.rotation * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), r = Math.hypot(t.w, t.d) / 2 + reach;
+    let n = 0;
+    for (let i = Math.floor((t.x - r) / cell); i <= Math.floor((t.x + r) / cell); i++)
+      for (let j = Math.floor((t.y - r) / cell); j <= Math.floor((t.y + r) / cell); j++)
+        for (const c of grid.get(`${i},${j}`) ?? []) {
+          const dx = c.x - t.x, dy = c.y - t.y, u = Math.abs(dx * cos + dy * sin), v = Math.abs(-dx * sin + dy * cos);
+          if (u <= t.w / 2 + reach && v <= t.d / 2 + reach && !(u < t.w / 2 - reach / 4 && v < t.d / 2 - reach / 4)) n++;   // round it, not on it
+        }
+    return n;
+  };
+  const kept = pieces.filter(p => p.kind === 'chair' || named.has(p) || chairsBeside(p) > 0);
+  const tables = kept.filter(p => p.kind === 'table');
+  const covered = (x: number, y: number, list: LayoutPiece[]) => list.some(t => {
+    const a = t.rotation * Math.PI / 180, dx = x - t.x, dy = y - t.y;
+    return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) <= t.w / 2 && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) <= t.d / 2;
+  });
+  // Biggest first, so a table top drawn twice (an inner line) or a glass top on a frame counts once.
+  const candidates = [...outlines.map(path => ({ path, need: 2 })), ...wallShapes.map(path => ({ path, need: 3 }))].map(c => ({ ...c, box: tightBox(c.path) })).filter(({ box }) => {
+    const long = Math.max(box.w, box.d) * cm, short = Math.min(box.w, box.d) * cm;
+    return short >= 55 && short <= 250 && long <= 1200 && long <= short * 6.5 && long * short >= 3000;
+  }).sort((a, b) => b.box.w * b.box.d - a.box.w * a.box.d);
+  for (const { box, need } of candidates) {
+    if (covered(box.x, box.y, tables) || covered(box.x, box.y, chairs)) continue;
+    const t: LayoutPiece = { kind: 'table', name: 'outline', ...box };
+    // No chair stands in a table's middle: a curved booth or a lounge area round its chairs is no table.
+    const inner = { ...t, w: t.w - 50 / cm, d: t.d - 50 / cm };
+    if (inner.w > 0 && inner.d > 0 && chairs.some(c => covered(c.x, c.y, [inner]))) continue;
+    if (chairsBeside(t) >= need) { tables.push(t); kept.push(t); }
+  }
+  return kept;
+}
+
+/** Loose lines and arcs that meet end to end (within `tol`) joined into one shape each: a table top drawn
+ *  as four lines, or a boardroom table as lines and arcs (or one curve whose ends meet). As their points. */
+function joinedShapes(paths: XY[][], tol: number): XY[][] {
+  const parent = paths.map((_, i) => i);
+  const find = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const ends = new Map<string, number>(), key = (p: XY) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)}`;
+  paths.forEach((path, i) => {
+    for (const p of [path[0], path[path.length - 1]]) {
+      const k = key(p), j = ends.get(k);
+      if (j === undefined) ends.set(k, i); else parent[find(i)] = find(j);
+    }
+  });
+  const groups = new Map<number, XY[][]>();
+  paths.forEach((path, i) => { const r = find(i); const g = groups.get(r); if (g) g.push(path); else groups.set(r, [path]); });
+  const out: XY[][] = [];
+  const shut = (path: XY[]) => path.length > 3 && Math.hypot(path[0].x - path[path.length - 1].x, path[0].y - path[path.length - 1].y) <= tol * 2;
+  for (const g of groups.values()) if ((g.length >= 2 || shut(g[0])) && g.length <= 400) { const pts: XY[] = []; for (const path of g) for (const p of path) pts.push(p); out.push(pts); }
+  return out;
+}
+
+/** The smallest rectangle round a closed outline (its centre, sides and direction), trying every 2° and the
+ *  direction of each of its edges (exact for a drawn rectangle at any angle). */
+function tightBox(path: XY[]): { x: number; y: number; w: number; d: number; rotation: number } {
+  let best = { area: Infinity, x: 0, y: 0, w: 0, d: 0, rotation: 0 };
+  const angles = new Set<number>();
+  for (let deg = 0; deg < 90; deg += 2) angles.add(deg);
+  for (let i = 0; i + 1 < path.length && angles.size < 300; i++) {
+    const a = path[i], b = path[i + 1];
+    if (Math.hypot(b.x - a.x, b.y - a.y) > 0) angles.add(Math.round((((Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI) % 90) + 90) % 90 * 100) / 100);
+  }
+  for (const deg of angles) {
+    const a = deg * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const p of path) { const u = p.x * cos + p.y * sin, v = -p.x * sin + p.y * cos; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+    const area = (u1 - u0) * (v1 - v0);
+    if (area < best.area) { const mu = (u0 + u1) / 2, mv = (v0 + v1) / 2; best = { area, x: mu * cos - mv * sin, y: mu * sin + mv * cos, w: u1 - u0, d: v1 - v0, rotation: deg }; }
+  }
+  return { x: best.x, y: best.y, w: best.w, d: best.d, rotation: best.rotation };
 }
 
 /** No unit stated: an office floor is ~5–200 m across, so its size says which unit it was drawn in. */

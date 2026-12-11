@@ -89,9 +89,12 @@ it('reads a very large drawing whose lines are all on a furniture layer without 
 it('finds chairs by size when blocks have no telling name, and desks drawn as rectangles beside their chair', () => {
   const { pieces } = readLayout(readFileSync(new URL('./fixtures/cad/office-unnamed.dxf', import.meta.url), 'utf8'));
   const chairs = pieces.filter(p => p.kind === 'chair'), tables = pieces.filter(p => p.kind === 'table');
-  expect(chairs).toHaveLength(19);                          // 4 loose + 3 at workstations + 12 round the meeting table
+  expect(chairs).toHaveLength(25);                          // 4 loose + 3 at workstations + 12 round the meeting table + 6 at drawn tables
   for (const c of chairs) expect([Math.round(c.w), Math.round(c.d)]).toEqual([620, 860]);        // seat 620 × 560 and its back arc
   // The door (also placed on a wall layer), the "editable" grab rail and the 5 m "12 seat" group are not pieces.
-  expect(tables.map(t => [Math.round(Math.max(t.w, t.d)), Math.round(Math.min(t.w, t.d))]).sort()).toEqual([[1350, 700], [1350, 700], [1350, 700], [4000, 1200]]);
+  // The cabinet (desk-sized, no chair near) is not a table; the diamond and the four-line table are.
+  expect(tables.map(t => [Math.round(Math.max(t.w, t.d)), Math.round(Math.min(t.w, t.d))]).sort()).toEqual([[1000, 1000], [1350, 700], [1350, 700], [1350, 700], [1800, 800], [4000, 1200]]);
+  const diamond = tables.find(t => Math.round(t.w) === 1000)!;
+  expect([Math.round(diamond.x), Math.round(diamond.y), Math.round(diamond.rotation) % 90]).toEqual([4000, 6000, 45]);
   expect(pieces.every(p => p.x < 14000)).toBe(true);
 });
