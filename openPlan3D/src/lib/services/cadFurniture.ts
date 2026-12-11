@@ -652,7 +652,9 @@ export async function cadFileText(file: File, signal?: AbortSignal): Promise<str
   const r = await fetch(url, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal });
   if (!r.ok) {
     let msg = ''; try { msg = (await r.json())?.error ?? ''; } catch { /* not JSON */ }
-    throw new Error(msg || `Couldn't convert the DWG file (${r.status}). Save it as DXF in AutoCAD and import that.`);
+    throw new Error(msg || (r.status === 413
+      ? 'That drawing is too large to upload (30 MB at most). Save just the piece of furniture as its own file, or save it as DXF and import that.'
+      : `Couldn't convert the DWG file (${r.status}). Save it as DXF in AutoCAD and import that.`));
   }
   return await r.text();
 }

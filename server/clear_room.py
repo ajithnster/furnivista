@@ -251,7 +251,8 @@ quote_lock = threading.Lock()
 quote_hits: dict = {}
 DWG2DXF = os.environ.get("DWG2DXF", "dwg2dxf")
 CAD_PER_IP_HOUR = int(os.environ.get("CAD_PER_IP_HOUR", "30"))
-CAD_MAX_DXF = 40 * 1024 * 1024                     # converted drawing, bytes
+CAD_MAX_BYTES = 30 * 1024 * 1024                   # DWG upload, as the editor allows (nginx: 31m on /cad-convert)
+CAD_MAX_DXF = 150 * 1024 * 1024                    # converted drawing, bytes
 cad_hits: dict = {}
 
 
@@ -279,7 +280,7 @@ def dwg_to_dxf(data: bytes) -> bytes:
         with open(src, "wb") as f:
             f.write(data)
         try:
-            done = subprocess.run([DWG2DXF, "-y", "-o", out, src], capture_output=True, timeout=60, cwd=work)
+            done = subprocess.run([DWG2DXF, "-y", "-o", out, src], capture_output=True, timeout=120, cwd=work)
         except subprocess.TimeoutExpired as e:
             raise TimeoutError from e
         # dwg2dxf reports recoverable problems with a non-zero code but still writes the drawing.
@@ -519,8 +520,8 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0:
             return self.error(400, "No drawing received.")
-        if n > MAX_BYTES:
-            return self.error(413, "That drawing is too large (5 MB at most). Save just the piece of furniture as its own file.")
+        if n > CAD_MAX_BYTES:
+            return self.error(413, "That drawing is too large (30 MB at most). Save just the piece of furniture as its own file.")
         data = self.rfile.read(n)
         if not is_dwg(data):
             return self.error(415, "That is not an AutoCAD DWG file.")
