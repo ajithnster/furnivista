@@ -77,3 +77,11 @@ it('reads a plan drawn inside one block on a furniture layer, far from the origi
   expect(minX).toBeGreaterThan(240000); expect((maxX - minX) / 1.06).toBeCloseTo(16200, -2);
   expect(layout.pieces).toHaveLength(4);
 });
+
+it('reads a very large drawing whose lines are all on a furniture layer without overflowing the stack', () => {
+  const line = (x: number, y: number) => `0\nLINE\n8\nFURNITURE\n10\n${x}\n20\n${y}\n30\n0\n11\n${x + 300}\n21\n${y}\n31\n0\n`;
+  const lines: string[] = [];
+  for (let i = 0; i < 200_000; i++) lines.push(line((i % 500) * 40, Math.floor(i / 500) * 40));
+  const dxf = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${lines.join('')}0\nENDSEC\n0\nEOF\n`;
+  expect(readLayout(dxf).building.length).toBe(200_000);
+}, 60_000);

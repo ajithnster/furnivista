@@ -157,7 +157,8 @@ export function readLayout(text: string): CadLayout {
     const xref = Object.values(blocks).some((b: Any) => (b.type & 4) || b.xrefPath);
     if (xref && !furnitureLayerLines.length && !noteLines.length)
       throw new Error('The walls of this drawing are in an external reference (XREF), which is not inside the file. In AutoCAD, bind it (XREF → Bind), save, and import again.');
-    building.push(...(furnitureLayerLines.length ? furnitureLayerLines : noteLines));
+    // A loop, not push(...lines): a big drawing has more lines than a call can take as arguments.
+    for (const line of furnitureLayerLines.length ? furnitureLayerLines : noteLines) building.push(line);
   }
   if (!building.length) {
     const layers = [...layerCount].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, n]) => `${name} (${n})`).join(', ');
