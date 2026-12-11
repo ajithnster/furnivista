@@ -144,3 +144,17 @@ describe('2D drawings with several views (top, front and side on one sheet)', ()
   });
 });
 
+
+describe('drawings far from the origin', () => {
+  it('stand at the origin, base on the floor, in the vertices themselves', async () => {
+    const { standAtOrigin } = await import('$lib/services/cadFurniture');
+    const at = 5_000_000;                                   // mm: 5 km from the origin, as site plans are
+    const m = dxfToModel(dxf({ units: 4, entities: [face('0', [at, at, 0], [at + 1200, at, 0], [at + 1200, at + 600, 750]), face('0', [at, at, 0], [at + 1200, at + 600, 750], [at, at + 600, 750])].join('\n') }));
+    const g = standAtOrigin(m.build());
+    const box = new THREE.Box3();
+    g.traverse(o => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry.computeBoundingBox(); box.union(mesh.geometry.boundingBox!); } });
+    expect(box.min.y).toBeCloseTo(0, 3);
+    expect((box.min.x + box.max.x) / 2).toBeCloseTo(0, 3); expect((box.min.z + box.max.z) / 2).toBeCloseTo(0, 3);
+    expect(box.getSize(new THREE.Vector3()).x).toBeCloseTo(1.2, 3);
+  });
+});

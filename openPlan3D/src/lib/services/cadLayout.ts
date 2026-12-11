@@ -304,3 +304,19 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
     + (chairs + tables ? ` ${tables} table and ${chairs} chair spots: drop a table or chair on any spot to fill them all.` : '');
   return project;
 }
+
+/** The building's size in metres in unit `unitCm` (the extent less its 3 % margin each side). */
+export function layoutSize(layout: CadLayout, unitCm = layout.unit.cm) {
+  const { minX, minY, maxX, maxY } = layout.bounds, k = unitCm / 100 / 1.06;
+  return { w: (maxX - minX) * k, d: (maxY - minY) * k };
+}
+
+/** Is this drawing an office layout rather than one piece of furniture? Bigger than a room's furniture
+ *  (over 6 × 2.5 m), or holding several desks / chairs. Its size in metres and the pieces found, or null. */
+export function layoutLike(text: string): { w: number; d: number; pieces: number } | null {
+  let layout: CadLayout;
+  try { layout = readLayout(text); } catch { return null; }            // no building lines: furniture
+  const { w, d } = layoutSize(layout);
+  const big = Math.max(w, d) > 6 && Math.min(w, d) > 2.5;
+  return big || layout.pieces.length >= 4 ? { w: Math.round(w * 10) / 10, d: Math.round(d * 10) / 10, pieces: layout.pieces.length } : null;
+}

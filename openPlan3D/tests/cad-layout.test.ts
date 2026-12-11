@@ -48,3 +48,13 @@ it('turns chair spots to face the nearest table edge, as the editor turns chairs
   // The same turns as the 8-seat meeting room layout: above 0, below 180, left 270, right 90.
   expect(Object.fromEntries(spots.slice(1).map(s => [s.id, s.rotation]))).toEqual({ above: 0, below: 180, left: 270, right: 90, far: 45 });
 });
+
+it('tells an office layout from a piece of furniture', async () => {
+  const { layoutLike } = await import('$lib/services/cadLayout');
+  expect(layoutLike(text)).toMatchObject({ pieces: 25 });
+  const found = layoutLike(text)!;
+  expect(found.w).toBeGreaterThan(20); expect(found.w).toBeLessThan(21); expect(found.d).toBeGreaterThan(12); expect(found.d).toBeLessThan(13);
+  const desk = ['0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES',
+    '0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n0\n20\n0\n10\n1600\n20\n0\n10\n1600\n20\n800\n10\n0\n20\n800', '0\nENDSEC\n0\nEOF'].join('\n');
+  expect(layoutLike(desk)).toBeNull();
+});

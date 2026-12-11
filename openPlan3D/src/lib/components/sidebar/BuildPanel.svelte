@@ -69,37 +69,44 @@
   // AutoCAD layout (DWG / DXF): read here, checked in a short summary, then opened as a new plan.
   const cadLayouts = planImportEndpoint() !== '';
   let layoutInput = $state<HTMLInputElement>();
-  let cadPlan = $state.raw<{ layout: import('$lib/services/cadLayout').CadLayout; name: string } | null>(null);
+  let cadPlan = $state.raw<{ layout: import('$lib/services/cadLayout').CadLayout; name: string; size: (unitCm: number) => { w: number; d: number } } | null>(null);
   let cadUnit = $state(1);
   let cadBusy = $state<'reading' | 'opening' | null>(null);
   /** What the reading is doing now (a large DWG takes a while on a slow line): shown on the button. */
   let cadStep = $state('');
   const cadUnits = [{ cm: 0.1, key: 'cadLayout.unit.mm' }, { cm: 1, key: 'cadLayout.unit.cm' }, { cm: 100, key: 'cadLayout.unit.m' }, { cm: 2.54, key: 'cadLayout.unit.in' }, { cm: 30.48, key: 'cadLayout.unit.ft' }] as const;
   const cadSize = $derived(cadPlan ? {
-    w: (cadPlan.layout.bounds.maxX - cadPlan.layout.bounds.minX) * cadUnit / 100,
-    d: (cadPlan.layout.bounds.maxY - cadPlan.layout.bounds.minY) * cadUnit / 100,
+    ...cadPlan.size(cadUnit),
     tables: cadPlan.layout.pieces.filter(p => p.kind === 'table').length,
     chairs: cadPlan.layout.pieces.filter(p => p.kind === 'chair').length,
   } : null);
   async function chooseCadLayout(e: Event) {
     const input = e.target as HTMLInputElement, file = input.files?.[0];
     input.value = '';
-    if (!file || cadBusy) return;
+    if (file) await readCadLayout(file);
+  }
+  /** A drawing handed over by the furniture import (it was a floor layout): read again from its DXF text. */
+  function layoutFromFurniture(file: File, text: string) {
+    activeTab = 'layouts';
+    void readCadLayout(file, text);
+  }
+  async function readCadLayout(file: File, given?: string) {
+    if (cadBusy) return;
     layoutError = null; cadPlan = null;
     cadBusy = 'reading'; cadStep = '';
     try {
       // Loaded only here, in the browser: the DXF reader is not part of the server's page.
-      const [{ readLayout }, { cadFileText, CAD_MAX_BYTES, cadConvertEndpoint }] = await Promise.all([import('$lib/services/cadLayout'), import('$lib/services/cadFurniture')]);
+      const [{ readLayout, layoutSize }, { cadFileText, CAD_MAX_BYTES, cadConvertEndpoint }] = await Promise.all([import('$lib/services/cadLayout'), import('$lib/services/cadFurniture')]);
       if (file.size > CAD_MAX_BYTES) { layoutError = $t('cadLayout.tooLarge'); return; }
       if (/\.dwg$/i.test(file.name) && !cadConvertEndpoint()) { layoutError = $t('cadLayout.noDwg'); return; }
-      const text = await cadFileText(file, openingLifetime.signal, p => {
+      const text = given ?? await cadFileText(file, openingLifetime.signal, p => {
         cadStep = p.phase === 'upload' ? $t('cadLayout.uploading', { pct: Math.round(p.done * 100), mb: (file.size / 1e6).toFixed(1) })
           : p.phase === 'convert' ? $t('cadLayout.converting') : $t('cadLayout.downloading', { mb: (p.bytes / 1e6).toFixed(1) });
       });
       cadStep = $t('cadLayout.reading');
       await new Promise(r => setTimeout(r, 30));              // let the button show it before the long read
       const layout = readLayout(text);
-      cadPlan = { layout, name: file.name };
+      cadPlan = { layout, name: file.name, size: unitCm => layoutSize(layout, unitCm) };
       cadUnit = cadUnits.reduce((best, u) => Math.abs(Math.log(u.cm / layout.unit.cm)) < Math.abs(Math.log(best.cm / layout.unit.cm)) ? u : best).cm;
     } catch (error) { layoutError = error instanceof Error ? error.message : String(error); }
     finally { cadBusy = null; }
@@ -802,7 +809,7 @@
            click-to-place and drag-and-drop as the House plan catalogue below. -->
       <div class="rw-catalogue">
         <!-- Own furniture from AutoCAD drawings (DXF / DWG) only: the office sidebar stays a catalogue. -->
-        <CustomModelPanel cadOnly />
+        <CustomModelPanel cadOnly onLayout={cadLayouts ? layoutFromFurniture : undefined} />
         <div class="rw-search">
           <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
           <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />

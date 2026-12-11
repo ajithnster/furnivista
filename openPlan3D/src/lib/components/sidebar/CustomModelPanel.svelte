@@ -17,7 +17,8 @@
   import type AiFurnitureDialog from './AiFurnitureDialog.svelte';
 
   /** cadOnly: only the DXF / DWG import (and the imported models), as in the Workplace plan's catalogue. */
-  let { cadOnly = false }: { cadOnly?: boolean } = $props();
+  /** onLayout: where a drawing that is really a floor layout goes (the Layouts tab's import), with its DXF text. */
+  let { cadOnly = false, onLayout }: { cadOnly?: boolean; onLayout?: (file: File, text: string) => void } = $props();
   // Inside {#if !cadOnly}, so declared as state (bound when shown).
   let input = $state<HTMLInputElement>(), photoInput = $state<HTMLInputElement>(), aiInput = $state<HTMLInputElement>();
   let cadInput: HTMLInputElement;
@@ -28,6 +29,8 @@
   // A sheet with several views: which is the top view, and build from the front/side views or raise the top view.
   let cadTop = $state(0), cadThumbs = $state.raw<(string | null)[]>([]), cadCanAssemble = $state(false);
   let cadShape = $state<'views' | 'raised'>('raised'), cadHeightRead = $state(false);
+  /** A drawing the size of a floor (or with several desks and chairs): offered to the layout import first. */
+  let cadLayout = $state.raw<{ file: File; text: string; w: number; d: number; pieces: number } | null>(null);
   function setCadTop(i: number) {
     const m = cad2d?.model; if (!m) return;
     cadTop = i;
@@ -51,7 +54,7 @@
   function close() {
     generation++; controller?.abort(); controller = undefined;
     prepared?.dispose(); prepared = null; photoFile = null; aiFile = null; open = false; busy = false; saving = false; error = '';
-    cad2d = null; cadNote = '';
+    cad2d = null; cadNote = ''; cadLayout = null;
   }
   onDestroy(currentProject.subscribe(project => {
     if (project?.id !== projectId) { close(); removal = null; status = ''; projectId = project?.id; }
@@ -91,6 +94,22 @@
       const cad = await import('$lib/services/cadFurniture');
       const text = await cad.cadFileText(file, lifetime.signal);
       if (request !== generation) return;
+      if (onLayout) {
+        const found = (await import('$lib/services/cadLayout')).layoutLike(text);
+        if (request !== generation) return;
+        if (found) { cadLayout = { file, text, ...found }; busy = false; return; }
+      }
+      await cadAsFurniture(file, text);
+    } catch (e) {
+      if (request === generation) { error = e instanceof Error ? e.message : get(t)('customModel.failed'); busy = false; }
+    }
+  }
+  /** The drawing as one piece of furniture: 3D at once, 2D through the view / height step. */
+  async function cadAsFurniture(file: File, text: string) {
+    cadLayout = null; busy = true; error = '';
+    const request = generation;
+    try {
+      const cad = await import('$lib/services/cadFurniture');
       const model = cad.dxfToModel(text), base = file.name.replace(/\.(dxf|dwg)$/i, '');
       const tr = get(t), notes = [tr(model.unit.guessed ? 'cadModel.unitsGuessed' : 'cadModel.units', { unit: model.unit.name })];
       if (model.solidsSkipped) notes.push(tr('cadModel.solidsSkipped', { count: model.solidsSkipped }));
@@ -238,6 +257,17 @@
   <dialog use:modalDialog oncancel={event => { event.preventDefault(); close(); }} class="m-auto max-h-[90vh] w-[min(32rem,94vw)] overflow-y-auto rounded-xl p-5 shadow-xl backdrop:bg-black/40" aria-labelledby="custom-model-title">
     <h2 id="custom-model-title" class="text-lg font-semibold">{$t('customModel.import')}</h2>
     {#if busy}<p role="status" class="my-4">{$t('customModel.loading')}</p>{/if}
+    {#if cadLayout && !busy}
+      <div class="my-3 space-y-3" role="group" aria-label={$t('cadModel.layoutTitle')}>
+        <p class="text-sm">{$t('cadModel.layoutFound', { w: cadLayout.w, d: cadLayout.d })}</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="rounded bg-gray-900 px-3 py-2 text-sm font-semibold text-white"
+            onclick={() => { const l = cadLayout!; close(); onLayout?.(l.file, l.text); }}>{$t('cadModel.openLayout')}</button>
+          <button type="button" class="rounded border border-gray-300 px-3 py-2 text-sm"
+            onclick={() => { const l = cadLayout!; void cadAsFurniture(l.file, l.text); }}>{$t('cadModel.asFurniture')}</button>
+        </div>
+      </div>
+    {/if}
     {#if cad2d && !prepared && !busy}
       <form onsubmit={event => { event.preventDefault(); void raiseCad(); }} class="my-3 space-y-2">
         <p class="text-sm">{cad2d.note}</p>

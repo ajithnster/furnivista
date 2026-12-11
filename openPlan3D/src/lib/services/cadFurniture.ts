@@ -637,7 +637,23 @@ function viewThumb(v: View): string | null {
 }
 
 /** The model as a GLB file for the custom model import. */
+/** Drawings are often far from AutoCAD's origin: stand the piece on the floor at the origin (centred
+ *  across, base at 0), baked into the vertices, which are what the import checks. */
+export function standAtOrigin(group: THREE.Group): THREE.Group {
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group), shift = new THREE.Matrix4();
+  if (!box.isEmpty()) { const c = box.getCenter(new THREE.Vector3()); shift.makeTranslation(-c.x, -box.min.y, -c.z); }
+  group.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld).applyMatrix4(shift);
+  });
+  group.traverse(o => { o.position.set(0, 0, 0); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); o.updateMatrix(); });
+  return group;
+}
+
 export async function modelToGLB(group: THREE.Group, name: string): Promise<File> {
+  standAtOrigin(group);
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
   const buf = await new GLTFExporter().parseAsync(group, { binary: true }) as ArrayBuffer;
   return new File([buf], `${name}.glb`, { type: 'model/gltf-binary' });
