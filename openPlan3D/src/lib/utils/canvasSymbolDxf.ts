@@ -18,6 +18,7 @@ export function canvasSymbolDxf(drawing: Drawing, draw: (context: CanvasRenderin
   };
   const context={
     fillStyle:'#000',strokeStyle:'#000',lineWidth:1,font:'10px sans-serif',textAlign:'start',textBaseline:'alphabetic',
+    setLineDash(){},   // CAD linework stays solid; dashes are a screen hint (spots)
     save(){stack.push({matrix:[...matrix],rotation,styles:Object.fromEntries(Object.entries(this).filter(([,v])=>typeof v!=='function'))});},
     restore(){const state=stack.pop();if(state){matrix=state.matrix;rotation=state.rotation;Object.assign(this,state.styles);}},
     translate(x:number,y:number){matrix[4]+=matrix[0]*x+matrix[2]*y;matrix[5]+=matrix[1]*x+matrix[3]*y;},

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { readLayout, layoutFrame, faceTables } from '$lib/services/cadLayout';
+import { readLayout, layoutFrame, faceTables, cadWalls, addDrawingWalls } from '$lib/services/cadLayout';
 
 const text = readFileSync(new URL('./fixtures/cad/office-layout.dxf', import.meta.url), 'utf8');
 
@@ -97,4 +97,36 @@ it('finds chairs by size when blocks have no telling name, and desks drawn as re
   const diamond = tables.find(t => Math.round(t.w) === 1000)!;
   expect([Math.round(diamond.x), Math.round(diamond.y), Math.round(diamond.rotation) % 90]).toEqual([4000, 6000, 45]);
   expect(pieces.every(p => p.x < 14000)).toBe(true);
+});
+
+it('makes walls from the drawing\'s wall and partition lines: parallel pairs, long single glass lines, not door leaves', () => {
+  const l = (ax: number, ay: number, bx: number, by: number, glass = false) => ({ a: { x: ax, y: ay }, b: { x: bx, y: by }, glass });
+  const walls = cadWalls([
+    l(0, 0, 4000, 0), l(0, 100, 4000, 100),                 // a 100 mm partition, 4 m
+    l(5000, 0, 5000, 3000, true),                              // a single glass line, 3 m
+    l(6000, 0, 6800, 400, true),                               // a 0.9 m glass door leaf
+    l(0, 2000, 4000, 2000), l(0, 2900, 4000, 2900),           // 900 mm apart: two walls' faces, not one wall
+  ], 0.1);
+  expect(walls.map(w => [Math.round(w.thickness), w.glass, Math.round(Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y))]))
+    .toEqual([[100, false, 4000], [100, true, 3000]]);
+  expect(walls[0].start.y).toBeCloseTo(50);
+});
+
+it('adds the drawing\'s walls the plan reader missed, columns, and drops "doors" wider than a door', () => {
+  const layout = { wallLines: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, glass: false }, { a: { x: 0, y: 100 }, b: { x: 4000, y: 100 }, glass: false },
+    { a: { x: 0, y: 5000 }, b: { x: 4000, y: 5000 }, glass: false }, { a: { x: 0, y: 5150 }, b: { x: 4000, y: 5150 }, glass: false }],
+    columns: [{ x: 2000, y: 2500, w: 600, d: 600, rotation: 0, round: false }] } as never;
+  const floor = { walls: [{ id: 'w1', start: { x: 0, y: 510 }, end: { x: 400, y: 510 }, thickness: 20, height: 270, color: '#444' }],
+    doors: [{ width: 90 }, { width: 1017 }], columns: [] } as never as Record<string, any>;
+  addDrawingWalls(floor as never, layout, p => ({ x: p.x / 10, y: p.y / 10 }), 0.1);   // mm → cm
+  expect(floor.walls.map((w: any) => [w.id, w.thickness])).toEqual([['w1', 20], ['cad-wall-1', 10]]);   // the one at y 510 cm is there already
+  expect(floor.doors).toEqual([{ width: 90 }]);
+  expect(floor.columns).toMatchObject([{ position: { x: 200, y: 250 }, shape: 'square', diameter: 60, height: 270 }]);
+});
+
+it('reads a plan\'s walls by their own layer name, inside a bound XREF named "…FURNITURE LAYOUT"', () => {
+  const dxf = readFileSync(new URL('./fixtures/cad/office-unnamed.dxf', import.meta.url), 'utf8');
+  const { wallLines, building } = readLayout(dxf);
+  expect(building.length).toBeGreaterThanOrEqual(8);         // the A-WALL lines, not furniture
+  expect(wallLines.length).toBeGreaterThanOrEqual(8);
 });

@@ -294,14 +294,17 @@ export function createFurnitureModel(catalogId: string, def: FurnitureDef): THRE
     case 'trellis':
       createArbor(group, w, d, h, color);
       break;
-    default:
-      // Fallback to simple box
-      const geometry = new THREE.BoxGeometry(w, h, d);
-      const material = createMaterial(color);
-      const mesh = new THREE.Mesh(geometry, material);
+    default: {
+      // Pieces with their own 3D model show this until it has downloaded: a chair or desk shape
+      // reads as what it is, where a plain box looks like a mistake on a slow connection.
+      const kind = `${catalogId} ${def.name ?? ''}`;
+      if (/chair|stool|seat/i.test(kind)) { createOfficeChair(group, w, d, h, color); break; }
+      if (/desk|table|workstation|bench/i.test(kind) && h > 40) { createDesk(group, w, d, h, color); break; }
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), createMaterial(color));
       mesh.position.y = h / 2;
       group.add(mesh);
       break;
+    }
   }
 
   // Every model starts at the floor; wall and ceiling items are lifted by their elevation.

@@ -24,7 +24,19 @@ export interface CadLayout {
   furniture: XY[][];
   texts: { text: string; x: number; y: number; h: number }[];
   pieces: LayoutPiece[];
+  /** Straight lines on wall and partition layers (drawing units), to add the walls the plan reader misses. */
+  wallLines: { a: XY; b: XY; glass: boolean }[];
+  /** Columns: column blocks and closed outlines on column layers (centre, side in drawing units). */
+  columns: { x: number; y: number; w: number; d: number; rotation: number; round: boolean }[];
 }
+
+/** Layers of walls and partitions (a drawing's own names: OST-WALL-N, GYPSUM PARTITION, 02-Glass, A_Wall…). */
+const WALL_LAYER = /wall|prtn|partition|(^|[^a-z])part([^a-z]|$)|glaz|glass|curtain|gyp|drywall|brick|masonry/i;
+const NOT_WALL_LAYER = /door|window|stair|furn|dim|hatch|text|anno|elev|ceil|light|grid/i;
+const GLASS = /glaz|glass|curtain/i;
+/** Other building layers kept as building even inside a block on a furniture layer. */
+const BUILDING_PART = /door|window|(^|[^a-z])win([^a-z]|$)|stair|lift|column|(^|[^a-z])cols?([^a-z]|$)/i;
+const COLUMN = /column|(^|[^a-z])cols?([^a-z]|$)|pillar/i;
 
 // Whole words only ("editable" is not a table); "CH 01" is a chair, "1350 X 700 WS" a workstation.
 const CHAIR = /chair|seat|stool|(^|[^a-z])ch[\s_-]*\d/i;
@@ -68,6 +80,7 @@ export function readLayout(text: string): CadLayout {
   const furnitureLayerLines: XY[][] = [], noteLines: XY[][] = [], layerCount = new Map<string, number>();
   // Closed furniture outlines (not inside a chair or desk): tables drawn as shapes, found by the chairs round them.
   const outlines: XY[][] = [], loose: XY[][] = [], wallOutlines: XY[][] = [], wallLoose: XY[][] = [];
+  const wallLines: CadLayout['wallLines'] = [], columnOutlines: XY[][] = [], columns: CadLayout['columns'] = [];
   // Tables known by their block's name or layer: kept even with no chair beside them.
   const namedTables = new Set<LayoutPiece>();
 
@@ -140,10 +153,18 @@ export function readLayout(text: string): CadLayout {
       if (closed) out.push(out[0]);
       if (mode === 'box') { for (const p of out) box!.expandByPoint(new THREE.Vector2(p.x, p.y)); return; }
       layerCount.set(e.layer ?? '0', (layerCount.get(e.layer ?? '0') ?? 0) + 1);
+      // The layer's own name: a bound XREF's "<drawing>$0$" prefix (often "…FURNITURE LAYOUT") says nothing.
+      const ln = baseName(e.layer ?? '0');
+      const buildingLayer = (WALL_LAYER.test(ln) && !NOT_WALL_LAYER.test(ln)) || BUILDING_PART.test(ln);
       if (mode === 'piece') furniture.push(out);
-      else if (mode === 'furniture' || FURN_LAYER.test(e.layer ?? '')) { furniture.push(out); furnitureLayerLines.push(out); if (closed && out.length >= 4) outlines.push(out); else if (!closed) loose.push(out); }
-      else if (!ANNOTATION.test(e.layer ?? '')) { building.push(out); (closed ? wallOutlines : wallLoose).push(out); }
-      else if (!DIM_LAYER.test(e.layer ?? '')) noteLines.push(out);
+      // Inside a block on a furniture layer, a line on a wall, door or stair layer is still the building.
+      else if ((mode === 'furniture' && !buildingLayer) || FURN_LAYER.test(ln)) { furniture.push(out); furnitureLayerLines.push(out); if (closed && out.length >= 4) outlines.push(out); else if (!closed) loose.push(out); }
+      else if (!ANNOTATION.test(ln)) {
+        building.push(out); (closed ? wallOutlines : wallLoose).push(out);
+        if (WALL_LAYER.test(ln) && !NOT_WALL_LAYER.test(ln)) for (let i = 0; i + 1 < out.length; i++) wallLines.push({ a: out[i], b: out[i + 1], glass: GLASS.test(ln) });
+        if (closed && COLUMN.test(ln)) columnOutlines.push(out);
+      }
+      else if (!DIM_LAYER.test(ln)) noteLines.push(out);
     };
     for (const e of entities ?? []) {
       if (e.inPaperSpace) continue;
@@ -159,7 +180,7 @@ export function readLayout(text: string): CadLayout {
           const kind = mode === 'box' ? null : kindOf(e);
           const cluster = kind && holdsPieces(e.name);
           const inner = mode === 'box' ? 'box' : mode === 'piece' || (kind && !cluster) ? 'piece'
-            : mode === 'furniture' || FURN_LAYER.test(e.layer ?? '') ? 'furniture' : 'plan';
+            : mode === 'furniture' || FURN_LAYER.test(baseName(e.layer ?? '0')) ? 'furniture' : 'plan';
           const cols = Math.max(1, e.columnCount ?? 1), rows = Math.max(1, e.rowCount ?? 1);
           for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
             const p = e.position ?? { x: 0, y: 0, z: 0 };
@@ -171,6 +192,14 @@ export function readLayout(text: string): CadLayout {
             const im = placed.clone().multiply(new THREE.Matrix4().makeTranslation(-base.x, -base.y, 0));
             walk(blk.entities, im, inner, depth + 1, box);
             if (mode !== 'box' && mode !== 'piece' && !(kind && !cluster) && holdsPieces(e.name)) tableOutlines(blk.entities, im, e.name);
+            if (!kind && mode !== 'box' && mode !== 'piece' && COLUMN.test(`${baseName(e.name)} ${baseName(e.layer)}`)) {
+              const b = blockBox(e.name);
+              if (!b.isEmpty()) {
+                const mid = b.getCenter(new THREE.Vector2()), size = b.getSize(new THREE.Vector2()), el = placed.elements;
+                const at = new THREE.Vector3(mid.x, mid.y, 0).applyMatrix4(placed), ax = new THREE.Vector3(1, 0, 0).transformDirection(placed);
+                columns.push({ x: at.x, y: at.y, w: size.x * Math.hypot(el[0], el[1]), d: size.y * Math.hypot(el[4], el[5]), rotation: Math.atan2(ax.y, ax.x) * 180 / Math.PI, round: false });
+              }
+            }
             if (kind && !cluster) {
               const b = blockBox(e.name); if (b.isEmpty()) continue;
               const mid = b.getCenter(new THREE.Vector2()), size = b.getSize(new THREE.Vector2());
@@ -248,7 +277,9 @@ export function readLayout(text: string): CadLayout {
   const found = tablesByChairs(pieces.filter(insideBox), namedTables, shapes.filter(path => path.some(insideBox)), cmPerUnit,
     wallShapes.filter(path => path.some(insideBox)));
   return { unit, bounds: { minX, minY, maxX, maxY }, building: keep(building), furniture: keep(furniture),
-    texts: texts.filter(insideBox), pieces: found };
+    texts: texts.filter(insideBox), pieces: found,
+    wallLines: wallLines.filter(l => insideBox(l.a) || insideBox(l.b)),
+    columns: layoutColumns(columns, columnOutlines, cmPerUnit).filter(insideBox) };
 }
 
 /** Tables go with chairs. A table known only by its size or as a rectangle (no "desk" / "table" in its name)
@@ -290,6 +321,107 @@ function tablesByChairs(pieces: LayoutPiece[], named: Set<LayoutPiece>, outlines
     if (chairsBeside(t) >= need) { tables.push(t); kept.push(t); }
   }
   return kept;
+}
+
+type PlanFloor = PlanJson['floors'][number] & Record<string, unknown>;
+type PlanWall = { id: string; start: XY; end: XY; thickness: number; height: number; color: string };
+/** Completes what the plan reader (which reads a picture) found: the drawing's own partitions and walls it
+ *  missed (thin and glass ones mostly), the columns, and no "doors" wider than a door (gaps it misread). */
+export function addDrawingWalls(floor: PlanFloor, layout: CadLayout, toPlan: (p: XY) => XY, unitCm: number) {
+  const walls = ((floor.walls ?? []) as unknown as PlanWall[]);
+  const height = walls[0]?.height ?? 270, color = walls[0]?.color ?? '#444444';
+  floor.doors = ((floor.doors ?? []) as { width: number }[]).filter(d => d.width <= 260) as never;
+  // A new wall is left out where a wall already runs: most of it within half that wall's thickness + 20 cm.
+  const covered = (a: XY, b: XY, list: PlanWall[]) => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y); if (!len) return true;
+    let hits = 0;
+    for (let i = 0; i <= 6; i++) {
+      const p = { x: a.x + (b.x - a.x) * i / 6, y: a.y + (b.y - a.y) * i / 6 };
+      if (list.some(w => {
+        const wx = w.end.x - w.start.x, wy = w.end.y - w.start.y, wl = Math.hypot(wx, wy); if (!wl) return false;
+        const cos = Math.abs((wx * (b.x - a.x) + wy * (b.y - a.y)) / (wl * len)); if (cos < 0.97) return false;
+        const t = Math.max(0, Math.min(1, ((p.x - w.start.x) * wx + (p.y - w.start.y) * wy) / (wl * wl)));
+        return Math.hypot(p.x - (w.start.x + wx * t), p.y - (w.start.y + wy * t)) <= w.thickness / 2 + 20;
+      })) hits++;
+    }
+    return hits >= 5;
+  };
+  let n = 0;
+  for (const w of cadWalls(layout.wallLines, unitCm).sort((p, q) => Math.hypot(q.end.x - q.start.x, q.end.y - q.start.y) - Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y))) {
+    const start = toPlan(w.start), end = toPlan(w.end), thickness = Math.round(Math.max(5, Math.min(45, w.thickness * unitCm)) * 10) / 10;
+    if (Math.hypot(end.x - start.x, end.y - start.y) < 30 || covered(start, end, walls)) continue;
+    walls.push({ id: `cad-wall-${++n}`, start, end, thickness, height, color: w.glass ? '#b9d3dc' : color });
+  }
+  floor.walls = walls as never;
+  const columns = (floor.columns ?? []) as unknown[];
+  layout.columns.forEach((c, i) => columns.push({ id: `cad-column-${i + 1}`, position: toPlan(c), rotation: Math.round(-c.rotation * 10) / 10,
+    shape: c.round ? 'round' : 'square', diameter: Math.round(Math.max(c.w, c.d) * unitCm), height, color: '#d9d9d9' }));
+  floor.columns = columns as never;
+}
+
+/** Columns from column blocks and closed outlines on column layers: 20–150 cm across and near square (a
+ *  round one is a circle's outline), one per place (a block and its own outline count once). */
+function layoutColumns(blocks: CadLayout['columns'], outlines: XY[][], cm: number): CadLayout['columns'] {
+  const all = [...blocks];
+  for (const path of outlines) {
+    const box = tightBox(path);
+    const round = path.length > 12 && path.every(p => Math.abs(Math.hypot(p.x - box.x, p.y - box.y) - box.w / 2) < box.w * 0.08);
+    all.push({ ...box, round });
+  }
+  const out: CadLayout['columns'] = [];
+  for (const c of all) {
+    const long = Math.max(c.w, c.d) * cm, short = Math.min(c.w, c.d) * cm;
+    if (short < 20 || long > 150 || long > short * 1.6) continue;
+    if (out.some(o => Math.hypot(o.x - c.x, o.y - c.y) < Math.max(o.w, o.d) / 2)) continue;
+    out.push(c);
+  }
+  return out;
+}
+
+/** Walls from the drawing's wall and partition lines: two parallel lines 4–45 cm apart, side by side for 30 cm
+ *  or more, are a wall that thick along the stretch they share; a glass partition drawn as one line (1.2 m
+ *  or longer: a glass door's leaf is shorter) is a 10 cm glass wall. Drawing units in and out (thickness too). */
+export function cadWalls(lines: CadLayout['wallLines'], cm: number): { start: XY; end: XY; thickness: number; glass: boolean }[] {
+  type Seg = { a: XY; b: XY; glass: boolean; ang: number; len: number; dir: XY; used: boolean };
+  const segs: Seg[] = [];
+  for (const l of lines) {
+    const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, len = Math.hypot(dx, dy);
+    if (len * cm < 30) continue;
+    let ang = Math.atan2(dy, dx) * 180 / Math.PI; ang = ((ang % 180) + 180) % 180;
+    const dir = { x: dx / len, y: dy / len };
+    segs.push({ ...l, ang, len, dir, used: false });
+  }
+  // Group by direction (1° bins, a neighbour bin too), then pair each line with its nearest parallel partner.
+  const bins = new Map<number, Seg[]>();
+  for (const sgm of segs) { const k = Math.round(sgm.ang) % 180; bins.set(k, [...(bins.get(k) ?? []), sgm]); }
+  const out: { start: XY; end: XY; thickness: number; glass: boolean }[] = [];
+  const minGap = 4 / cm, maxGap = 45 / cm, minRun = 30 / cm;
+  for (const sgm of [...segs].sort((p, q) => q.len - p.len)) {
+    if (sgm.used) continue;
+    const k = Math.round(sgm.ang) % 180, n = { x: -sgm.dir.y, y: sgm.dir.x };
+    const along = (p: XY) => (p.x - sgm.a.x) * sgm.dir.x + (p.y - sgm.a.y) * sgm.dir.y;
+    const across = (p: XY) => (p.x - sgm.a.x) * n.x + (p.y - sgm.a.y) * n.y;
+    let best: { t: Seg; gap: number; lo: number; hi: number } | null = null;
+    for (const kk of [k, (k + 1) % 180, (k + 179) % 180]) for (const t of bins.get(kk) ?? []) {
+      if (t === sgm || t.used) continue;
+      const diff = Math.abs(((t.ang - sgm.ang + 90) % 180 + 180) % 180 - 90); if (diff > 1.5) continue;
+      const g1 = across(t.a), g2 = across(t.b), gap = Math.abs((g1 + g2) / 2);
+      if (gap < minGap || gap > maxGap || Math.abs(g1 - g2) > minGap) continue;
+      const lo = Math.max(0, Math.min(along(t.a), along(t.b))), hi = Math.min(sgm.len, Math.max(along(t.a), along(t.b)));
+      if (hi - lo < minRun) continue;
+      if (!best || gap < best.gap) best = { t, gap, lo, hi };
+    }
+    if (best) {
+      const off = (across(best.t.a) + across(best.t.b)) / 4;   // half way between the two lines
+      const at = (u: number) => ({ x: sgm.a.x + sgm.dir.x * u + n.x * off, y: sgm.a.y + sgm.dir.y * u + n.y * off });
+      out.push({ start: at(best.lo), end: at(best.hi), thickness: best.gap, glass: sgm.glass || best.t.glass });
+      // What is left of the longer line beyond the shared stretch can pair again (an L of walls drawn as one line).
+      sgm.used = true; if (best.hi - best.lo > best.t.len * 0.8) best.t.used = true;
+    } else if (sgm.glass && sgm.len * cm >= 120) {        // shorter: a glass door's leaf, drawn on the glass layer
+      out.push({ start: sgm.a, end: sgm.b, thickness: 10 / cm, glass: true }); sgm.used = true;
+    }
+  }
+  return out;
 }
 
 /** Loose lines and arcs that meet end to end (within `tol`) joined into one shape each: a table top drawn
@@ -470,6 +602,7 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
   }).filter(f => f.width! > 5 && f.depth! > 5 && f.width! < 1000 && f.depth! < 1000);
   faceTables(spots);
   floor.furniture = spots;
+  addDrawingWalls(floor, layout, toPlan, unitCm);
 
   const full = draw(layout, frame, unitCm, true);
   const centre = { x: (full.width / 2 - ox) / frame.s, y: (full.height / 2 - oy) / frame.s };
