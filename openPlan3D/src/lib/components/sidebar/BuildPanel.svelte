@@ -714,6 +714,8 @@
       <!-- Workplace catalogue: product cards in the Rockworth look. Same search, favourites, recent list,
            click-to-place and drag-and-drop as the House plan catalogue below. -->
       <div class="rw-catalogue">
+        <!-- Own furniture from AutoCAD drawings (DXF / DWG) only: the office sidebar stays a catalogue. -->
+        <CustomModelPanel cadOnly />
         <div class="rw-search">
           <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
           <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />

@@ -15,7 +15,11 @@
   import type PhotoFurnitureDialog from './PhotoFurnitureDialog.svelte';
   import type AiFurnitureDialog from './AiFurnitureDialog.svelte';
 
-  let input: HTMLInputElement, photoInput: HTMLInputElement, aiInput: HTMLInputElement, cadInput: HTMLInputElement;
+  /** cadOnly: only the DXF / DWG import (and the imported models), as in the Workplace plan's catalogue. */
+  let { cadOnly = false }: { cadOnly?: boolean } = $props();
+  // Inside {#if !cadOnly}, so declared as state (bound when shown).
+  let input = $state<HTMLInputElement>(), photoInput = $state<HTMLInputElement>(), aiInput = $state<HTMLInputElement>();
+  let cadInput: HTMLInputElement;
   // AutoCAD furniture (cadFurniture.ts): DXF, or DWG converted on the server. A 3D drawing becomes the GLB
   // at once; a 2D drawing (top view) first asks for the height its outline is raised to.
   let cad2d = $state.raw<{ model: import('$lib/services/cadFurniture').CadModel; base: string; note: string } | null>(null);
@@ -44,18 +48,18 @@
   }));
   onDestroy(close);
   async function choose(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0]; input.value = '';
+    const file = (event.currentTarget as HTMLInputElement).files?.[0]; input!.value = '';
     if (file) await load(file);
   }
   async function choosePhoto(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0]; photoInput.value = '';
+    const file = (event.currentTarget as HTMLInputElement).files?.[0]; photoInput!.value = '';
     if (!file || !$currentProject) return;
     close(); status = '';
     try { PhotoDialog = (await import('./PhotoFurnitureDialog.svelte')).default; photoFile = file; }
     catch { error = get(t)('photoModel.failed'); }
   }
   async function chooseAi(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0]; aiInput.value = '';
+    const file = (event.currentTarget as HTMLInputElement).files?.[0]; aiInput!.value = '';
     if (!file || !$currentProject) return;
     close(); status = '';
     try { AiDialog = (await import('./AiFurnitureDialog.svelte')).default; aiFile = file; }
@@ -185,18 +189,24 @@
 {/snippet}
 <section class="space-y-2 rounded-lg border border-gray-200 p-2" aria-label={$t('customModel.heading')}>
   <h3 class="text-sm font-semibold">{$t('customModel.heading')}</h3>
+  {#if !cadOnly}
   <input bind:this={input} type="file" accept=".glb,model/gltf-binary" class="hidden" onchange={choose} />
-  <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); input.click(); }} disabled={!$currentProject}>{$t('customModel.import')}</button>
+  <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); input!.click(); }} disabled={!$currentProject}>{$t('customModel.import')}</button>
+  {/if}
   <input bind:this={cadInput} type="file" accept=".dxf,.dwg" class="hidden" onchange={chooseCad} />
   <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); cadInput.click(); }} disabled={!$currentProject}>{$t('cadModel.open')}</button>
+  {#if !cadOnly}
   <input bind:this={photoInput} type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onchange={choosePhoto} />
-  <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); photoInput.click(); }} disabled={!$currentProject}>{$t('photoModel.open')}</button>
+  <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); photoInput!.click(); }} disabled={!$currentProject}>{$t('photoModel.open')}</button>
   <input bind:this={aiInput} type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onchange={chooseAi} />
-  <button class="rounded border border-violet-600 px-3 py-1.5 text-sm text-violet-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); aiInput.click(); }} disabled={!$currentProject}>✨ {$t('aiModel.open')}</button>
-  <p class="text-xs text-gray-500">{$t('customModel.help')}</p>
+  <button class="rounded border border-violet-600 px-3 py-1.5 text-sm text-violet-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); aiInput!.click(); }} disabled={!$currentProject}>✨ {$t('aiModel.open')}</button>
+  {/if}
+  {#if !cadOnly}<p class="text-xs text-gray-500">{$t('customModel.help')}</p>{/if}
   <p class="text-xs text-gray-500">{$t('cadModel.help')}</p>
+  {#if !cadOnly}
   <p class="text-xs text-gray-500">{$t('aiModel.help')}</p>
   <p class="text-xs text-gray-500">{$t('photoModel.help')}</p>
+  {/if}
   {#each $currentProject?.customModels ?? [] as model (model.id)}
     <div class="rounded border border-gray-200 p-2 text-xs">
       <strong class="break-words">{model.name}</strong>
