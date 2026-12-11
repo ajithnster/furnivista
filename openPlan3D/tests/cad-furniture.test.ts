@@ -93,3 +93,54 @@ describe('3D drawings', () => {
     expect(() => dxfToModel(dxf({ entities: '' }))).toThrow(/no furniture shapes/);
   });
 });
+
+describe('2D drawings with several views (top, front and side on one sheet)', () => {
+  // A 1200 x 600 desk drawn like a manufacturer sheet: top view (top, leg squares) with dimensions on a
+  // DIMS layer, front elevation under it (top, two legs, a modesty panel), side elevation to the right.
+  const r = (x0: number, y0: number, x1: number, y1: number, layer = 'OBJECT') =>
+    [line([x0, y0], [x1, y0]), line([x1, y0], [x1, y1]), line([x1, y1], [x0, y1]), line([x0, y1], [x0, y0])].join('\n').replaceAll('8\n0\n', `8\n${layer}\n`);
+  const text = (x: number, y: number, t: string) => `0\nTEXT\n8\nNOTES\n10\n${x}\n20\n${y}\n30\n0\n40\n30\n1\n${t}`;
+  const sheet = (titles: boolean) => dxf({ units: 4, layers: [['OBJECT', 0, 7], ['DIMS', 0, 2], ['NOTES', 0, 7]], entities: [
+    r(0, 0, 1200, 600), r(60, 60, 110, 110), r(60, 490, 110, 540), r(1090, 60, 1140, 110), r(1090, 490, 1140, 540),
+    line([0, 720], [1200, 720]).replace('8\n0', '8\nDIMS'), line([1260, 0], [1260, 600]).replace('8\n0', '8\nDIMS'),
+    r(0, -325, 1200, -300), r(60, -1025, 110, -325), r(1090, -1025, 1140, -325), r(110, -700, 1090, -682),
+    r(1500, 0, 2100, 25), r(1560, -700, 1610, 0), r(1990, -700, 2040, 0),
+    ...(titles ? [text(0, 650, 'TOP VIEW - 1200 x 600'), text(0, -250, 'FRONT ELEVATION'), text(1500, 90, 'SIDE ELEVATION')] : []),
+  ].join('\n') });
+
+  it('finds the three views by their titles, leaving dimensions out', () => {
+    const m = dxfToModel(sheet(true));
+    expect(m.views.map(v => v.label)).toEqual(['TOP VIEW - 1200 x 600', 'SIDE ELEVATION', 'FRONT ELEVATION']);
+    expect(m.views[m.top].label).toMatch(/TOP/);
+    expect(m.size.width).toBeCloseTo(1.2); expect(m.size.depth).toBeCloseTo(0.6);   // the top view, not the whole sheet
+    expect(m.heightFrom(m.top)).toBeCloseTo(0.725);                               // what the elevations show
+  });
+
+  it('rebuilds the desk from its front and side views: worktop, four legs, rails', () => {
+    const m = dxfToModel(sheet(true)), g = m.assembled(m.top)!, s = size(g);
+    expect(s.x).toBeCloseTo(1.2); expect(s.y).toBeCloseTo(0.725); expect(s.z).toBeCloseTo(0.6);
+    const parts = g.children.map(c => new THREE.Box3().setFromObject(c).getSize(new THREE.Vector3()));
+    expect(parts.filter(p => Math.abs(p.y - 0.7) < 1e-6 && Math.abs(p.x - 0.05) < 1e-6)).toHaveLength(4);      // legs
+    expect(parts.filter(p => Math.abs(p.y - 0.025) < 1e-6 && Math.abs(p.x - 1.2) < 1e-6)).toHaveLength(1);    // worktop
+    const mats = new Set(g.children.map(c => ((c as THREE.Mesh).material as THREE.Material).name));
+    expect([...mats].sort()).toEqual(['frame', 'top']);
+  });
+
+  it('without titles: the top view is the highest one, and raising it uses only that view', () => {
+    const m = dxfToModel(sheet(false));
+    expect(m.views).toHaveLength(3);
+    expect(m.top).toBe(0);
+    const s = size(m.build(0.75));
+    expect(s.x).toBeCloseTo(1.2); expect(s.z).toBeCloseTo(0.6); expect(s.y).toBeCloseTo(0.75);
+    expect(m.build(0.75).children).toHaveLength(1);
+    expect(m.assembled(m.top)).not.toBeNull();
+  });
+
+  it('a single top-view symbol is one view, with nothing to rebuild from', () => {
+    const m = dxfToModel(dxf({ units: 4, entities: lwpoly(rect(0, 0, 500, 550)) }));
+    expect(m.views).toHaveLength(1);
+    expect(m.heightFrom(0)).toBeNull();
+    expect(m.assembled(0)).toBeNull();
+  });
+});
+

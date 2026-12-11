@@ -153,9 +153,14 @@ const ARC_SEG = 48;
 
 interface Collected {
   tris: Map<number, number[]>;          // colour → flat xyz (drawing units)
-  paths: { pts: THREE.Vector3[]; closed: boolean }[];
+  paths: Path2D[];
+  /** Words written on the drawing (TEXT, MTEXT): view names such as "TOP VIEW", "FRONT ELEVATION". */
+  texts: { text: string; at: THREE.Vector3 }[];
   solids: number;
 }
+type Path2D = { pts: THREE.Vector3[]; closed: boolean };
+/** Layers of dimensions, notes and frames: drawn on the paper, not part of the piece. */
+const ANNOTATION = /dim|anno|note|text|title|border|frame|hatch|defpoints|viewport/i;
 
 function ocs(ext: P3 | undefined): THREE.Matrix4 {
   // AutoCAD's arbitrary axis algorithm, for 2D entities drawn in their own plane.
@@ -196,7 +201,7 @@ function polyPoints(vs: Any[], closed: boolean, z = 0): P3[] {
 function collect(dxf: Any): Collected {
   const layers: Record<string, Any> = dxf.tables?.layer?.layers ?? {};
   const blocks: Record<string, Any> = dxf.blocks ?? {};
-  const out: Collected = { tris: new Map(), paths: [], solids: 0 };
+  const out: Collected = { tris: new Map(), paths: [], texts: [], solids: 0 };
   const tri = (colour: number, m: THREE.Matrix4, ...ps: P3[]) => {
     const list = out.tris.get(colour) ?? []; out.tris.set(colour, list);
     const v = ps.map(p => new THREE.Vector3(p.x, p.y, p.z ?? 0).applyMatrix4(m));
@@ -216,6 +221,7 @@ function collect(dxf: Any): Collected {
       }
       return;
     }
+    if (ANNOTATION.test(e.layer ?? '')) return;
     out.paths.push({ pts: pts.map(p => new THREE.Vector3(p.x, p.y, p.z ?? 0).applyMatrix4(m)), closed });
   };
 
@@ -321,6 +327,11 @@ function collect(dxf: Any): Collected {
           const pts = (e.fitPoints?.length ? e.fitPoints : e.controlPoints) ?? [];
           path(pts, !!e.closed, e, colour, m); break;
         }
+        case 'TEXT': case 'MTEXT': {
+          const at = e.startPoint ?? e.position, text = String(e.text ?? '').replace(/\\[A-Za-z][^;]*;|[{}]/g, ' ').trim();
+          if (at && text) out.texts.push({ text, at: new THREE.Vector3(at.x, at.y, at.z ?? 0).applyMatrix4(m) });
+          break;
+        }
         default:
           if (SOLID_TYPES.includes(e.type)) out.solids++;
       }
@@ -331,15 +342,30 @@ function collect(dxf: Any): Collected {
 }
 
 // ---------- building the model ----------
+export interface CadView {
+  /** Its title on the drawing ("TOP VIEW", "FRONT ELEVATION"…), or ''. */
+  label: string;
+  /** As drawn, in metres: across and up the sheet. */
+  size: { width: number; depth: number };
+  /** A small picture of the view (data URL; browser only). */
+  thumb(): string | null;
+}
 export interface CadModel {
   kind: '3d' | '2d';
   /** Metres per drawing unit, and how it was found. */
   unit: { metres: number; name: string; guessed: boolean };
-  /** Footprint in metres (2D: before a height is chosen). */
+  /** 3D: the model's size. 2D: the guessed top view's footprint (height 0). Metres. */
   size: { width: number; depth: number; height: number };
   solidsSkipped: number;
-  /** The model in metres, Y up (2D: the outline raised to `height` metres). */
-  build(height?: number): THREE.Group;
+  /** 2D: the separate views on the sheet (one for a plain top-view symbol) and which is the top view. */
+  views: CadView[];
+  top: number;
+  /** 2D: the height the front or side view shows (metres), for this top view; null if none does. */
+  heightFrom(top: number): number | null;
+  /** 2D: the piece rebuilt from the front and side views (rectangular parts: top, legs, panels), or null. */
+  assembled(top: number): THREE.Group | null;
+  /** The model in metres, Y up (2D: view `top`'s outline raised to `height` metres). */
+  build(height?: number, top?: number): THREE.Group;
 }
 
 function unitOf(dxf: Any, extent: number): CadModel['unit'] {
@@ -372,14 +398,24 @@ export function dxfToModel(text: string): CadModel {
       + 'In AutoCAD, run CONVTOMESH on them (or export the piece as a GLB/OBJ), save, and import again.');
     throw new Error('This drawing has no furniture shapes in model space (lines, polylines, circles or 3D faces).');
   }
-  // Extent in drawing units, for the unit guess.
-  const box = new THREE.Box3();
-  if (triCount) for (const list of got.tris.values()) for (let i = 0; i < list.length; i += 3) box.expandByPoint(new THREE.Vector3(list[i], list[i + 1], list[i + 2]));
-  else for (const p of got.paths) for (const v of p.pts) box.expandByPoint(v);
-  const ext = box.getSize(new THREE.Vector3()), unit = unitOf(dxf, Math.max(ext.x, ext.y, ext.z)), k = unit.metres;
-  const base = { unit, solidsSkipped: got.solids, size: { width: ext.x * k, depth: ext.y * k, height: triCount ? ext.z * k : 0 } };
-  if (triCount) return { kind: '3d', ...base, build: () => build3d(got, k) };
-  return { kind: '2d', ...base, build: (height = 0.75) => build2d(got, k, height) };
+  if (triCount) {
+    const box = new THREE.Box3();
+    for (const list of got.tris.values()) for (let i = 0; i < list.length; i += 3) box.expandByPoint(new THREE.Vector3(list[i], list[i + 1], list[i + 2]));
+    const ext = box.getSize(new THREE.Vector3()), unit = unitOf(dxf, Math.max(ext.x, ext.y, ext.z)), k = unit.metres;
+    return { kind: '3d', unit, solidsSkipped: got.solids, size: { width: ext.x * k, depth: ext.y * k, height: ext.z * k },
+      views: [], top: 0, heightFrom: () => null, assembled: () => null, build: () => build3d(got, k) };
+  }
+  const views = splitViews(got.paths, got.texts), top = guessTop(views);
+  const tsize = views[top].box.getSize(new THREE.Vector2()), unit = unitOf(dxf, Math.max(tsize.x, tsize.y)), k = unit.metres;
+  return {
+    kind: '2d', unit, solidsSkipped: got.solids, size: { width: tsize.x * k, depth: tsize.y * k, height: 0 },
+    views: views.map(v => ({ label: v.label, size: { width: v.box.max.x * k - v.box.min.x * k, depth: v.box.max.y * k - v.box.min.y * k },
+      thumb: () => viewThumb(v) })),
+    top,
+    heightFrom: t => { const r = roles(views, t), h = Math.max(...[r.front, r.side].filter(Boolean).map(v => v!.box.max.y - v!.box.min.y)); return h > 0 ? h * k : null; },
+    assembled: t => assemble(views, t, k),
+    build: (height = 0.75, t = top) => build2d(views[t].paths, k, height),
+  };
 }
 
 function build3d(got: Collected, k: number): THREE.Group {
@@ -396,7 +432,7 @@ function build3d(got: Collected, k: number): THREE.Group {
 }
 
 // 2D: closed shapes (and chains of lines/arcs that close) → outlines; the outermost ones are raised.
-function loops(paths: Collected['paths'], tol: number): THREE.Vector2[][] {
+function loops(paths: Path2D[], tol: number): THREE.Vector2[][] {
   const out: THREE.Vector2[][] = [], open: THREE.Vector2[][] = [];
   for (const p of paths) {
     const pts = p.pts.map(v => new THREE.Vector2(v.x, v.y));
@@ -441,7 +477,7 @@ function hull(pts: THREE.Vector2[]): THREE.Vector2[] {
   return [...lo.slice(0, -1), ...hi.slice(0, -1)];
 }
 /** The outlines that are not inside another one: the piece's footprint (several for e.g. a desk with a return). */
-export function footprints(paths: Collected['paths'], tol: number): THREE.Vector2[][] {
+export function footprints(paths: Path2D[], tol: number): THREE.Vector2[][] {
   const all = loops(paths, tol).filter(l => area(l) > tol * tol).sort((a, b) => area(b) - area(a));
   const outer: THREE.Vector2[][] = [];
   for (const l of all) if (!outer.some(o => inside(l[0], o))) outer.push(l);
@@ -450,10 +486,10 @@ export function footprints(paths: Collected['paths'], tol: number): THREE.Vector
   return pts.length > 2 ? [hull(pts)] : [];
 }
 
-function build2d(got: Collected, k: number, height: number): THREE.Group {
-  const all = got.paths.flatMap(p => p.pts), box = new THREE.Box3().setFromPoints(all), size = box.getSize(new THREE.Vector3());
+function build2d(paths: Path2D[], k: number, height: number): THREE.Group {
+  const all = paths.flatMap(p => p.pts), box = new THREE.Box3().setFromPoints(all), size = box.getSize(new THREE.Vector3());
   const tol = Math.max(size.x, size.y) * 1e-3;
-  const outs = footprints(got.paths, tol);
+  const outs = footprints(paths, tol);
   if (!outs.length) throw new Error('This drawing has no outline to make a piece of furniture from.');
   const W = Math.max(size.x, 1e-9), D = Math.max(size.y, 1e-9);
   // The drawing printed on top (and bottom) of the raised outline.
@@ -464,7 +500,7 @@ function build2d(got: Collected, k: number, height: number): THREE.Group {
     const x = c.getContext('2d')!;
     x.fillStyle = '#ece8e1'; x.fillRect(0, 0, cw, ch);
     x.strokeStyle = '#3a3a3a'; x.lineWidth = Math.max(1.5, px / 350); x.lineJoin = 'round';
-    for (const p of got.paths) {
+    for (const p of paths) {
       x.beginPath();
       p.pts.forEach((v, i) => { const X = (v.x - box.min.x) / W * cw, Y = (box.max.y - v.y) / D * ch; if (i) x.lineTo(X, Y); else x.moveTo(X, Y); });
       if (p.closed) x.closePath();
@@ -485,6 +521,119 @@ function build2d(got: Collected, k: number, height: number): THREE.Group {
     group.add(new THREE.Mesh(g, [topMat, sideMat]));
   }
   return group;
+}
+
+// ---------- 2D drawings with several views (top, front, side) on one sheet ----------
+interface View { paths: Path2D[]; box: THREE.Box2; label: string }
+const boxOf = (p: Path2D) => new THREE.Box2().setFromPoints(p.pts.map(v => new THREE.Vector2(v.x, v.y)));
+const gapBetween = (a: THREE.Box2, b: THREE.Box2) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.y - b.max.y, b.min.y - a.max.y));
+const VIEW_WORDS = /view|elevation|plan|section|front|side|top|end/i;
+
+/** Groups of linework that stand apart on the sheet: the views. Each takes the nearest title. */
+export function splitViews(paths: Path2D[], texts: Collected['texts'] = []): View[] {
+  const boxes = paths.map(boxOf), sheet = new THREE.Box2();
+  for (const b of boxes) sheet.union(b);
+  const ext = Math.max(...sheet.getSize(new THREE.Vector2()).toArray(), 1e-9), gap = ext * 0.04;
+  const parent = paths.map((_, i) => i), find = (i: number): number => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  for (let i = 0; i < paths.length; i++) for (let j = i + 1; j < paths.length; j++)
+    if (find(i) !== find(j) && gapBetween(boxes[i], boxes[j]) <= gap) parent[find(i)] = find(j);
+  const groups = new Map<number, View>();
+  paths.forEach((p, i) => {
+    const g = groups.get(find(i)) ?? { paths: [], box: new THREE.Box2(), label: '' };
+    g.paths.push(p); g.box.union(boxes[i]); groups.set(find(i), g);
+  });
+  // Stray marks (a north arrow, a stamp) are not views.
+  let views = [...groups.values()].filter(v => Math.max(...v.box.getSize(new THREE.Vector2()).toArray()) >= ext * 0.08);
+  if (!views.length) views = [...groups.values()];
+  views.sort((a, b) => b.box.max.y - a.box.max.y || a.box.min.x - b.box.min.x);
+  // Titles: each view takes the nearest one that names a view.
+  for (const t of texts.filter(t => VIEW_WORDS.test(t.text))) {
+    const at = new THREE.Box2(new THREE.Vector2(t.at.x, t.at.y), new THREE.Vector2(t.at.x, t.at.y));
+    let best: View | null = null, bd = ext * 0.25;
+    for (const v of views) { const d = gapBetween(v.box, at); if (d < bd) { bd = d; best = v; } }
+    if (best && !best.label) best.label = t.text;
+  }
+  return views;
+}
+/** The top view: the one titled so, else the highest on the sheet (top views are drawn above the front view). */
+export function guessTop(views: View[]): number {
+  const named = views.findIndex(v => /\b(top|plan)\b/i.test(v.label));
+  return named >= 0 ? named : 0;
+}
+const near = (a: number, b: number) => Math.abs(a - b) <= 0.06 * Math.max(a, b);
+/** Which other views are the front (as wide as the top view) and the side (as wide as it is deep). */
+function roles(views: View[], t: number): { front?: View; side?: View } {
+  const T = views[t].box.getSize(new THREE.Vector2()), others = views.filter((_, i) => i !== t);
+  const w = (v: View) => v.box.max.x - v.box.min.x;
+  const front = others.find(v => /front/i.test(v.label)) ?? others.find(v => near(w(v), T.x) && !/side|end/i.test(v.label));
+  const side = others.find(v => v !== front && /side|end|left|right/i.test(v.label)) ?? others.find(v => v !== front && near(w(v), T.y));
+  return { front, side };
+}
+type Rect = { x0: number; x1: number; y0: number; y1: number };
+function rects(paths: Path2D[], tol: number): Rect[] {
+  const out: Rect[] = [];
+  for (const l of loops(paths, tol)) {
+    const pts = l.filter((p, i) => { const a = l[(i + l.length - 1) % l.length], b = l[(i + 1) % l.length];
+      return Math.abs((p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x)) > tol * tol; });   // drop points on a straight edge
+    if (pts.length !== 4) continue;
+    if (!pts.every((p, i) => { const q = pts[(i + 1) % 4]; return Math.abs(p.x - q.x) <= tol || Math.abs(p.y - q.y) <= tol; })) continue;
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    out.push({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
+  }
+  return out;
+}
+/** The piece from its front and side views: every rectangle of the front view (across × up) meets the
+ * rectangles of the side view (deep × up) at the same height; where both show a part, that part is a box
+ * (a top over its legs, each leg, a modesty panel). Kept where the top view has the piece. Rectangles
+ * only: a drawing with curves or slants is raised from its top view instead. */
+function assemble(views: View[], t: number, k: number): THREE.Group | null {
+  const { front, side } = roles(views, t);
+  if (!front || !side) return null;
+  const T = views[t].box, Tw = T.max.x - T.min.x, Td = T.max.y - T.min.y, tol = Math.max(Tw, Td) * 1e-3;
+  const fs = Tw / (front.box.max.x - front.box.min.x), ss = Td / (side.box.max.x - side.box.min.x);
+  const fr = rects(front.paths, tol).map(r => ({ x0: T.min.x + (r.x0 - front.box.min.x) * fs, x1: T.min.x + (r.x1 - front.box.min.x) * fs,
+    z0: (r.y0 - front.box.min.y) * fs, z1: (r.y1 - front.box.min.y) * fs }));
+  const sr = rects(side.paths, tol).map(r => ({ y0: T.min.y + (r.x0 - side.box.min.x) * ss, y1: T.min.y + (r.x1 - side.box.min.x) * ss,
+    z0: (r.y0 - side.box.min.y) * ss, z1: (r.y1 - side.box.min.y) * ss }));
+  const plan = footprints(views[t].paths, tol);
+  let boxes: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }[] = [];
+  for (const f of fr) for (const s of sr) {
+    const z0 = Math.max(f.z0, s.z0), z1 = Math.min(f.z1, s.z1);
+    if (z1 - z0 <= tol || f.x1 - f.x0 <= tol || s.y1 - s.y0 <= tol) continue;
+    const c = new THREE.Vector2((f.x0 + f.x1) / 2, (s.y0 + s.y1) / 2);
+    if (plan.length && !plan.some(o => inside(c, o))) continue;
+    boxes.push({ x0: f.x0, x1: f.x1, y0: s.y0, y1: s.y1, z0, z1 });
+  }
+  const within = (a: typeof boxes[0], b: typeof boxes[0]) => a !== b && a.x0 >= b.x0 - tol && a.x1 <= b.x1 + tol && a.y0 >= b.y0 - tol
+    && a.y1 <= b.y1 + tol && a.z0 >= b.z0 - tol && a.z1 <= b.z1 + tol;
+  boxes = boxes.filter((a, i) => !boxes.some((b, j) => within(a, b) && (!within(b, a) || j < i)));
+  if (boxes.length < 2) return null;
+  // The parts at the top (the worktop) in one finish, the rest (legs, panels) in another: two colourable parts.
+  const zTop = Math.max(...boxes.map(b => b.z1));
+  const topMat = new THREE.MeshStandardMaterial({ color: 0xd9d4cc, roughness: 0.7, name: 'top' });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x8f8a83, roughness: 0.6, name: 'frame' });
+  const group = new THREE.Group();
+  for (const b of boxes) {
+    const g = new THREE.BoxGeometry((b.x1 - b.x0) * k, (b.z1 - b.z0) * k, (b.y1 - b.y0) * k);
+    g.translate((b.x0 + b.x1) / 2 * k, (b.z0 + b.z1) / 2 * k, -(b.y0 + b.y1) / 2 * k);
+    group.add(new THREE.Mesh(g, b.z1 >= zTop - tol ? topMat : frameMat));
+  }
+  return group;
+}
+function viewThumb(v: View): string | null {
+  if (typeof document === 'undefined') return null;
+  const S = 120, size = v.box.getSize(new THREE.Vector2()), sc = (S - 12) / Math.max(size.x, size.y, 1e-9);
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);
+  x.strokeStyle = '#333'; x.lineWidth = 1.2;
+  const ox = (S - size.x * sc) / 2, oy = (S - size.y * sc) / 2;
+  for (const p of v.paths) {
+    x.beginPath();
+    p.pts.forEach((q, i) => { const X = ox + (q.x - v.box.min.x) * sc, Y = S - oy - (q.y - v.box.min.y) * sc; if (i) x.lineTo(X, Y); else x.moveTo(X, Y); });
+    if (p.closed) x.closePath();
+    x.stroke();
+  }
+  return c.toDataURL('image/png');
 }
 
 /** The model as a GLB file for the custom model import. */

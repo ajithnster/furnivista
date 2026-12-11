@@ -177,7 +177,11 @@ Files: `/var/www/officein/` (`m/`, `quote/`, `models3d/`, `products.json` copied
 handlers for POLYLINE meshes, MESH and thickness); a DWG is first converted to DXF by the API
 (`POST /officein/api/cad-convert`, LibreDWG's `dwg2dxf` run on the server, `PUBLIC_CAD_CONVERT_ENDPOINT`).
 3D drawings (3D faces, meshes, shapes with a thickness, blocks) keep their shape and colours; a 2D top
-view has its outline raised to a height the user types, with the drawing printed on top. Either way the
+view has its outline raised to a height the user types, with the drawing printed on top. A sheet with several views (top, front,
+side, as manufacturers draw them) is split into its views (dimension and notes layers left out); the
+user picks the top view (guessed from the titles, else the highest view), and the piece is rebuilt from
+the front and side views where both show rectangles (worktop, legs, panels: `assemble`), or the top view
+is raised to the height the elevations show. Either way the
 result is a GLB that goes through the normal custom-model import (preview, real width, type). AutoCAD 3D
 solids (ACIS) can't be read: the user is told to run CONVTOMESH. LibreDWG is GPL and runs as a separate
 program on the server (built from source: Ubuntu 24.04 has no package). Tests: `tests/test_cad_convert.py`,

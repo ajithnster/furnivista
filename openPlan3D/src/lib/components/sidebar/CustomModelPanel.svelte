@@ -24,6 +24,15 @@
   // at once; a 2D drawing (top view) first asks for the height its outline is raised to.
   let cad2d = $state.raw<{ model: import('$lib/services/cadFurniture').CadModel; base: string; note: string } | null>(null);
   let cadHeight = $state(75), cadNote = $state('');
+  // A sheet with several views: which is the top view, and build from the front/side views or raise the top view.
+  let cadTop = $state(0), cadThumbs = $state.raw<(string | null)[]>([]), cadCanAssemble = $state(false);
+  let cadShape = $state<'views' | 'raised'>('raised'), cadHeightRead = $state(false);
+  function setCadTop(i: number) {
+    const m = cad2d?.model; if (!m) return;
+    cadTop = i;
+    const h = m.heightFrom(i); cadHeightRead = h !== null; cadHeight = h ? Math.round(h * 1000) / 10 : 75;
+    cadCanAssemble = !!m.assembled(i); cadShape = cadCanAssemble ? 'views' : 'raised';
+  }
   let AiDialog = $state.raw<typeof AiFurnitureDialog>();
   let aiFile = $state.raw<File | null>(null);
   let PhotoDialog = $state.raw<typeof PhotoFurnitureDialog>();
@@ -86,7 +95,8 @@
       if (model.solidsSkipped) notes.push(tr('cadModel.solidsSkipped', { count: model.solidsSkipped }));
       if (model.kind === '2d') {
         notes.unshift(tr('cadModel.flat'));
-        cad2d = { model, base, note: notes.join(' ') }; cadHeight = 75; busy = false; return;
+        cad2d = { model, base, note: notes.join(' ') }; cadThumbs = model.views.map(v => v.thumb()); setCadTop(model.top);
+        busy = false; return;
       }
       await fromCad(model.build(), base, notes.join(' '));
     } catch (e) {
@@ -94,9 +104,13 @@
     }
   }
   async function raiseCad() {
-    const c = cad2d; if (!c || !(cadHeight > 0)) return;
+    const c = cad2d; if (!c || (cadShape === 'raised' && !(cadHeight > 0))) return;
     busy = true; error = '';
-    try { await fromCad(c.model.build(cadHeight / 100), c.base, c.note); }
+    try {
+      const group = cadShape === 'views' ? c.model.assembled(cadTop) : c.model.build(cadHeight / 100, cadTop);
+      if (!group) throw new Error(get(t)('customModel.failed'));
+      await fromCad(group, c.base, c.note);
+    }
     catch (e) { error = e instanceof Error ? e.message : get(t)('customModel.failed'); busy = false; }
   }
   /** The drawing as a GLB, through the same checked import; its notes stay in the dialog. */
@@ -233,9 +247,31 @@
     {#if cad2d && !prepared && !busy}
       <form onsubmit={event => { event.preventDefault(); void raiseCad(); }} class="my-3 space-y-2">
         <p class="text-sm">{cad2d.note}</p>
-        <p class="text-xs text-gray-600">{$t('cadModel.footprint', { width: (cad2d.model.size.width * 100).toFixed(1), depth: (cad2d.model.size.depth * 100).toFixed(1) })}</p>
-        <label class="block text-sm">{$t('cadModel.height')}<input type="number" required min="1" max="1000" step="0.5" bind:value={cadHeight} class="block w-full rounded border p-2" /></label>
-        <p class="text-xs text-gray-500">{$t('cadModel.heightHelp')}</p>
+        {#if cad2d.model.views.length > 1}
+          <fieldset>
+            <legend class="mb-1 text-sm font-medium">{$t('cadModel.whichTop', { count: cad2d.model.views.length })}</legend>
+            <div class="flex flex-wrap gap-2">
+              {#each cad2d.model.views as view, i (i)}
+                <label class="w-28 cursor-pointer rounded border p-1 text-center text-xs {i === cadTop ? 'border-blue-600 ring-2 ring-blue-300' : 'border-gray-300'}">
+                  <input type="radio" name="cad-top" class="sr-only" checked={i === cadTop} onchange={() => setCadTop(i)} />
+                  {#if cadThumbs[i]}<img src={cadThumbs[i]} alt="" width="96" height="96" class="mx-auto" />{/if}
+                  <span class="block break-words">{view.label || $t('cadModel.view', { n: i + 1 })}</span>
+                </label>
+              {/each}
+            </div>
+          </fieldset>
+        {/if}
+        <p class="text-xs text-gray-600">{$t('cadModel.footprint', { width: (cad2d.model.views[cadTop].size.width * 100).toFixed(1), depth: (cad2d.model.views[cadTop].size.depth * 100).toFixed(1) })}</p>
+        {#if cadCanAssemble}
+          <fieldset class="space-y-1 text-sm">
+            <label class="flex items-start gap-2"><input type="radio" name="cad-shape" value="views" bind:group={cadShape} class="mt-1" />{$t('cadModel.shapeViews')}</label>
+            <label class="flex items-start gap-2"><input type="radio" name="cad-shape" value="raised" bind:group={cadShape} class="mt-1" />{$t('cadModel.shapeRaised')}</label>
+          </fieldset>
+        {/if}
+        {#if cadShape === 'raised'}
+          <label class="block text-sm">{$t('cadModel.height')}<input type="number" required min="1" max="1000" step="0.5" bind:value={cadHeight} class="block w-full rounded border p-2" /></label>
+          <p class="text-xs text-gray-500">{$t(cadHeightRead ? 'cadModel.heightRead' : 'cadModel.heightHelp')}</p>
+        {/if}
         <button class="rounded bg-blue-700 px-3 py-2 text-sm text-white">{$t('cadModel.continue')}</button>
       </form>
     {/if}

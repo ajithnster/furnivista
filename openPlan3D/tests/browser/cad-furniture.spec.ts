@@ -63,3 +63,31 @@ test('a 3D DXF table keeps its shape; a DWG goes through the server conversion',
   await expect(dialog.getByRole('alert')).toContainText('CONVTOMESH');
   expect(errors).toEqual([]);
 });
+
+test('a sheet with top, front and side views: the top view is chosen and the desk rebuilt from the views', async ({ page }, testInfo) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  const line = (a: number[], b: number[]) => `0\nLINE\n8\nOBJECT\n10\n${a[0]}\n20\n${a[1]}\n30\n0\n11\n${b[0]}\n21\n${b[1]}\n31\n0`;
+  const r = (x0: number, y0: number, x1: number, y1: number) => [line([x0, y0], [x1, y0]), line([x1, y0], [x1, y1]), line([x1, y1], [x0, y1]), line([x0, y1], [x0, y0])].join('\n');
+  const text = (x: number, y: number, t: string) => `0\nTEXT\n8\nNOTES\n10\n${x}\n20\n${y}\n30\n0\n40\n30\n1\n${t}`;
+  const sheet = dxf([r(0, 0, 1200, 600), r(60, 60, 110, 110), r(1090, 490, 1140, 540), text(0, 650, 'TOP VIEW'),
+    r(0, -325, 1200, -300), r(60, -1025, 110, -325), r(1090, -1025, 1140, -325), text(0, -250, 'FRONT ELEVATION'),
+    r(1500, 0, 2100, 25), r(1560, -700, 1610, 0), r(1990, -700, 2040, 0), text(1500, 90, 'SIDE ELEVATION')].join('\n'));
+  const panel = await open(page);
+  await panel.locator('input[type=file][accept*=".dxf"]').setInputFiles(file('Desk.dxf', sheet));
+  const dialog = page.getByRole('dialog', { name: 'Import GLB model', exact: true });
+  await expect(dialog.getByText('It has 3 views. Which one is the top view?')).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByRole('radio', { name: 'TOP VIEW', exact: true })).toBeChecked();
+  await expect(dialog.getByText('Footprint: 120.0 × 60.0 cm')).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: /Build it from the front and side views/ })).toBeChecked();
+  await testInfo.attach('views', { body: await dialog.screenshot(), contentType: 'image/png' });
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.locator('canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText('Width 120.0 × depth 60.0 × height 72.5 cm')).toBeVisible();
+  await testInfo.attach('desk', { body: await dialog.screenshot(), contentType: 'image/png' });
+  // Raising the top view instead: the height comes from the elevations.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await panel.locator('input[type=file][accept*=".dxf"]').setInputFiles(file('Desk.dxf', sheet));
+  await dialog.getByRole('radio', { name: /Raise the top view/ }).check();
+  await expect(dialog.getByLabel('Height (cm)')).toHaveValue('72.5');
+  expect(errors).toEqual([]);
+});
