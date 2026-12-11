@@ -43,6 +43,7 @@ export default defineConfig({
       ORIGIN: 'http://127.0.0.1:4188', PUBLIC_ENABLE_ANALYTICS: 'false',
       HANDOFF_UPLOADS_ENABLED: 'false', HANDOFF_BUCKET: '',
       BODY_SIZE_LIMIT: '2M',
+      PUBLIC_CAD_CONVERT_ENDPOINT: '/test-cad-convert',     // mocked in cad-furniture.spec.ts
     },
   },
 });

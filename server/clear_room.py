@@ -27,6 +27,11 @@
     GET  /quotes       list of saved quotes (newest first)  } nginx protects these with a password
     GET  /quotes/<n>   one saved quote                       }
 
+    POST /cad-convert  body: an AutoCAD DWG file (furniture for the plan editor's "My 3D models")
+                       200 → the same drawing as ASCII DXF (text/plain), converted by LibreDWG's dwg2dxf
+                       (DWG2DXF, a separate program on the server). The editor reads the DXF in the browser.
+                       Own limit: CAD_PER_IP_HOUR per visitor. 413 too large · 415 not a DWG · 422 not readable.
+
     /handoff…          phone → desktop room photo hand-off (QR code); see room_handoff.py.
 
 Standard library only (like the other services on this server). Photos sent for AI editing are
@@ -244,6 +249,46 @@ def gemini_edit(prompt: str, data: bytes, mime: str, w: int, h: int, extra: tupl
 
 quote_lock = threading.Lock()
 quote_hits: dict = {}
+DWG2DXF = os.environ.get("DWG2DXF", "dwg2dxf")
+CAD_PER_IP_HOUR = int(os.environ.get("CAD_PER_IP_HOUR", "30"))
+CAD_MAX_DXF = 40 * 1024 * 1024                     # converted drawing, bytes
+cad_hits: dict = {}
+
+
+def cad_slot(ip: str) -> bool:
+    now = time.time()
+    with quote_lock:
+        hits = [t for t in cad_hits.get(ip, []) if now - t < 3600]
+        if len(hits) >= CAD_PER_IP_HOUR:
+            cad_hits[ip] = hits
+            return False
+        cad_hits[ip] = hits + [now]
+        return True
+
+
+def is_dwg(data: bytes) -> bool:
+    """DWG files start with their version, AC1012 (R13) … AC1032 (2018+)."""
+    return len(data) > 128 and data[:4] == b"AC10" and data[4:6].isdigit()
+
+
+def dwg_to_dxf(data: bytes) -> bytes:
+    """The DWG as ASCII DXF. Raises ValueError (not readable) or TimeoutError."""
+    import subprocess, tempfile
+    with tempfile.TemporaryDirectory(prefix="cad-") as work:
+        src, out = os.path.join(work, "in.dwg"), os.path.join(work, "out.dxf")
+        with open(src, "wb") as f:
+            f.write(data)
+        try:
+            done = subprocess.run([DWG2DXF, "-y", "-o", out, src], capture_output=True, timeout=60, cwd=work)
+        except subprocess.TimeoutExpired as e:
+            raise TimeoutError from e
+        # dwg2dxf reports recoverable problems with a non-zero code but still writes the drawing.
+        if not os.path.exists(out) or os.path.getsize(out) < 64:
+            raise ValueError(done.stderr.decode(errors="replace")[-300:])
+        if os.path.getsize(out) > CAD_MAX_DXF:
+            raise OverflowError
+        with open(out, "rb") as f:
+            return f.read()
 
 
 def quote_slot(ip: str) -> bool:
@@ -470,6 +515,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(502, "Couldn't convert this plan. Please try another image.")
             return self.send(200, done.stdout, "application/json")
 
+    def cad_convert(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            return self.error(400, "No drawing received.")
+        if n > MAX_BYTES:
+            return self.error(413, "That drawing is too large (5 MB at most). Save just the piece of furniture as its own file.")
+        data = self.rfile.read(n)
+        if not is_dwg(data):
+            return self.error(415, "That is not an AutoCAD DWG file.")
+        if not cad_slot(self.headers.get("X-Real-IP") or self.client_address[0]):
+            return self.error(429, f"You can convert up to {CAD_PER_IP_HOUR} drawings per hour. Please try again later.")
+        try:
+            out = dwg_to_dxf(data)
+        except TimeoutError:
+            return self.error(502, "Converting the drawing took too long. Save it as DXF in AutoCAD and import that.")
+        except OverflowError:
+            return self.error(413, "That drawing is too large once converted. Save just the piece of furniture as its own file.")
+        except (ValueError, OSError) as e:
+            self.log_error("cad-convert failed: %s", e)
+            return self.error(422, "Couldn't read this DWG file. Save it as DXF in AutoCAD (Save As → DXF) and import that.")
+        self.send(200, out, "text/plain; charset=utf-8")
+
     def replace_furniture(self):
         """POST /replace-furniture  JSON {photo, chair, table?}: base64 JPEG/PNG/WebP images. The photo is
         the meeting room as photographed (with its furniture); 200 → the same photo with every chair (and
@@ -534,6 +601,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(quote).encode())
         if path == "/replace-furniture":
             return self.replace_furniture()
+        if path == "/cad-convert":
+            return self.cad_convert()
         if path == "/plan-import":
             prompt = None
         elif path == "/clear-room":

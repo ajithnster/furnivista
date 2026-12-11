@@ -15,7 +15,11 @@
   import type PhotoFurnitureDialog from './PhotoFurnitureDialog.svelte';
   import type AiFurnitureDialog from './AiFurnitureDialog.svelte';
 
-  let input: HTMLInputElement, photoInput: HTMLInputElement, aiInput: HTMLInputElement;
+  let input: HTMLInputElement, photoInput: HTMLInputElement, aiInput: HTMLInputElement, cadInput: HTMLInputElement;
+  // AutoCAD furniture (cadFurniture.ts): DXF, or DWG converted on the server. A 3D drawing becomes the GLB
+  // at once; a 2D drawing (top view) first asks for the height its outline is raised to.
+  let cad2d = $state.raw<{ model: import('$lib/services/cadFurniture').CadModel; base: string; note: string } | null>(null);
+  let cadHeight = $state(75), cadNote = $state('');
   let AiDialog = $state.raw<typeof AiFurnitureDialog>();
   let aiFile = $state.raw<File | null>(null);
   let PhotoDialog = $state.raw<typeof PhotoFurnitureDialog>();
@@ -33,6 +37,7 @@
   function close() {
     generation++; controller?.abort(); controller = undefined;
     prepared?.dispose(); prepared = null; photoFile = null; aiFile = null; open = false; busy = false; saving = false; error = '';
+    cad2d = null; cadNote = '';
   }
   onDestroy(currentProject.subscribe(project => {
     if (project?.id !== projectId) { close(); removal = null; status = ''; projectId = project?.id; }
@@ -62,6 +67,40 @@
     aiFile = null;
     nextMeta = { attribution: get(t)('aiModel.attribution'), sourceUrl: AI_SPACE_URL };
     await load(model);
+  }
+  async function chooseCad(event: Event) {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0]; cadInput.value = '';
+    if (!file || !$currentProject) return;
+    close(); status = ''; open = true; busy = true;
+    const request = generation, lifetime = new AbortController(); controller = lifetime;
+    try {
+      const cad = await import('$lib/services/cadFurniture');
+      const text = await cad.cadFileText(file, lifetime.signal);
+      if (request !== generation) return;
+      const model = cad.dxfToModel(text), base = file.name.replace(/\.(dxf|dwg)$/i, '');
+      const tr = get(t), notes = [tr(model.unit.guessed ? 'cadModel.unitsGuessed' : 'cadModel.units', { unit: model.unit.name })];
+      if (model.solidsSkipped) notes.push(tr('cadModel.solidsSkipped', { count: model.solidsSkipped }));
+      if (model.kind === '2d') {
+        notes.unshift(tr('cadModel.flat'));
+        cad2d = { model, base, note: notes.join(' ') }; cadHeight = 75; busy = false; return;
+      }
+      await fromCad(model.build(), base, notes.join(' '));
+    } catch (e) {
+      if (request === generation) { error = e instanceof Error ? e.message : get(t)('customModel.failed'); busy = false; }
+    }
+  }
+  async function raiseCad() {
+    const c = cad2d; if (!c || !(cadHeight > 0)) return;
+    busy = true; error = '';
+    try { await fromCad(c.model.build(cadHeight / 100), c.base, c.note); }
+    catch (e) { error = e instanceof Error ? e.message : get(t)('customModel.failed'); busy = false; }
+  }
+  /** The drawing as a GLB, through the same checked import; its notes stay in the dialog. */
+  async function fromCad(group: import('three').Group, base: string, note: string) {
+    const { modelToGLB } = await import('$lib/services/cadFurniture');
+    const glb = await modelToGLB(group, base);
+    const loading = load(glb); cadNote = note;
+    await loading;
   }
   /** A photo cut-out becomes an ordinary GLB and follows the same checked import path. */
   async function fromPhoto(model: File) {
@@ -148,11 +187,14 @@
   <h3 class="text-sm font-semibold">{$t('customModel.heading')}</h3>
   <input bind:this={input} type="file" accept=".glb,model/gltf-binary" class="hidden" onchange={choose} />
   <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); input.click(); }} disabled={!$currentProject}>{$t('customModel.import')}</button>
+  <input bind:this={cadInput} type="file" accept=".dxf,.dwg" class="hidden" onchange={chooseCad} />
+  <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); cadInput.click(); }} disabled={!$currentProject}>{$t('cadModel.open')}</button>
   <input bind:this={photoInput} type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onchange={choosePhoto} />
   <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); photoInput.click(); }} disabled={!$currentProject}>{$t('photoModel.open')}</button>
   <input bind:this={aiInput} type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onchange={chooseAi} />
   <button class="rounded border border-violet-600 px-3 py-1.5 text-sm text-violet-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); aiInput.click(); }} disabled={!$currentProject}>✨ {$t('aiModel.open')}</button>
   <p class="text-xs text-gray-500">{$t('customModel.help')}</p>
+  <p class="text-xs text-gray-500">{$t('cadModel.help')}</p>
   <p class="text-xs text-gray-500">{$t('aiModel.help')}</p>
   <p class="text-xs text-gray-500">{$t('photoModel.help')}</p>
   {#each $currentProject?.customModels ?? [] as model (model.id)}
@@ -178,6 +220,16 @@
   <dialog use:modalDialog oncancel={event => { event.preventDefault(); close(); }} class="m-auto max-h-[90vh] w-[min(32rem,94vw)] overflow-y-auto rounded-xl p-5 shadow-xl backdrop:bg-black/40" aria-labelledby="custom-model-title">
     <h2 id="custom-model-title" class="text-lg font-semibold">{$t('customModel.import')}</h2>
     {#if busy}<p role="status" class="my-4">{$t('customModel.loading')}</p>{/if}
+    {#if cad2d && !prepared && !busy}
+      <form onsubmit={event => { event.preventDefault(); void raiseCad(); }} class="my-3 space-y-2">
+        <p class="text-sm">{cad2d.note}</p>
+        <p class="text-xs text-gray-600">{$t('cadModel.footprint', { width: (cad2d.model.size.width * 100).toFixed(1), depth: (cad2d.model.size.depth * 100).toFixed(1) })}</p>
+        <label class="block text-sm">{$t('cadModel.height')}<input type="number" required min="1" max="1000" step="0.5" bind:value={cadHeight} class="block w-full rounded border p-2" /></label>
+        <p class="text-xs text-gray-500">{$t('cadModel.heightHelp')}</p>
+        <button class="rounded bg-blue-700 px-3 py-2 text-sm text-white">{$t('cadModel.continue')}</button>
+      </form>
+    {/if}
+    {#if prepared && cadNote}<p class="my-2 text-xs text-gray-700">{cadNote}</p>{/if}
     {#if prepared}
       {#if Preview}<Preview model={prepared} />{/if}
       <p class="my-2 text-xs text-gray-600">{$t('customModel.dimensions', { width: (prepared.dimensions.width * 100 * scale).toFixed(1), depth: (prepared.dimensions.depth * 100 * scale).toFixed(1), height: (prepared.dimensions.height * 100 * scale).toFixed(1) })}</p>

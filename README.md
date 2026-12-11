@@ -172,6 +172,16 @@ Its **Workplace plan** editor is its own openPlan3D: `server/openplan3d-office.s
 `src/lib/utils/houseTemplates.ts`, empty for now, so the template buttons are hidden; /showroomin keeps
 the home templates). Plans are saved per browser and the two editors share that library (same site).
 Files: `/var/www/officein/` (`m/`, `quote/`, `models3d/`, `products.json` copied from /showroomin).
+**Furniture from AutoCAD (DXF / DWG)**: the editor's *My 3D models* → **Import DXF / DWG drawing**
+(openPlan3D `src/lib/services/cadFurniture.ts`). A DXF is read in the browser (dxf-parser, plus our own
+handlers for POLYLINE meshes, MESH and thickness); a DWG is first converted to DXF by the API
+(`POST /officein/api/cad-convert`, LibreDWG's `dwg2dxf` run on the server, `PUBLIC_CAD_CONVERT_ENDPOINT`).
+3D drawings (3D faces, meshes, shapes with a thickness, blocks) keep their shape and colours; a 2D top
+view has its outline raised to a height the user types, with the drawing printed on top. Either way the
+result is a GLB that goes through the normal custom-model import (preview, real width, type). AutoCAD 3D
+solids (ACIS) can't be read: the user is told to run CONVTOMESH. LibreDWG is GPL and runs as a separate
+program on the server (built from source: Ubuntu 24.04 has no package). Tests: `tests/test_cad_convert.py`,
+openPlan3D `tests/cad-furniture.test.ts` and `tests/browser/cad-furniture.spec.ts`.
 Update the page: rebuild it and copy `out/assets/demo.html` to `/var/www/officein/index.html`.
 
 The page is built per site (`SITES` in `pipeline/demo.py`, chosen with `SHOWROOM_SITE`, default

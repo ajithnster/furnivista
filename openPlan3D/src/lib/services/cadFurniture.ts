@@ -1,0 +1,509 @@
+/** Furniture from AutoCAD drawings (DXF, and DWG converted to DXF on the server) for "My 3D models".
+ *
+ * The drawing becomes a GLB and goes through the same checked import as any GLB file:
+ * - 3D drawings: 3DFACE, MESH, polyface and polygon meshes, and 2D shapes with a thickness (lines,
+ *   arcs, circles and polylines raised into walls, the classic AutoCAD 3D) become the model, one
+ *   material per drawing colour.
+ * - 2D drawings (a top-view symbol, the most common furniture block): the outline is raised to a
+ *   height the user gives, with the drawing itself printed on top.
+ * AutoCAD 3D solids (3DSOLID, REGION, SURFACE…) are stored as ACIS data that can't be read here; a
+ * drawing with only those is refused with what to do in AutoCAD (CONVTOMESH).
+ * Blocks (INSERT, with arrays), layer colours, ByBlock colours and off/frozen layers are followed;
+ * paper space, text, dimensions and hatches are ignored. Units: $INSUNITS, else a guess from the size. */
+import * as THREE from 'three';
+import DxfParser from 'dxf-parser';
+import { env } from '$env/dynamic/public';
+
+type P3 = { x: number; y: number; z?: number };
+type Any = any;                           // dxf-parser's entity shapes, plus our own handlers'
+
+export const CAD_MAX_BYTES = 30 * 1024 * 1024;
+export const cadConvertEndpoint = (): string => env.PUBLIC_CAD_CONVERT_ENDPOINT ?? '';
+
+// ---------- parser additions ----------
+interface Scanner { next(): { code: number; value: any }; isEOF(): boolean; lastReadGroup: { code: number; value: any } }
+function common(e: Any, code: number, value: any) {
+  if (code === 8) e.layer = value;
+  else if (code === 62) e.colorIndex = value;
+  else if (code === 420) e.trueColor = value;
+  else if (code === 67) e.inPaperSpace = value !== 0;
+  else if (code === 39) e.thickness = value;
+}
+/** POLYLINE with its mesh sizes (dxf-parser drops 71/72, needed for polygon meshes) and vertex flags. */
+class PolylineHandler {
+  ForEntityName = 'POLYLINE' as any;
+  parseEntity(scanner: Scanner, curr: { code: number; value: any }) {
+    const e: Any = { type: 'POLYLINE', flags: 0, m: 0, n: 0, elevation: 0, vertices: [] as Any[], extrusion: { x: 0, y: 0, z: 1 } };
+    curr = scanner.next();
+    while (!scanner.isEOF() && curr.code !== 0) {
+      if (curr.code === 70) e.flags = curr.value; else if (curr.code === 71) e.m = curr.value; else if (curr.code === 72) e.n = curr.value;
+      else if (curr.code === 30) e.elevation = curr.value;
+      else if (curr.code === 210) e.extrusion.x = curr.value; else if (curr.code === 220) e.extrusion.y = curr.value; else if (curr.code === 230) e.extrusion.z = curr.value;
+      else common(e, curr.code, curr.value);
+      curr = scanner.next();
+    }
+    while (!scanner.isEOF() && curr.code === 0 && curr.value === 'VERTEX') {
+      const v: Any = { x: 0, y: 0, z: 0, bulge: 0, flags: 0, faces: [0, 0, 0, 0] };
+      curr = scanner.next();
+      while (!scanner.isEOF() && curr.code !== 0) {
+        if (curr.code === 10) v.x = curr.value; else if (curr.code === 20) v.y = curr.value; else if (curr.code === 30) v.z = curr.value;
+        else if (curr.code === 42) v.bulge = curr.value; else if (curr.code === 70) v.flags = curr.value;
+        else if (curr.code >= 71 && curr.code <= 74) v.faces[curr.code - 71] = curr.value;
+        else if (curr.code === 62) v.colorIndex = curr.value;
+        curr = scanner.next();
+      }
+      e.vertices.push(v);
+    }
+    if (curr.code === 0 && curr.value === 'SEQEND') { curr = scanner.next(); while (!scanner.isEOF() && curr.code !== 0) curr = scanner.next(); }
+    return e;
+  }
+}
+/** MESH (AutoCAD 2010+ subdivision mesh, also what CONVTOMESH makes of solids): vertices and faces. */
+class MeshHandler {
+  ForEntityName = 'MESH' as any;
+  parseEntity(scanner: Scanner, curr: { code: number; value: any }) {
+    const e: Any = { type: 'MESH', vertices: [] as P3[], faces: [] as number[][] };
+    let mode = '', left = 0, face: number[] | null = null, faceLeft = 0;
+    curr = scanner.next();
+    while (!scanner.isEOF() && curr.code !== 0) {
+      const { code, value } = curr;
+      if (code === 92) { mode = 'v'; left = value; }
+      else if (code === 93) { mode = 'f'; left = value; }
+      else if (code === 94 || code === 95) { mode = ''; left = 0; }
+      else if (mode === 'v' && code === 10) e.vertices.push({ x: value, y: 0, z: 0 });
+      else if (mode === 'v' && code === 20 && e.vertices.length) e.vertices.at(-1).y = value;
+      else if (mode === 'v' && code === 30 && e.vertices.length) e.vertices.at(-1).z = value;
+      else if (mode === 'f' && code === 90 && left > 0) {
+        left--;
+        if (!face) { faceLeft = value; face = []; } else { face.push(value); faceLeft--; }
+        if (face && faceLeft === 0) { e.faces.push(face); face = null; }
+      } else common(e, code, value);
+      curr = scanner.next();
+    }
+    return e;
+  }
+}
+/** LINE, CIRCLE, ARC, SOLID and TRACE with their thickness (code 39), which dxf-parser drops: the
+ * classic AutoCAD 3D (a circle with a thickness is a cylinder, a solid with one a prism). */
+const simple = (name: string) => class {
+  ForEntityName = name as any;
+  parseEntity(scanner: Scanner, curr: { code: number; value: any }) {
+    const e: Any = { type: name, pts: [] as P3[], thickness: 0 };
+    const pt = (i: number) => (e.pts[i] ??= { x: 0, y: 0, z: 0 });
+    curr = scanner.next();
+    while (!scanner.isEOF() && curr.code !== 0) {
+      const { code, value } = curr;
+      if (code >= 10 && code <= 13) pt(code - 10).x = value;
+      else if (code >= 20 && code <= 23) pt(code - 20).y = value;
+      else if (code >= 30 && code <= 33) pt(code - 30).z = value;
+      else if (code === 38) e.elevation = value;        // some writers give one elevation instead of point Zs
+      else if (code === 40) e.radius = value;
+      else if (code === 50) e.startAngle = value * Math.PI / 180;
+      else if (code === 51) e.endAngle = value * Math.PI / 180;
+      else if (code === 210) (e.extrusionDirection ??= { x: 0, y: 0, z: 1 }).x = value;
+      else if (code === 220) (e.extrusionDirection ??= { x: 0, y: 0, z: 1 }).y = value;
+      else if (code === 230) (e.extrusionDirection ??= { x: 0, y: 0, z: 1 }).z = value;
+      else common(e, code, value);
+      curr = scanner.next();
+    }
+    if (e.elevation) for (const p of e.pts) if (!p.z) p.z = e.elevation;
+    if (name === 'LINE') e.vertices = e.pts;
+    else if (name === 'CIRCLE' || name === 'ARC') e.center = e.pts[0] ?? { x: 0, y: 0, z: 0 };
+    else e.points = e.pts;
+    return e;
+  }
+};
+/** Entities with geometry that can't be read here: skipped, but counted for the message. */
+const SOLID_TYPES = ['3DSOLID', 'REGION', 'BODY', 'SURFACE', 'EXTRUDEDSURFACE', 'LOFTEDSURFACE', 'REVOLVEDSURFACE',
+  'SWEPTSURFACE', 'PLANESURFACE', 'NURBSURFACE'];
+const skipper = (name: string) => class {
+  ForEntityName = name as any;
+  parseEntity(scanner: Scanner, curr: { code: number; value: any }) {
+    const e: Any = { type: name };
+    curr = scanner.next();
+    while (!scanner.isEOF() && curr.code !== 0) { common(e, curr.code, curr.value); curr = scanner.next(); }
+    return e;
+  }
+};
+
+// ---------- colours ----------
+const ACI_BASE: Record<number, number> = { 1: 0xff0000, 2: 0xffff00, 3: 0x00ff00, 4: 0x00ffff, 5: 0x0000ff, 6: 0xff00ff, 7: 0xffffff,
+  8: 0x808080, 9: 0xc0c0c0 };
+/** AutoCAD colour index → RGB (the 10–249 wheel: 24 hues × 5 shades, light and dark variants). */
+function aci(i: number): number {
+  i = Math.abs(i);
+  if (ACI_BASE[i] !== undefined) return ACI_BASE[i];
+  if (i >= 250 && i <= 255) { const g = Math.round(51 + (i - 250) * 40.8); return (g << 16) | (g << 8) | g; }
+  if (i < 10 || i > 249) return 0xffffff;
+  const hue = Math.floor((i - 10) / 10) * 15, k = (i - 10) % 10, shade = [1, 1, 0.8, 0.8, 0.6, 0.6, 0.5, 0.5, 0.3, 0.3][Math.floor(k / 2) * 2] ?? 1;
+  const c = new THREE.Color().setHSL(hue / 360, 1, k % 2 ? 0.75 : 0.5).multiplyScalar(shade);
+  return c.getHex();
+}
+/** White/black (ACI 7) and near-black lines read as "no colour": a light neutral finish instead. */
+function finish(rgb: number): number {
+  const r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+  if ((r > 235 && g > 235 && b > 235) || r + g + b < 60) return 0xd9d4cc;
+  return rgb;
+}
+
+// ---------- walking the drawing ----------
+const UNIT_M: Record<number, [number, string]> = { 1: [0.0254, 'inches'], 2: [0.3048, 'feet'], 4: [0.001, 'millimetres'],
+  5: [0.01, 'centimetres'], 6: [1, 'metres'], 10: [0.9144, 'yards'], 14: [0.1, 'decimetres'] };
+const ARC_SEG = 48;
+
+interface Collected {
+  tris: Map<number, number[]>;          // colour → flat xyz (drawing units)
+  paths: { pts: THREE.Vector3[]; closed: boolean }[];
+  solids: number;
+}
+
+function ocs(ext: P3 | undefined): THREE.Matrix4 {
+  // AutoCAD's arbitrary axis algorithm, for 2D entities drawn in their own plane.
+  const n = new THREE.Vector3(ext?.x ?? 0, ext?.y ?? 0, ext?.z ?? 1);
+  if (n.lengthSq() < 1e-12 || (Math.abs(n.x) < 1e-9 && Math.abs(n.y) < 1e-9 && n.z > 0)) return new THREE.Matrix4();
+  n.normalize();
+  const ax = (Math.abs(n.x) < 1 / 64 && Math.abs(n.y) < 1 / 64 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1)).cross(n).normalize();
+  const ay = n.clone().cross(ax).normalize();
+  return new THREE.Matrix4().makeBasis(ax, ay, n);
+}
+function bulgePoints(a: P3, b: P3, bulge: number): P3[] {
+  if (!bulge) return [];
+  const ang = 4 * Math.atan(bulge), dx = b.x - a.x, dy = b.y - a.y, chord = Math.hypot(dx, dy);
+  if (chord < 1e-12) return [];
+  const r = chord / (2 * Math.sin(ang / 2)), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  const h = r * Math.cos(ang / 2), cx = mx - h * dy / chord, cy = my + h * dx / chord;
+  const a0 = Math.atan2(a.y - cy, a.x - cx), steps = Math.max(2, Math.ceil(Math.abs(ang) / (2 * Math.PI) * ARC_SEG));
+  const rr = Math.hypot(a.x - cx, a.y - cy), out: P3[] = [];
+  for (let i = 1; i < steps; i++) { const t = a0 + ang * i / steps; out.push({ x: cx + rr * Math.cos(t), y: cy + rr * Math.sin(t) }); }
+  return out;
+}
+function arcPoints(c: P3, r: number, a0: number, a1: number): P3[] {
+  while (a1 <= a0) a1 += 2 * Math.PI;
+  const steps = Math.max(2, Math.ceil((a1 - a0) / (2 * Math.PI) * ARC_SEG)), out: P3[] = [];
+  for (let i = 0; i <= steps; i++) { const t = a0 + (a1 - a0) * i / steps; out.push({ x: c.x + r * Math.cos(t), y: c.y + r * Math.sin(t), z: c.z ?? 0 }); }
+  return out;
+}
+function polyPoints(vs: Any[], closed: boolean, z = 0): P3[] {
+  const out: P3[] = [];
+  vs.forEach((v, i) => {
+    out.push({ x: v.x, y: v.y, z: v.z ?? z });
+    const nx = vs[i + 1] ?? (closed ? vs[0] : null);
+    if (nx && v.bulge) out.push(...bulgePoints(v, nx, v.bulge).map(p => ({ ...p, z: v.z ?? z })));
+  });
+  return out;
+}
+
+function collect(dxf: Any): Collected {
+  const layers: Record<string, Any> = dxf.tables?.layer?.layers ?? {};
+  const blocks: Record<string, Any> = dxf.blocks ?? {};
+  const out: Collected = { tris: new Map(), paths: [], solids: 0 };
+  const tri = (colour: number, m: THREE.Matrix4, ...ps: P3[]) => {
+    const list = out.tris.get(colour) ?? []; out.tris.set(colour, list);
+    const v = ps.map(p => new THREE.Vector3(p.x, p.y, p.z ?? 0).applyMatrix4(m));
+    if (v[0].distanceToSquared(v[1]) < 1e-18 || v[1].distanceToSquared(v[2]) < 1e-18 || v[0].distanceToSquared(v[2]) < 1e-18) return;
+    for (const p of v) list.push(p.x, p.y, p.z);
+  };
+  const quad = (colour: number, m: THREE.Matrix4, a: P3, b: P3, c: P3, d: P3) => { tri(colour, m, a, b, c); tri(colour, m, a, c, d); };
+  /** A path in the entity's plane: a 2D line in the drawing, or walls if it has a thickness. */
+  const path = (pts: P3[], closed: boolean, e: Any, colour: number, m: THREE.Matrix4) => {
+    if (pts.length < 2) return;
+    const t = e.thickness ?? 0;
+    if (Math.abs(t) > 1e-9) {
+      const ring = closed ? [...pts, pts[0]] : pts;
+      for (let i = 0; i + 1 < ring.length; i++) {
+        const a = ring[i], b = ring[i + 1], z0 = a.z ?? 0, z1 = b.z ?? 0;
+        quad(colour, m, { ...a, z: z0 }, { ...b, z: z1 }, { ...b, z: z1 + t }, { ...a, z: z0 + t });
+      }
+      return;
+    }
+    out.paths.push({ pts: pts.map(p => new THREE.Vector3(p.x, p.y, p.z ?? 0).applyMatrix4(m)), closed });
+  };
+
+  const walk = (entities: Any[], m: THREE.Matrix4, byBlock: number, depth: number) => {
+    for (const e of entities ?? []) {
+      if (e.inPaperSpace) continue;
+      const layer = layers[e.layer];
+      if (layer && (layer.frozen || layer.visible === false)) continue;
+      const ci = e.colorIndex;
+      const colour = e.trueColor !== undefined ? e.trueColor
+        : ci === 0 ? byBlock
+        : ci === undefined || ci === 256 ? (layer?.color ?? (layer?.colorIndex !== undefined ? aci(layer.colorIndex) : 0xffffff))
+        : aci(ci);
+      const ext = e.extrusionDirection ?? e.extrusion ?? (e.extrusionDirectionZ !== undefined
+        ? { x: e.extrusionDirectionX ?? 0, y: e.extrusionDirectionY ?? 0, z: e.extrusionDirectionZ } : undefined);
+      if (e.thickness === undefined && e.depth !== undefined) e.thickness = e.depth;     // LWPOLYLINE's code 39
+      const em = m.clone().multiply(ocs(ext));
+      switch (e.type) {
+        case 'INSERT': {
+          const blk = blocks[e.name]; if (!blk || depth > 12) break;
+          const base = blk.position ?? { x: 0, y: 0, z: 0 };
+          const cols = Math.max(1, e.columnCount ?? 1), rows = Math.max(1, e.rowCount ?? 1);
+          for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+            const p = e.position ?? { x: 0, y: 0, z: 0 };
+            const im = em.clone()
+              .multiply(new THREE.Matrix4().makeTranslation(p.x, p.y, p.z ?? 0))
+              .multiply(new THREE.Matrix4().makeRotationZ((e.rotation ?? 0) * Math.PI / 180))
+              .multiply(new THREE.Matrix4().makeTranslation(c * (e.columnSpacing ?? 0), r * (e.rowSpacing ?? 0), 0))
+              .multiply(new THREE.Matrix4().makeScale(e.xScale ?? 1, e.yScale ?? 1, e.zScale ?? 1))
+              .multiply(new THREE.Matrix4().makeTranslation(-base.x, -base.y, -(base.z ?? 0)));
+            walk(blk.entities, im, colour, depth + 1);
+          }
+          break;
+        }
+        case '3DFACE': {
+          const v = e.vertices ?? []; if (v.length < 3) break;
+          const d = v[3] ?? v[2], same = Math.hypot(d.x - v[2].x, d.y - v[2].y, (d.z ?? 0) - (v[2].z ?? 0)) < 1e-12;
+          tri(colour, m, v[0], v[1], v[2]); if (!same) tri(colour, m, v[0], v[2], d);
+          break;
+        }
+        case 'SOLID': case 'TRACE': {           // a filled 2D quad (corners 1, 2, 4, 3), with thickness a prism
+          const v = e.points ?? e.vertices ?? []; if (v.length < 3) break;
+          const ring = v.length > 3 ? [v[0], v[1], v[3], v[2]] : [v[0], v[1], v[2]];
+          if (Math.abs(e.thickness ?? 0) > 1e-9) {
+            path(ring, true, e, colour, em);
+            const t = e.thickness, top = ring.map((p: P3) => ({ ...p, z: (p.z ?? 0) + t }));
+            tri(colour, em, ring[0], ring[1], ring[2]); tri(colour, em, top[0], top[1], top[2]);
+            if (ring.length > 3) { tri(colour, em, ring[0], ring[2], ring[3]); tri(colour, em, top[0], top[2], top[3]); }
+          } else path(ring, true, e, colour, em);
+          break;
+        }
+        case 'MESH': {
+          const v = e.vertices as P3[];
+          for (const f of e.faces as number[][]) for (let k = 1; k + 1 < f.length; k++) if (v[f[0]] && v[f[k]] && v[f[k + 1]]) tri(colour, m, v[f[0]], v[f[k]], v[f[k + 1]]);
+          break;
+        }
+        case 'POLYLINE': {
+          const vs = e.vertices as Any[];
+          if (e.flags & 64) {                  // polyface mesh: location vertices, then face records (1-based)
+            const loc = vs.filter(v => v.flags & 64), faces = vs.filter(v => (v.flags & 128) && !(v.flags & 64));
+            for (const f of faces) {
+              const ids = f.faces.map((i: number) => Math.abs(i)).filter((i: number) => i > 0).map((i: number) => loc[i - 1]).filter(Boolean);
+              const fc = f.colorIndex !== undefined && f.colorIndex !== 256 && f.colorIndex !== 0 ? aci(f.colorIndex) : colour;
+              for (let k = 1; k + 1 < ids.length; k++) tri(fc, m, ids[0], ids[k], ids[k + 1]);
+            }
+          } else if (e.flags & 16) {           // polygon mesh, M × N vertices
+            const M = e.m, N = e.n; if (M * N > vs.length || M < 2 || N < 2) break;
+            const at = (i: number, j: number) => vs[(i % M) * N + (j % N)];
+            const mi = e.flags & 1 ? M : M - 1, nj = e.flags & 32 ? N : N - 1;
+            for (let i = 0; i < mi; i++) for (let j = 0; j < nj; j++) quad(colour, m, at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+          } else {
+            const closed = !!(e.flags & 1), is3d = !!(e.flags & 8);
+            path(polyPoints(vs, closed, e.elevation), closed, e, colour, is3d ? m : em);
+          }
+          break;
+        }
+        case 'LWPOLYLINE':
+          path(polyPoints(e.vertices ?? [], !!e.shape, e.elevation ?? 0), !!e.shape, e, colour, em);
+          break;
+        case 'LINE': {
+          const [a, b] = e.vertices ?? []; if (!a || !b) break;
+          path([a, b], false, e, colour, m);   // world coordinates; a thickness rises along Z
+          break;
+        }
+        case 'CIRCLE': {
+          const pts = arcPoints(e.center, e.radius, 0, 2 * Math.PI); pts.pop();
+          path(pts, true, e, colour, em); break;
+        }
+        case 'ARC':
+          path(arcPoints(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? 2 * Math.PI), false, e, colour, em); break;
+        case 'ELLIPSE': {
+          const c = e.center, mj = e.majorAxisEndPoint, ratio = e.axisRatio ?? 1, a0 = e.startAngle ?? 0;
+          let a1 = e.endAngle ?? 2 * Math.PI; while (a1 <= a0) a1 += 2 * Math.PI;
+          const full = Math.abs(a1 - a0 - 2 * Math.PI) < 1e-6, steps = ARC_SEG, pts: P3[] = [];
+          const minor = { x: -mj.y * ratio, y: mj.x * ratio };
+          for (let i = 0; i <= (full ? steps - 1 : steps); i++) {
+            const t = a0 + (a1 - a0) * i / steps;
+            pts.push({ x: c.x + mj.x * Math.cos(t) + minor.x * Math.sin(t), y: c.y + mj.y * Math.cos(t) + minor.y * Math.sin(t), z: c.z ?? 0 });
+          }
+          path(pts, full, e, colour, m); break;
+        }
+        case 'SPLINE': {
+          const pts = (e.fitPoints?.length ? e.fitPoints : e.controlPoints) ?? [];
+          path(pts, !!e.closed, e, colour, m); break;
+        }
+        default:
+          if (SOLID_TYPES.includes(e.type)) out.solids++;
+      }
+    }
+  };
+  walk(dxf.entities, new THREE.Matrix4(), 0xffffff, 0);
+  return out;
+}
+
+// ---------- building the model ----------
+export interface CadModel {
+  kind: '3d' | '2d';
+  /** Metres per drawing unit, and how it was found. */
+  unit: { metres: number; name: string; guessed: boolean };
+  /** Footprint in metres (2D: before a height is chosen). */
+  size: { width: number; depth: number; height: number };
+  solidsSkipped: number;
+  /** The model in metres, Y up (2D: the outline raised to `height` metres). */
+  build(height?: number): THREE.Group;
+}
+
+function unitOf(dxf: Any, extent: number): CadModel['unit'] {
+  const u = UNIT_M[dxf.header?.$INSUNITS as number];
+  if (u) return { metres: u[0], name: u[1], guessed: false };
+  // Not stated: furniture is ~0.3–4 m, so its size says which unit it was drawn in.
+  const [metres, name] = extent >= 300 ? UNIT_M[4] : extent >= 30 ? UNIT_M[5] : extent >= 5 ? UNIT_M[1] : UNIT_M[6];
+  return { metres, name, guessed: true };
+}
+const toY = new THREE.Matrix4().makeRotationX(-Math.PI / 2);   // drawing Z up → model Y up
+
+export function parseDxf(text: string): Any {
+  if (text.startsWith('AutoCAD Binary DXF')) throw new Error('This is a binary DXF. Save it as an ASCII DXF in AutoCAD and import that.');
+  const parser = new DxfParser();
+  parser.registerEntityHandler(PolylineHandler as any);
+  parser.registerEntityHandler(MeshHandler as any);
+  for (const name of ['LINE', 'CIRCLE', 'ARC', 'SOLID', 'TRACE']) parser.registerEntityHandler(simple(name) as any);
+  for (const name of SOLID_TYPES) parser.registerEntityHandler(skipper(name) as any);
+  let dxf: Any | null = null;
+  try { dxf = parser.parseSync(text) as Any; } catch { dxf = null; }
+  if (!dxf) throw new Error("Couldn't read this DXF file. Save it again from AutoCAD (Save As → DXF) and import that.");
+  return dxf;
+}
+
+export function dxfToModel(text: string): CadModel {
+  const dxf = parseDxf(text), got = collect(dxf);
+  const triCount = [...got.tris.values()].reduce((n, l) => n + l.length / 9, 0);
+  if (!triCount && !got.paths.length) {
+    if (got.solids) throw new Error(`This drawing's furniture is made of ${got.solids} AutoCAD 3D solid${got.solids === 1 ? '' : 's'}, which can't be read here. `
+      + 'In AutoCAD, run CONVTOMESH on them (or export the piece as a GLB/OBJ), save, and import again.');
+    throw new Error('This drawing has no furniture shapes in model space (lines, polylines, circles or 3D faces).');
+  }
+  // Extent in drawing units, for the unit guess.
+  const box = new THREE.Box3();
+  if (triCount) for (const list of got.tris.values()) for (let i = 0; i < list.length; i += 3) box.expandByPoint(new THREE.Vector3(list[i], list[i + 1], list[i + 2]));
+  else for (const p of got.paths) for (const v of p.pts) box.expandByPoint(v);
+  const ext = box.getSize(new THREE.Vector3()), unit = unitOf(dxf, Math.max(ext.x, ext.y, ext.z)), k = unit.metres;
+  const base = { unit, solidsSkipped: got.solids, size: { width: ext.x * k, depth: ext.y * k, height: triCount ? ext.z * k : 0 } };
+  if (triCount) return { kind: '3d', ...base, build: () => build3d(got, k) };
+  return { kind: '2d', ...base, build: (height = 0.75) => build2d(got, k, height) };
+}
+
+function build3d(got: Collected, k: number): THREE.Group {
+  const group = new THREE.Group(), m = new THREE.Matrix4().makeScale(k, k, k).premultiply(toY);
+  let i = 0;
+  for (const [colour, list] of got.tris) {
+    if (!list.length) continue;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
+    g.applyMatrix4(m); g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: finish(colour), roughness: 0.7, metalness: 0, side: THREE.DoubleSide, name: `colour-${++i}` });
+    group.add(new THREE.Mesh(g, mat));
+  }
+  return group;
+}
+
+// 2D: closed shapes (and chains of lines/arcs that close) → outlines; the outermost ones are raised.
+function loops(paths: Collected['paths'], tol: number): THREE.Vector2[][] {
+  const out: THREE.Vector2[][] = [], open: THREE.Vector2[][] = [];
+  for (const p of paths) {
+    const pts = p.pts.map(v => new THREE.Vector2(v.x, v.y));
+    if (pts.length < 2) continue;
+    if (p.closed && pts.length > 2) out.push(pts);
+    else if (pts.length > 2 && pts[0].distanceTo(pts.at(-1)!) <= tol) out.push(pts.slice(0, -1));
+    else open.push(pts);
+  }
+  const used = new Array(open.length).fill(false);
+  for (let s = 0; s < open.length; s++) {
+    if (used[s]) continue;
+    used[s] = true; const chain = [...open[s]];
+    for (let grew = true; grew && chain[0].distanceTo(chain.at(-1)!) > tol;) {
+      grew = false;
+      for (let j = 0; j < open.length; j++) {
+        if (used[j]) continue;
+        const seg = open[j], end = chain.at(-1)!;
+        if (seg[0].distanceTo(end) <= tol) chain.push(...seg.slice(1));
+        else if (seg.at(-1)!.distanceTo(end) <= tol) chain.push(...[...seg].reverse().slice(1));
+        else continue;
+        used[j] = true; grew = true; break;
+      }
+    }
+    if (chain.length > 3 && chain[0].distanceTo(chain.at(-1)!) <= tol) out.push(chain.slice(0, -1));
+  }
+  return out;
+}
+const area = (pts: THREE.Vector2[]) => Math.abs(THREE.ShapeUtils.area(pts));
+function inside(p: THREE.Vector2, poly: THREE.Vector2[]): boolean {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}
+function hull(pts: THREE.Vector2[]): THREE.Vector2[] {
+  const s = [...pts].sort((a, b) => a.x - b.x || a.y - b.y), cross = (o: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lo: THREE.Vector2[] = [], hi: THREE.Vector2[] = [];
+  for (const p of s) { while (lo.length >= 2 && cross(lo.at(-2)!, lo.at(-1)!, p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of s.reverse()) { while (hi.length >= 2 && cross(hi.at(-2)!, hi.at(-1)!, p) <= 0) hi.pop(); hi.push(p); }
+  return [...lo.slice(0, -1), ...hi.slice(0, -1)];
+}
+/** The outlines that are not inside another one: the piece's footprint (several for e.g. a desk with a return). */
+export function footprints(paths: Collected['paths'], tol: number): THREE.Vector2[][] {
+  const all = loops(paths, tol).filter(l => area(l) > tol * tol).sort((a, b) => area(b) - area(a));
+  const outer: THREE.Vector2[][] = [];
+  for (const l of all) if (!outer.some(o => inside(l[0], o))) outer.push(l);
+  if (outer.length) return outer;
+  const pts = paths.flatMap(p => p.pts.map(v => new THREE.Vector2(v.x, v.y)));
+  return pts.length > 2 ? [hull(pts)] : [];
+}
+
+function build2d(got: Collected, k: number, height: number): THREE.Group {
+  const all = got.paths.flatMap(p => p.pts), box = new THREE.Box3().setFromPoints(all), size = box.getSize(new THREE.Vector3());
+  const tol = Math.max(size.x, size.y) * 1e-3;
+  const outs = footprints(got.paths, tol);
+  if (!outs.length) throw new Error('This drawing has no outline to make a piece of furniture from.');
+  const W = Math.max(size.x, 1e-9), D = Math.max(size.y, 1e-9);
+  // The drawing printed on top (and bottom) of the raised outline.
+  let top: THREE.Texture | null = null;
+  if (typeof document !== 'undefined') {
+    const px = 1024, cw = W >= D ? px : Math.max(16, Math.round(px * W / D)), ch = W >= D ? Math.max(16, Math.round(px * D / W)) : px;
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    const x = c.getContext('2d')!;
+    x.fillStyle = '#ece8e1'; x.fillRect(0, 0, cw, ch);
+    x.strokeStyle = '#3a3a3a'; x.lineWidth = Math.max(1.5, px / 350); x.lineJoin = 'round';
+    for (const p of got.paths) {
+      x.beginPath();
+      p.pts.forEach((v, i) => { const X = (v.x - box.min.x) / W * cw, Y = (box.max.y - v.y) / D * ch; if (i) x.lineTo(X, Y); else x.moveTo(X, Y); });
+      if (p.closed) x.closePath();
+      x.stroke();
+    }
+    top = new THREE.CanvasTexture(c); top.colorSpace = THREE.SRGBColorSpace;
+  }
+  const topMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: top, roughness: 0.8, name: 'top' });
+  const sideMat = new THREE.MeshStandardMaterial({ color: 0xcfc9bf, roughness: 0.8, name: 'sides' });
+  const group = new THREE.Group();
+  for (const o of outs) {
+    const shape = new THREE.Shape(o);
+    const g = new THREE.ExtrudeGeometry(shape, { depth: height / k, bevelEnabled: false, curveSegments: 4 });
+    const pos = g.getAttribute('position'), uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - box.min.x) / W, (pos.getY(i) - box.min.y) / D);
+    g.applyMatrix4(new THREE.Matrix4().makeScale(k, k, k).premultiply(toY));
+    g.computeVertexNormals();
+    group.add(new THREE.Mesh(g, [topMat, sideMat]));
+  }
+  return group;
+}
+
+/** The model as a GLB file for the custom model import. */
+export async function modelToGLB(group: THREE.Group, name: string): Promise<File> {
+  const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+  const buf = await new GLTFExporter().parseAsync(group, { binary: true }) as ArrayBuffer;
+  return new File([buf], `${name}.glb`, { type: 'model/gltf-binary' });
+}
+
+/** DWG → DXF text through the server (LibreDWG); DXF files are read as they are. */
+export async function cadFileText(file: File, signal?: AbortSignal): Promise<string> {
+  if (file.size > CAD_MAX_BYTES) throw new Error('That drawing is too large (30 MB at most). Save just the piece of furniture as its own file.');
+  if (!/\.dwg$/i.test(file.name)) return await file.text();
+  const url = cadConvertEndpoint();
+  if (!url) throw new Error('DWG import is not available on this site. Save the drawing as DXF in AutoCAD (Save As → DXF) and import that.');
+  const r = await fetch(url, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal });
+  if (!r.ok) {
+    let msg = ''; try { msg = (await r.json())?.error ?? ''; } catch { /* not JSON */ }
+    throw new Error(msg || `Couldn't convert the DWG file (${r.status}). Save it as DXF in AutoCAD and import that.`);
+  }
+  return await r.text();
+}
