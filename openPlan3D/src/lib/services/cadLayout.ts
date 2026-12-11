@@ -43,6 +43,9 @@ export function readLayout(text: string): CadLayout {
   const layers: Record<string, Any> = dxf.tables?.layer?.layers ?? {};
   const blocks: Record<string, Any> = dxf.blocks ?? {};
   const building: XY[][] = [], furniture: XY[][] = [], texts: CadLayout['texts'] = [], pieces: LayoutPiece[] = [];
+  // Kept aside in case no building lines are found: lines on furniture layers (not inside a desk or chair:
+  // a whole plan inside a block on a "Furniture layout" layer) and lines on note / frame layers.
+  const furnitureLayerLines: XY[][] = [], noteLines: XY[][] = [], layerCount = new Map<string, number>();
 
   // Does block `name` hold chairs or tables of its own (a workstation cluster)? Then it is opened up.
   const holds = new Map<string, boolean>();
@@ -63,14 +66,17 @@ export function readLayout(text: string): CadLayout {
     return box;
   };
 
-  function walk(entities: Any[], m: THREE.Matrix4, mode: 'plan' | 'furniture' | 'box', depth: number, box?: THREE.Box2) {
+  function walk(entities: Any[], m: THREE.Matrix4, mode: 'plan' | 'furniture' | 'piece' | 'box', depth: number, box?: THREE.Box2) {
     const line = (pts: Any[], closed: boolean, e: Any, mm: THREE.Matrix4) => {
       if (pts.length < 2) return;
       const out = pts.map(p => { const v = new THREE.Vector3(p.x, p.y, 0).applyMatrix4(mm); return { x: v.x, y: v.y }; });
       if (closed) out.push(out[0]);
       if (mode === 'box') { for (const p of out) box!.expandByPoint(new THREE.Vector2(p.x, p.y)); return; }
-      if (mode === 'furniture' || FURN_LAYER.test(e.layer ?? '')) furniture.push(out);
+      layerCount.set(e.layer ?? '0', (layerCount.get(e.layer ?? '0') ?? 0) + 1);
+      if (mode === 'piece') furniture.push(out);
+      else if (mode === 'furniture' || FURN_LAYER.test(e.layer ?? '')) { furniture.push(out); furnitureLayerLines.push(out); }
       else if (!ANNOTATION.test(e.layer ?? '')) building.push(out);
+      else if (!DIM_LAYER.test(e.layer ?? '')) noteLines.push(out);
     };
     for (const e of entities ?? []) {
       if (e.inPaperSpace) continue;
@@ -85,7 +91,8 @@ export function readLayout(text: string): CadLayout {
           const base = blk.position ?? { x: 0, y: 0, z: 0 };
           const kind = mode === 'box' ? null : kindOf(e);
           const cluster = kind && holdsPieces(e.name);
-          const inner = mode === 'box' ? 'box' : mode === 'furniture' || (kind && !cluster) || FURN_LAYER.test(e.layer ?? '') ? 'furniture' : 'plan';
+          const inner = mode === 'box' ? 'box' : mode === 'piece' || (kind && !cluster) ? 'piece'
+            : mode === 'furniture' || FURN_LAYER.test(e.layer ?? '') ? 'furniture' : 'plan';
           const cols = Math.max(1, e.columnCount ?? 1), rows = Math.max(1, e.rowCount ?? 1);
           for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
             const p = e.position ?? { x: 0, y: 0, z: 0 };
@@ -108,6 +115,12 @@ export function readLayout(text: string): CadLayout {
           break;
         }
         case 'LINE': { const [a, b] = e.vertices ?? []; if (a && b) line([a, b], false, e, m); break; }
+        case 'MLINE': {                         // each line of the multiline: vertex + miter × its offset
+          const vs = e.vertices ?? [], lines = Math.max(1, ...vs.map((v: Any) => v.offsets.length));
+          for (let j = 0; j < lines; j++)
+            line(vs.map((v: Any) => { const o = Number.isFinite(v.offsets[j]) ? v.offsets[j] : 0; return { x: v.x + v.miter.x * o, y: v.y + v.miter.y * o }; }), !!(e.flags & 2), e, em);
+          break;
+        }
         case 'LWPOLYLINE': line(polyPoints(e.vertices ?? [], !!e.shape), !!e.shape, e, em); break;
         case 'POLYLINE':
           if (!(e.flags & (16 | 64))) line(polyPoints(e.vertices ?? [], !!(e.flags & 1)), !!(e.flags & 1), e, e.flags & 8 ? m : em);
@@ -139,7 +152,18 @@ export function readLayout(text: string): CadLayout {
     }
   }
   walk(dxf.entities, new THREE.Matrix4(), 'plan', 0);
-  if (!building.length) throw new Error('No walls found in this drawing: its lines are all on furniture, dimension or note layers.');
+  if (!building.length) {
+    // The walls in an external reference (XREF) are not in the file at all.
+    const xref = Object.values(blocks).some((b: Any) => (b.type & 4) || b.xrefPath);
+    if (xref && !furnitureLayerLines.length && !noteLines.length)
+      throw new Error('The walls of this drawing are in an external reference (XREF), which is not inside the file. In AutoCAD, bind it (XREF → Bind), save, and import again.');
+    building.push(...(furnitureLayerLines.length ? furnitureLayerLines : noteLines));
+  }
+  if (!building.length) {
+    const layers = [...layerCount].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, n]) => `${name} (${n})`).join(', ');
+    throw new Error(layers ? `No walls found in this drawing: its lines are all inside desk and chair blocks or on dimension layers (${layers}).`
+      : 'No lines found in this drawing\'s model space. If the plan is in a layout (paper space) or an external reference, copy or bind it into the model, save, and import again.');
+  }
 
   const { minX, minY, maxX, maxY } = mainExtent(building);
   const insideBox = (p: XY) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;

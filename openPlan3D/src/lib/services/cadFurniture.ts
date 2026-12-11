@@ -113,6 +113,32 @@ const simple = (name: string) => class {
     return e;
   }
 };
+/** MLINE (multiline: architects' walls as two or more parallel lines), which dxf-parser skips. Each
+ *  vertex has its miter direction and, per line of the style, its offset along it (first code 41). */
+class MlineHandler {
+  ForEntityName = 'MLINE' as any;
+  parseEntity(scanner: Scanner, curr: { code: number; value: any }) {
+    const e: Any = { type: 'MLINE', flags: 0, vertices: [] as Any[] };
+    let v: Any = null, el: number[] | null = null;
+    curr = scanner.next();
+    while (!scanner.isEOF() && curr.code !== 0) {
+      const { code, value } = curr;
+      if (code === 71) e.flags = value;
+      else if (code === 11) { v = { x: value, y: 0, miter: { x: 0, y: 0 }, offsets: [] as number[] }; e.vertices.push(v); }
+      else if (code === 21 && v) v.y = value;
+      else if (code === 13 && v) v.miter.x = value;
+      else if (code === 23 && v) v.miter.y = value;
+      else if (code === 74 && v) { el = []; v.offsets.push(NaN); }
+      else if (code === 41 && v && el) { if (Number.isNaN(v.offsets.at(-1))) v.offsets[v.offsets.length - 1] = value; }
+      else if (code === 210) (e.extrusionDirection ??= { x: 0, y: 0, z: 1 }).x = value;
+      else if (code === 220) (e.extrusionDirection ??= { x: 0, y: 0, z: 1 }).y = value;
+      else if (code === 230) (e.extrusionDirection ??= { x: 0, y: 0, z: 1 }).z = value;
+      else if (code !== 10 && code !== 20 && code !== 30) common(e, code, value);
+      curr = scanner.next();
+    }
+    return e;
+  }
+}
 /** Entities with geometry that can't be read here: skipped, but counted for the message. */
 const SOLID_TYPES = ['3DSOLID', 'REGION', 'BODY', 'SURFACE', 'EXTRUDEDSURFACE', 'LOFTEDSURFACE', 'REVOLVEDSURFACE',
   'SWEPTSURFACE', 'PLANESURFACE', 'NURBSURFACE'];
@@ -382,6 +408,7 @@ export function parseDxf(text: string): Any {
   const parser = new DxfParser();
   parser.registerEntityHandler(PolylineHandler as any);
   parser.registerEntityHandler(MeshHandler as any);
+  parser.registerEntityHandler(MlineHandler as any);
   for (const name of ['LINE', 'CIRCLE', 'ARC', 'SOLID', 'TRACE']) parser.registerEntityHandler(simple(name) as any);
   for (const name of SOLID_TYPES) parser.registerEntityHandler(skipper(name) as any);
   let dxf: Any | null = null;

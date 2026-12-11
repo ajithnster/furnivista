@@ -58,3 +58,22 @@ it('tells an office layout from a piece of furniture', async () => {
     '0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n0\n20\n0\n10\n1600\n20\n0\n10\n1600\n20\n800\n10\n0\n20\n800', '0\nENDSEC\n0\nEOF'].join('\n');
   expect(layoutLike(desk)).toBeNull();
 });
+
+it('reads walls drawn as multilines (MLINE): each line of the multiline at its offset', () => {
+  const layout = readLayout(readFileSync(new URL('./fixtures/cad/office-mline.dxf', import.meta.url), 'utf8'));
+  const { minX, minY, maxX, maxY } = layout.bounds;
+  // Top-justified multiline round 16 × 10 m: the points are the inner face, the 200 mm wall lies outside
+  // them (offsets 0 and −282.8 along the 45° miter at each corner), so 16.4 × 10.4 m overall (plus the 3 % margin).
+  expect((maxX - minX) / 1.06).toBeCloseTo(16400, -1); expect((maxY - minY) / 1.06).toBeCloseTo(10400, -1);
+  const xs = layout.building.flat().map(p => p.x);
+  expect(xs.some(x => Math.abs(x) < 1) && xs.some(x => Math.abs(x + 200) < 1)).toBe(true);           // both faces of the left wall
+  expect(layout.pieces.map(p => p.kind).sort()).toEqual(['chair', 'chair', 'table', 'table']);
+});
+
+it('reads a plan drawn inside one block on a furniture layer, far from the origin', () => {
+  const layout = readLayout(readFileSync(new URL('./fixtures/cad/office-in-block.dxf', import.meta.url), 'utf8'));
+  expect(layout.building.length).toBeGreaterThanOrEqual(8);
+  const { minX, maxX } = layout.bounds;
+  expect(minX).toBeGreaterThan(240000); expect((maxX - minX) / 1.06).toBeCloseTo(16200, -2);
+  expect(layout.pieces).toHaveLength(4);
+});
