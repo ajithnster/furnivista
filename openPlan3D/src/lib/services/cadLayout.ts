@@ -1,0 +1,306 @@
+/** AutoCAD office layout (DWG converted on the server, or DXF) → an editable plan.
+ *
+ * The drawing's building lines (walls, doors, windows; not furniture, dimensions or notes) are drawn
+ * in the browser at a known scale and read by the hosting site's plan reader (the same one as for plan
+ * images, told the exact scale), which returns walls, doors, windows and room names. Chairs and
+ * desks / tables / workstations (blocks named or layered so) become chair and table spots at their
+ * places, to fill with catalogue furniture; the whole drawing lies underneath as a locked background. */
+import * as THREE from 'three';
+import { parseDxf, ocs, arcPoints, polyPoints, UNIT_M, ANNOTATION } from './cadFurniture';
+import { planImportEndpoint, nameImportedRooms, type PlanJson } from './planImageImport';
+import type { BackgroundImage, FurnitureItem } from '$lib/models/types';
+
+type Any = any;                                    // dxf-parser's entity shapes
+type XY = { x: number; y: number };
+export type PieceKind = 'chair' | 'table';
+/** A chair or table found on the drawing, in drawing units; rotation in degrees, counter-clockwise. */
+export interface LayoutPiece { kind: PieceKind; name: string; x: number; y: number; w: number; d: number; rotation: number }
+export interface CadLayout {
+  /** Centimetres per drawing unit, and how that was found. */
+  unit: { cm: number; name: string; guessed: boolean };
+  /** The building's extent, drawing units (stray far-off bits left out). */
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  building: XY[][];
+  furniture: XY[][];
+  texts: { text: string; x: number; y: number; h: number }[];
+  pieces: LayoutPiece[];
+}
+
+const CHAIR = /chair|seat|stool/i;
+const TABLE = /desk|table|workstation|wkstn|wrkstn|work.?station|bench|cubicle/i;
+/** Layers of furniture and equipment: under the plan as background, not read as walls. */
+const FURN_LAYER = /furn|^f[-_]|[-_]f[-_]|^fur|ff&?e|equip|eqpm|plant|appliance|fixture/i;
+const DIM_LAYER = /dim/i;
+
+const kindOf = (e: Any): PieceKind | null => {
+  const words = `${e.name ?? ''} ${e.layer ?? ''}`;
+  return CHAIR.test(words) && !/sofa|lounge|couch/i.test(words) ? 'chair' : TABLE.test(words) ? 'table' : null;
+};
+
+/** Read the drawing: building lines, furniture lines, texts and chair / table pieces. */
+export function readLayout(text: string): CadLayout {
+  const dxf = parseDxf(text);
+  const layers: Record<string, Any> = dxf.tables?.layer?.layers ?? {};
+  const blocks: Record<string, Any> = dxf.blocks ?? {};
+  const building: XY[][] = [], furniture: XY[][] = [], texts: CadLayout['texts'] = [], pieces: LayoutPiece[] = [];
+
+  // Does block `name` hold chairs or tables of its own (a workstation cluster)? Then it is opened up.
+  const holds = new Map<string, boolean>();
+  const holdsPieces = (name: string, depth = 0): boolean => {
+    if (holds.has(name)) return holds.get(name)!;
+    holds.set(name, false);
+    const found = depth < 4 && (blocks[name]?.entities ?? []).some((e: Any) => e.type === 'INSERT' && (kindOf(e) || holdsPieces(e.name, depth + 1)));
+    holds.set(name, found);
+    return found;
+  };
+  // A block's extent around its base point, in its own units (for a piece's size and centre).
+  const boxes = new Map<string, THREE.Box2>();
+  const blockBox = (name: string): THREE.Box2 => {
+    if (boxes.has(name)) return boxes.get(name)!;
+    const box = new THREE.Box2(); boxes.set(name, box);
+    const blk = blocks[name], base = blk?.position ?? { x: 0, y: 0, z: 0 };
+    walk(blk?.entities ?? [], new THREE.Matrix4().makeTranslation(-base.x, -base.y, 0), 'box', 0, box);
+    return box;
+  };
+
+  function walk(entities: Any[], m: THREE.Matrix4, mode: 'plan' | 'furniture' | 'box', depth: number, box?: THREE.Box2) {
+    const line = (pts: Any[], closed: boolean, e: Any, mm: THREE.Matrix4) => {
+      if (pts.length < 2) return;
+      const out = pts.map(p => { const v = new THREE.Vector3(p.x, p.y, 0).applyMatrix4(mm); return { x: v.x, y: v.y }; });
+      if (closed) out.push(out[0]);
+      if (mode === 'box') { for (const p of out) box!.expandByPoint(new THREE.Vector2(p.x, p.y)); return; }
+      if (mode === 'furniture' || FURN_LAYER.test(e.layer ?? '')) furniture.push(out);
+      else if (!ANNOTATION.test(e.layer ?? '')) building.push(out);
+    };
+    for (const e of entities ?? []) {
+      if (e.inPaperSpace) continue;
+      const layer = layers[e.layer];
+      if (layer && (layer.frozen || layer.visible === false)) continue;
+      const ext = e.extrusionDirection ?? e.extrusion ?? (e.extrusionDirectionZ !== undefined
+        ? { x: e.extrusionDirectionX ?? 0, y: e.extrusionDirectionY ?? 0, z: e.extrusionDirectionZ } : undefined);
+      const em = m.clone().multiply(ocs(ext));
+      switch (e.type) {
+        case 'INSERT': {
+          const blk = blocks[e.name]; if (!blk || depth > 12) break;
+          const base = blk.position ?? { x: 0, y: 0, z: 0 };
+          const kind = mode === 'box' ? null : kindOf(e);
+          const cluster = kind && holdsPieces(e.name);
+          const inner = mode === 'box' ? 'box' : mode === 'furniture' || (kind && !cluster) || FURN_LAYER.test(e.layer ?? '') ? 'furniture' : 'plan';
+          const cols = Math.max(1, e.columnCount ?? 1), rows = Math.max(1, e.rowCount ?? 1);
+          for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+            const p = e.position ?? { x: 0, y: 0, z: 0 };
+            const placed = em.clone()
+              .multiply(new THREE.Matrix4().makeTranslation(p.x, p.y, 0))
+              .multiply(new THREE.Matrix4().makeRotationZ((e.rotation ?? 0) * Math.PI / 180))
+              .multiply(new THREE.Matrix4().makeTranslation(c * (e.columnSpacing ?? 0), r * (e.rowSpacing ?? 0), 0))
+              .multiply(new THREE.Matrix4().makeScale(e.xScale ?? 1, e.yScale ?? 1, 1));
+            const im = placed.clone().multiply(new THREE.Matrix4().makeTranslation(-base.x, -base.y, 0));
+            walk(blk.entities, im, inner, depth + 1, box);
+            if (kind && !cluster) {
+              const b = blockBox(e.name); if (b.isEmpty()) continue;
+              const mid = b.getCenter(new THREE.Vector2()), size = b.getSize(new THREE.Vector2());
+              const at = new THREE.Vector3(mid.x, mid.y, 0).applyMatrix4(placed);
+              const ax = new THREE.Vector3(1, 0, 0).transformDirection(placed), el = placed.elements;
+              const sx = Math.hypot(el[0], el[1]), sy = Math.hypot(el[4], el[5]);
+              pieces.push({ kind, name: e.name, x: at.x, y: at.y, w: size.x * sx, d: size.y * sy, rotation: Math.atan2(ax.y, ax.x) * 180 / Math.PI });
+            }
+          }
+          break;
+        }
+        case 'LINE': { const [a, b] = e.vertices ?? []; if (a && b) line([a, b], false, e, m); break; }
+        case 'LWPOLYLINE': line(polyPoints(e.vertices ?? [], !!e.shape), !!e.shape, e, em); break;
+        case 'POLYLINE':
+          if (!(e.flags & (16 | 64))) line(polyPoints(e.vertices ?? [], !!(e.flags & 1)), !!(e.flags & 1), e, e.flags & 8 ? m : em);
+          break;
+        case 'ARC': line(arcPoints(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? 2 * Math.PI), false, e, em); break;
+        case 'CIRCLE': { const pts = arcPoints(e.center, e.radius, 0, 2 * Math.PI); pts.pop(); line(pts, true, e, em); break; }
+        case 'SOLID': case 'TRACE': {
+          const v = e.points ?? e.vertices ?? []; if (v.length < 3) break;
+          line(v.length > 3 ? [v[0], v[1], v[3], v[2]] : v.slice(0, 3), true, e, em); break;
+        }
+        case 'ELLIPSE': case 'SPLINE': {
+          const pts = e.type === 'SPLINE' ? (e.fitPoints?.length ? e.fitPoints : e.controlPoints) ?? [] : (() => {
+            const c = e.center, mj = e.majorAxisEndPoint, k = e.axisRatio ?? 1, a0 = e.startAngle ?? 0;
+            let a1 = e.endAngle ?? 2 * Math.PI; while (a1 <= a0) a1 += 2 * Math.PI;
+            return Array.from({ length: 33 }, (_, i) => { const t = a0 + (a1 - a0) * i / 32; return { x: c.x + mj.x * Math.cos(t) - mj.y * k * Math.sin(t), y: c.y + mj.y * Math.cos(t) + mj.x * k * Math.sin(t) }; });
+          })();
+          line(pts, false, e, m); break;
+        }
+        case 'TEXT': case 'MTEXT': {
+          if (mode !== 'plan' || DIM_LAYER.test(e.layer ?? '')) break;
+          const at = e.startPoint ?? e.position, t = String(e.text ?? '').replace(/\\P/g, ' ').replace(/\\[A-Za-z][^;]*;|[{}]/g, ' ').replace(/\s+/g, ' ').trim();
+          if (!at || !t || t.length > 40 || /^[\d\s.,:'"×x+/-]+$/.test(t)) break;      // room names, not numbers
+          const v = new THREE.Vector3(at.x, at.y, 0).applyMatrix4(m);
+          texts.push({ text: t, x: v.x, y: v.y, h: e.textHeight ?? e.height ?? 0 });
+          break;
+        }
+        // DIMENSION, HATCH, LEADER, viewports…: not part of the building.
+      }
+    }
+  }
+  walk(dxf.entities, new THREE.Matrix4(), 'plan', 0);
+  if (!building.length) throw new Error('No walls found in this drawing: its lines are all on furniture, dimension or note layers.');
+
+  const { minX, minY, maxX, maxY } = mainExtent(building);
+  const insideBox = (p: XY) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
+  const keep = (paths: XY[][]) => paths.filter(path => path.some(insideBox));
+
+  const extent = Math.max(maxX - minX, maxY - minY);
+  const stated = UNIT_M[dxf.header?.$INSUNITS as number];
+  // Not stated: an office floor is ~5–200 m across, so its size says which unit it was drawn in.
+  const unit = stated ? { cm: stated[0] * 100, name: stated[1], guessed: false }
+    : extent >= 4000 ? { cm: 0.1, name: 'millimetres', guessed: true }
+    : extent >= 400 ? { cm: 1, name: 'centimetres', guessed: true } : { cm: 100, name: 'metres', guessed: true };
+  return { unit, bounds: { minX, minY, maxX, maxY }, building: keep(building), furniture: keep(furniture),
+    texts: texts.filter(insideBox), pieces: pieces.filter(insideBox) };
+}
+
+/** The building's extent: the lines that lie together (grouped on a coarse grid), heaviest group by line
+ *  length; a stray line far away, or a second sheet beside the plan, is left out. Padded by 3 %. */
+function mainExtent(paths: XY[][]) {
+  const centres = paths.map(path => path.reduce((a, p) => ({ x: a.x + p.x / path.length, y: a.y + p.y / path.length }), { x: 0, y: 0 }));
+  const q = (a: number[], f: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.round(f * (s.length - 1))]; };
+  const xs = centres.map(c => c.x), ys = centres.map(c => c.y);
+  const span = Math.hypot(q(xs, 0.9) - q(xs, 0.1), q(ys, 0.9) - q(ys, 0.1));
+  const cell = Math.max(span * 0.08, 1e-6), key = (i: number, j: number) => `${i},${j}`;
+  const weight = new Map<string, number>(), cellsOf: string[][] = [];
+  paths.forEach(path => {
+    const mine = new Set<string>();
+    for (let k = 0; k + 1 < path.length; k++) {
+      const a = path[k], b = path[k + 1], len = Math.hypot(b.x - a.x, b.y - a.y), n = Math.min(400, Math.ceil(len / cell) + 1);
+      for (let t = 0; t <= n; t++) {
+        const id = key(Math.floor((a.x + (b.x - a.x) * t / n) / cell), Math.floor((a.y + (b.y - a.y) * t / n) / cell));
+        mine.add(id); weight.set(id, (weight.get(id) ?? 0) + len / (n + 1));
+      }
+    }
+    if (path.length === 1) mine.add(key(Math.floor(path[0].x / cell), Math.floor(path[0].y / cell)));
+    for (const id of mine) if (!weight.has(id)) weight.set(id, 0);
+    cellsOf.push([...mine]);
+  });
+  // Groups of cells that touch (one empty cell between still joins), the heaviest wins.
+  const group = new Map<string, number>(); let best = -1, bestWeight = -1, n = 0;
+  for (const start of weight.keys()) {
+    if (group.has(start)) continue;
+    const id = n++, stack = [start]; let total = 0; group.set(start, id);
+    while (stack.length) {
+      const c = stack.pop()!, [i, j] = c.split(',').map(Number); total += weight.get(c) ?? 0;
+      for (let di = -2; di <= 2; di++) for (let dj = -2; dj <= 2; dj++) {
+        const k = key(i + di, j + dj);
+        if (weight.has(k) && !group.has(k)) { group.set(k, id); stack.push(k); }
+      }
+    }
+    if (total > bestWeight) { bestWeight = total; best = id; }
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  paths.forEach((path, i) => {
+    if (!cellsOf[i].some(c => group.get(c) === best)) return;
+    for (const p of path) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+  });
+  const padX = (maxX - minX) * 0.03, padY = (maxY - minY) * 0.03;
+  return { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY };
+}
+
+/** Turn each chair spot to face the nearest table edge within 1.2 m (chair blocks face all ways in
+ *  drawings; seats face their desk). A chair at rotation 0 faces +y (down the plan); r turns it clockwise. */
+export function faceTables(spots: FurnitureItem[]) {
+  const tables = spots.filter(f => f.catalogId === 'table_spot');
+  for (const chair of spots) {
+    if (chair.catalogId !== 'chair_spot') continue;
+    let best: { d: number; vx: number; vy: number } | null = null;
+    for (const t of tables) {
+      // The chair in the table's own frame, then the nearest point of the table's rectangle.
+      const a = t.rotation * Math.PI / 180, dx = chair.position.x - t.position.x, dy = chair.position.y - t.position.y;
+      const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
+      const hw = t.width! / 2, hd = t.depth! / 2;
+      const cx = Math.max(-hw, Math.min(hw, lx)), cy = Math.max(-hd, Math.min(hd, ly));
+      let vx = cx - lx, vy = cy - ly, d = Math.hypot(vx, vy);
+      if (d < 1e-6) { vx = -lx; vy = -ly; d = 0; }              // under the table: face its middle
+      if (d > 120 || (best && d >= best.d)) continue;
+      best = { d, vx: vx * Math.cos(a) - vy * Math.sin(a), vy: vx * Math.sin(a) + vy * Math.cos(a) };
+    }
+    if (best && Math.hypot(best.vx, best.vy) > 1e-6)
+      chair.rotation = Math.round((((Math.atan2(-best.vx, best.vy) * 180 / Math.PI) % 360) + 360) % 360 * 10) / 10;
+  }
+}
+
+/** Drawing frame: drawing units → image pixels at `pxPerCm`, with a margin; y flipped (images run down). */
+export function layoutFrame(layout: CadLayout, unitCm: number, pxPerCm?: number) {
+  const { minX, minY, maxX, maxY } = layout.bounds;
+  const wCm = (maxX - minX) * unitCm, hCm = (maxY - minY) * unitCm;
+  const s = pxPerCm ?? Math.min(2, 2000 / Math.max(wCm, hCm, 1)), margin = 40;
+  return { s, margin, width: Math.ceil(wCm * s + 2 * margin), height: Math.ceil(hCm * s + 2 * margin),
+    px: (p: XY) => ({ x: margin + (p.x - minX) * unitCm * s, y: margin + (maxY - p.y) * unitCm * s }) };
+}
+
+function draw(layout: CadLayout, frame: ReturnType<typeof layoutFrame>, unitCm: number, full: boolean): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = frame.width; canvas.height = frame.height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const stroke = (paths: XY[][], colour: string) => {
+    ctx.strokeStyle = colour; ctx.lineWidth = 1; ctx.beginPath();
+    for (const path of paths) path.forEach((p, i) => { const q = frame.px(p); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+    ctx.stroke();
+  };
+  if (full) stroke(layout.furniture, '#9aa3ad');
+  stroke(layout.building, '#000');
+  ctx.fillStyle = full ? '#55606b' : '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const t of layout.texts) {
+    ctx.font = `${Math.round(Math.min(22, Math.max(10, t.h * unitCm * frame.s)))}px sans-serif`;
+    const q = frame.px(t); ctx.fillText(t.text, q.x, q.y);
+  }
+  return canvas;
+}
+const blob = (canvas: HTMLCanvasElement) => new Promise<Blob>((ok, fail) => canvas.toBlob(b => b ? ok(b) : fail(new Error('The drawing could not be prepared.')), 'image/png'));
+
+/** The layout as a new project: walls, doors, windows and rooms read from the drawing; chairs and tables
+ *  as spots; the drawing as a locked background. `unitCm` overrides the drawing's unit. */
+export async function layoutToProject(layout: CadLayout, name: string, unitCm = layout.unit.cm, signal?: AbortSignal): Promise<PlanJson> {
+  const frame = layoutFrame(layout, unitCm);
+  const image = await blob(draw(layout, frame, unitCm, false));
+  let data: { project: PlanJson; labels?: Any[]; originPx?: [number, number] } | null = null, wallsMissing = false;
+  const response = await fetch(`${planImportEndpoint()}?px_per_cm=${frame.s.toFixed(6)}`, {
+    method: 'POST', body: image, headers: { 'Content-Type': 'image/png' },
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(150_000)]) : AbortSignal.timeout(150_000),
+  });
+  if (response.ok) data = await response.json();
+  else if (response.status === 422) wallsMissing = true;        // no closed rooms: open the drawing to trace over
+  else {
+    let message = ''; try { message = (await response.json()).error ?? ''; } catch { /* not JSON */ }
+    throw new Error(message || `The layout could not be read (${response.status}). Please try again.`);
+  }
+  const project: PlanJson = data?.project ?? ({ id: '', name: '', activeFloorId: 'ground',
+    floors: [{ id: 'ground', name: 'Ground Floor', level: 0, elevation: 0, walls: [] }] } as unknown as PlanJson);
+  const floor = project.floors[0] as PlanJson['floors'][number] & Record<string, unknown>;
+  for (const key of ['doors', 'windows', 'furniture', 'rooms', 'stairs', 'columns', 'guides', 'measurements', 'annotations', 'textAnnotations', 'groups'])
+    floor[key] ??= [];
+  if (data) nameImportedRooms(project, data.labels ?? []);
+  const [ox, oy] = data?.originPx ?? [frame.margin, frame.margin];
+  const toPlan = (p: XY) => { const q = frame.px(p); return { x: Math.round((q.x - ox) / frame.s * 10) / 10, y: Math.round((q.y - oy) / frame.s * 10) / 10 }; };
+
+  const spots = layout.pieces.map((piece, i): FurnitureItem => {
+    let w = piece.w * unitCm, d = piece.d * unitCm, rotation = -piece.rotation;    // the plan's y runs down
+    if (piece.kind === 'table' && w < d) { [w, d] = [d, w]; rotation += 90; }       // desks lie long side across
+    return { id: `cad-${piece.kind}-${i + 1}`, catalogId: piece.kind === 'chair' ? 'chair_spot' : 'table_spot',
+      position: toPlan(piece), rotation: Math.round((((rotation % 360) + 360) % 360) * 10) / 10,
+      width: Math.round(w * 10) / 10, depth: Math.round(d * 10) / 10, scale: { x: 1, y: 1, z: 1 } };
+  }).filter(f => f.width! > 5 && f.depth! > 5 && f.width! < 1000 && f.depth! < 1000);
+  faceTables(spots);
+  floor.furniture = spots;
+
+  const full = draw(layout, frame, unitCm, true);
+  const centre = { x: (full.width / 2 - ox) / frame.s, y: (full.height / 2 - oy) / frame.s };
+  const background: BackgroundImage = { dataUrl: full.toDataURL('image/png'), position: centre, scale: 1 / frame.s, opacity: 0.35, rotation: 0, locked: true };
+  floor.backgroundImage = background;
+
+  project.id = `plan-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  project.name = name.replace(/\.[^.]+$/, '').trim() || 'Imported layout';
+  const now = new Date().toISOString();
+  project.createdAt = now; project.updatedAt = now;
+  const chairs = spots.filter(f => f.catalogId === 'chair_spot').length, tables = spots.length - chairs;
+  project.description = (wallsMissing
+    ? 'Imported from an AutoCAD drawing. No closed rooms were found, so the drawing is underneath to trace the walls over.'
+    : 'Imported from an AutoCAD drawing; the drawing is underneath. Check walls, doors and windows against it.')
+    + (chairs + tables ? ` ${tables} table and ${chairs} chair spots: drop a table or chair on any spot to fill them all.` : '');
+  return project;
+}

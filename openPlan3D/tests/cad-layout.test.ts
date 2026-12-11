@@ -1,0 +1,50 @@
+import { expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { readLayout, layoutFrame, faceTables } from '$lib/services/cadLayout';
+
+const text = readFileSync(new URL('./fixtures/cad/office-layout.dxf', import.meta.url), 'utf8');
+
+it('reads an office layout: units, extent without the title frame or stray lines, room names', () => {
+  const layout = readLayout(text);
+  expect(layout.unit).toEqual({ cm: 0.1, name: 'millimetres', guessed: false });
+  const { minX, minY, maxX, maxY } = layout.bounds;
+  expect((maxX - minX) / 1000).toBeGreaterThan(20); expect((maxX - minX) / 1000).toBeLessThan(21.5);
+  expect((maxY - minY) / 1000).toBeGreaterThan(12); expect((maxY - minY) / 1000).toBeLessThan(13);
+  expect(layout.texts.map(t => t.text).sort()).toEqual(['MEETING ROOM', 'OPEN OFFICE']);
+  // Furniture lines are kept for the background, not read as walls.
+  expect(layout.furniture.length).toBeGreaterThan(20);
+  expect(layout.building.every(path => path.every(p => p.x > -500 && p.x < 20500 && p.y > -500 && p.y < 12500))).toBe(true);
+});
+
+it('finds desks and chairs, including those inside a workstation cluster block, at their places and sizes', () => {
+  const { pieces } = readLayout(text);
+  const tables = pieces.filter(p => p.kind === 'table'), chairs = pieces.filter(p => p.kind === 'chair');
+  expect(tables).toHaveLength(9);                           // 2 clusters × 4 desks + the meeting table
+  expect(chairs).toHaveLength(16);                          // 2 × 4 task chairs + 8 round the table
+  const meeting = tables.find(t => t.name === 'MEETING_TABLE')!;
+  expect(meeting).toMatchObject({ x: 17000, y: 9500, w: 3000, d: 1200 });
+  // The turned cluster's desks are turned with it.
+  const turned = tables.filter(t => t.name === 'DESK_1400x700' && Math.abs(t.x - 9500) < 1000);
+  expect(turned).toHaveLength(4);
+  for (const t of turned) { expect(Math.round(t.rotation)).toBe(90); expect([t.w, t.d].map(Math.round)).toEqual([1400, 700]); }
+});
+
+it('draws the plan at a known scale, about 2000 px across', () => {
+  const layout = readLayout(text), frame = layoutFrame(layout, layout.unit.cm);
+  expect(Math.max(frame.width, frame.height)).toBeGreaterThan(1900);
+  expect(Math.max(frame.width, frame.height)).toBeLessThan(2200);
+  const a = frame.px({ x: 0, y: 0 }), b = frame.px({ x: 1000, y: 0 });         // 1 m of drawing
+  expect(b.x - a.x).toBeCloseTo(100 * frame.s, 6);
+  expect(frame.px({ x: 0, y: 1000 }).y).toBeLessThan(a.y);                    // y runs down the image
+});
+
+it('turns chair spots to face the nearest table edge, as the editor turns chairs', () => {
+  const spot = (id: string, catalogId: string, x: number, y: number, rotation = 0, width = 50, depth = 50) =>
+    ({ id, catalogId, position: { x, y }, rotation, width, depth, scale: { x: 1, y: 1, z: 1 } });
+  const spots = [spot('t', 'table_spot', 300, 225, 0, 300, 120),
+    spot('above', 'chair_spot', 200, 135, 123), spot('below', 'chair_spot', 300, 315), spot('left', 'chair_spot', 140, 225), spot('right', 'chair_spot', 460, 225),
+    spot('far', 'chair_spot', 900, 900, 45)];
+  faceTables(spots);
+  // The same turns as the 8-seat meeting room layout: above 0, below 180, left 270, right 90.
+  expect(Object.fromEntries(spots.slice(1).map(s => [s.id, s.rotation]))).toEqual({ above: 0, below: 180, left: 270, right: 90, far: 45 });
+});

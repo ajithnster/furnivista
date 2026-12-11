@@ -186,6 +186,21 @@ result is a GLB that goes through the normal custom-model import (preview, real 
 solids (ACIS) can't be read: the user is told to run CONVTOMESH. LibreDWG is GPL and runs as a separate
 program on the server (built from source: Ubuntu 24.04 has no package). Tests: `tests/test_cad_convert.py`,
 openPlan3D `tests/cad-furniture.test.ts` and `tests/browser/cad-furniture.spec.ts`.
+
+**Office layouts from AutoCAD (DXF / DWG)**: the Workplace plan's *Layouts* tab → **Import DWG / DXF
+layout** (openPlan3D `src/lib/services/cadLayout.ts`) opens a floor plan as a new plan. The drawing is
+read in the browser (DWG converted first, as above): building lines on one side; furniture layers,
+dimensions, notes and frames left out; the building's extent is the heaviest group of nearby lines (a
+stray far-off line or second sheet is ignored). Units come from `$INSUNITS` or the plan's size, and the
+user can change them in the summary (size, units, desks and chairs found). The building lines are drawn
+at a known scale and sent to the plan reader (`POST /officein/api/plan-import?px_per_cm=…`: the image
+reader's walls, doors, windows and Gemini room names, with the scale given instead of measured;
+`originPx` in the answer lines up what else was drawn). Blocks named or layered as chairs / seats
+become **chair spots** and desks / tables / workstations **table spots** (inside a cluster block too), at
+their places and sizes; chairs turn to face the nearest table. Drop a chair or table on a spot to fill
+them all. The whole drawing lies underneath as a locked background at 35 %; if no closed rooms are found
+the plan still opens with the drawing and spots to trace over. Tests: openPlan3D `tests/cad-layout.test.ts`
+(fixture `tests/fixtures/cad/office-layout.dxf`, made by `make_office_layout.py` with ezdxf).
 Update the page: rebuild it and copy `out/assets/demo.html` to `/var/www/officein/index.html`.
 
 The page is built per site (`SITES` in `pipeline/demo.py`, chosen with `SHOWROOM_SITE`, default

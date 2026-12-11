@@ -130,7 +130,7 @@ const skipper = (name: string) => class {
 const ACI_BASE: Record<number, number> = { 1: 0xff0000, 2: 0xffff00, 3: 0x00ff00, 4: 0x00ffff, 5: 0x0000ff, 6: 0xff00ff, 7: 0xffffff,
   8: 0x808080, 9: 0xc0c0c0 };
 /** AutoCAD colour index → RGB (the 10–249 wheel: 24 hues × 5 shades, light and dark variants). */
-function aci(i: number): number {
+export function aci(i: number): number {
   i = Math.abs(i);
   if (ACI_BASE[i] !== undefined) return ACI_BASE[i];
   if (i >= 250 && i <= 255) { const g = Math.round(51 + (i - 250) * 40.8); return (g << 16) | (g << 8) | g; }
@@ -147,7 +147,7 @@ function finish(rgb: number): number {
 }
 
 // ---------- walking the drawing ----------
-const UNIT_M: Record<number, [number, string]> = { 1: [0.0254, 'inches'], 2: [0.3048, 'feet'], 4: [0.001, 'millimetres'],
+export const UNIT_M: Record<number, [number, string]> = { 1: [0.0254, 'inches'], 2: [0.3048, 'feet'], 4: [0.001, 'millimetres'],
   5: [0.01, 'centimetres'], 6: [1, 'metres'], 10: [0.9144, 'yards'], 14: [0.1, 'decimetres'] };
 const ARC_SEG = 48;
 
@@ -160,9 +160,9 @@ interface Collected {
 }
 type Path2D = { pts: THREE.Vector3[]; closed: boolean };
 /** Layers of dimensions, notes and frames: drawn on the paper, not part of the piece. */
-const ANNOTATION = /dim|anno|note|text|title|border|frame|hatch|defpoints|viewport/i;
+export const ANNOTATION = /dim|anno|note|text|title|border|frame|hatch|defpoints|viewport/i;
 
-function ocs(ext: P3 | undefined): THREE.Matrix4 {
+export function ocs(ext: P3 | undefined): THREE.Matrix4 {
   // AutoCAD's arbitrary axis algorithm, for 2D entities drawn in their own plane.
   const n = new THREE.Vector3(ext?.x ?? 0, ext?.y ?? 0, ext?.z ?? 1);
   if (n.lengthSq() < 1e-12 || (Math.abs(n.x) < 1e-9 && Math.abs(n.y) < 1e-9 && n.z > 0)) return new THREE.Matrix4();
@@ -182,13 +182,13 @@ function bulgePoints(a: P3, b: P3, bulge: number): P3[] {
   for (let i = 1; i < steps; i++) { const t = a0 + ang * i / steps; out.push({ x: cx + rr * Math.cos(t), y: cy + rr * Math.sin(t) }); }
   return out;
 }
-function arcPoints(c: P3, r: number, a0: number, a1: number): P3[] {
+export function arcPoints(c: P3, r: number, a0: number, a1: number): P3[] {
   while (a1 <= a0) a1 += 2 * Math.PI;
   const steps = Math.max(2, Math.ceil((a1 - a0) / (2 * Math.PI) * ARC_SEG)), out: P3[] = [];
   for (let i = 0; i <= steps; i++) { const t = a0 + (a1 - a0) * i / steps; out.push({ x: c.x + r * Math.cos(t), y: c.y + r * Math.sin(t), z: c.z ?? 0 }); }
   return out;
 }
-function polyPoints(vs: Any[], closed: boolean, z = 0): P3[] {
+export function polyPoints(vs: Any[], closed: boolean, z = 0): P3[] {
   const out: P3[] = [];
   vs.forEach((v, i) => {
     out.push({ x: v.x, y: v.y, z: v.z ?? z });

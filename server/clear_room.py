@@ -7,8 +7,8 @@
                        200 → photorealistic image of the same view. The prompt is built only from
                        the fixed option lists below (no free text), so this is not a general
                        image generator.
-    POST /plan-import  body: JPEG/PNG/WebP image of a floor plan
-                       200 → {"project": OpenPlan3D project JSON, "labels": [...], "scaleFrom": "..."}
+    POST /plan-import  body: JPEG/PNG/WebP image of a floor plan; ?px_per_cm= its exact scale (DWG / DXF layouts)
+                       200 → {"project": OpenPlan3D project JSON, "labels": [...], "scaleFrom": "...", "originPx": [x, y]}
                        (walls/doors/windows by image processing, labels and scale via one Gemini call;
                        runs plan_import_worker.py in its own venv, PLAN_IMPORT_PYTHON)
     Errors: 400 bad option · 413 too large · 415 not an image · 422 not a readable plan · 429 limit
@@ -496,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(404, "Quote not found.")
         self.error(404, "not found")
 
-    def plan_import(self, data: bytes, mime: str):
+    def plan_import(self, data: bytes, mime: str, px_per_cm=None):
         import subprocess, tempfile
         ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[mime]
         with tempfile.TemporaryDirectory(prefix="plan-") as work:   # deleted on exit, success or not
@@ -504,7 +504,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(src, "wb") as f:
                 f.write(data)
             try:
-                done = subprocess.run([PLAN_PYTHON, PLAN_WORKER, src, work], capture_output=True, timeout=120,
+                done = subprocess.run([PLAN_PYTHON, PLAN_WORKER, src, work] + ([repr(px_per_cm)] if px_per_cm else []), capture_output=True, timeout=120,
                                       env={**os.environ, "GEMINI_API_KEY": API_KEY})
             except subprocess.TimeoutExpired:
                 return self.error(502, "Reading the plan took too long. Please try again.")
@@ -604,8 +604,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.replace_furniture()
         if path == "/cad-convert":
             return self.cad_convert()
+        px_per_cm = None
         if path == "/plan-import":
             prompt = None
+            from urllib.parse import parse_qs
+            raw = parse_qs(query).get("px_per_cm", [""])[0]
+            if raw:                                  # a DWG / DXF layout drawn at a known scale by the editor
+                try:
+                    px_per_cm = float(raw)
+                except ValueError:
+                    px_per_cm = -1.0
+                if not 0.02 <= px_per_cm <= 20:
+                    return self.error(400, "Bad scale.")
         elif path == "/clear-room":
             prompt = PROMPT
         elif path == "/blend":
@@ -633,7 +643,7 @@ class Handler(BaseHTTPRequestHandler):
         if msg:
             return self.error(429, msg)
         if path == "/plan-import":
-            return self.plan_import(data, mime)
+            return self.plan_import(data, mime, px_per_cm)
         try:
             w = int(self.headers.get("X-Image-Width") or 0)
             h = int(self.headers.get("X-Image-Height") or 0)

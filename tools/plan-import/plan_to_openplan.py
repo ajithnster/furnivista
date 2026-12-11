@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).parent))
-from plan_geometry import classify_openings, geometry, regions  # noqa: E402
+from plan_geometry import WORK_SIDE, classify_openings, geometry, regions  # noqa: E402
 
 PROMPT = """You get two images of the same architectural floor plan.
 Image 1 is the clean plan. Image 2 is the same plan with my marks:
@@ -139,8 +139,13 @@ def ask_gemini(clean_path, marked_path):
     return json.loads(resp.text)
 
 
-def convert(path, out_json, debug_dir=None, ask=None):
+def convert(path, out_json, debug_dir=None, ask=None, px_per_cm=None):
+    """px_per_cm: the image's exact scale when known (a CAD drawing drawn at a set scale); else it is measured."""
     im, dark, walls, segs, mode = geometry(path)
+    with Image.open(path) as sent:
+        work_k = WORK_SIDE / max(sent.size)
+    if abs(work_k - 1) <= 0.02:
+        work_k = 1.0
     lab, regs = regions(im.shape, segs)
     if len(segs) < 3 or not regs:
         raise SystemExit('No room walls found on this image; cannot set the scale.')
@@ -163,7 +168,10 @@ def convert(path, out_json, debug_dir=None, ask=None):
         px = sorted([g['x1'] - g['x0'] + 1, g['y1'] - g['y0'] + 1])
         cm = sorted(dims)
         ratios += [px[0] / cm[0], px[1] / cm[1]]
-    if ratios:
+    if px_per_cm:
+        # Given for the image as sent; the reading works on a copy WORK_SIDE px long (load_gray).
+        scale, spread, scale_from = float(px_per_cm) * work_k, 0.0, 'drawing units'
+    elif ratios:
         scale = float(np.median(ratios))                    # px per cm
         kept = [r for r in ratios if abs(r / scale - 1) <= 0.12] or ratios
         scale = float(np.median(kept))
@@ -274,7 +282,7 @@ def convert(path, out_json, debug_dir=None, ask=None):
     Path(out_json).write_text(json.dumps(project, indent=1))
     (debug / 'labels.json').write_text(json.dumps(labels))
     report = {'walls': len(walls_out), 'doors': len(doors_out), 'windows': len(windows_out),
-              'regions': len(regs), 'mode': mode, 'px_per_cm': round(scale, 4), 'scale_spread': round(spread, 3), 'scale_from': scale_from, 'ai': ai,
+              'regions': len(regs), 'mode': mode, 'px_per_cm': round(scale, 4), 'scale_spread': round(spread, 3), 'scale_from': scale_from, 'origin_px': [float(ox) / work_k, float(oy) / work_k], 'ai': ai,
               'openings_final': {o['letter']: o['kind'] for o in openings}}
     (debug / 'report.json').write_text(json.dumps(report, indent=1))
     return report

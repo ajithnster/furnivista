@@ -27,6 +27,8 @@
   import CustomModelPanel from './CustomModelPanel.svelte';
   import CustomModelThumbnail from './CustomModelThumbnail.svelte';
   import { CUSTOM_PLACING } from '$lib/services/customModelPlacement';
+  import { cadFileText, CAD_MAX_BYTES, cadConvertEndpoint } from '$lib/services/cadFurniture';
+  import { planImportEndpoint } from '$lib/services/planImageImport';
   import { createProjectFromRoomPlan, extractRoomJsonFromZip, importRoomPlanFloors, interchangeStateFromRoomPlan, roomPlanImportOptions, roomPlanStoryIndices, validateRoomPlan, ORTHO_VERSION } from '$lib/utils/roomplanImport';
   import { addRoomPlanFloorToFloor, addRoomPlanFloorsToProject, currentProject, selectImportedElements } from '$lib/stores/project';
   import { orderedFloors } from '$lib/utils/floors';
@@ -64,6 +66,45 @@
       if (project) await goto(`${base}/editor?id=${encodeURIComponent(project.id)}`);
     } catch (error) { layoutError = error instanceof Error ? error.message : String(error); }
     finally { openingLayout = null; }
+  }
+  // AutoCAD layout (DWG / DXF): read here, checked in a short summary, then opened as a new plan.
+  const cadLayouts = planImportEndpoint() !== '';
+  let layoutInput = $state<HTMLInputElement>();
+  let cadPlan = $state.raw<{ layout: import('$lib/services/cadLayout').CadLayout; name: string } | null>(null);
+  let cadUnit = $state(1);
+  let cadBusy = $state<'reading' | 'opening' | null>(null);
+  const cadUnits = [{ cm: 0.1, key: 'cadLayout.unit.mm' }, { cm: 1, key: 'cadLayout.unit.cm' }, { cm: 100, key: 'cadLayout.unit.m' }, { cm: 2.54, key: 'cadLayout.unit.in' }, { cm: 30.48, key: 'cadLayout.unit.ft' }] as const;
+  const cadSize = $derived(cadPlan ? {
+    w: (cadPlan.layout.bounds.maxX - cadPlan.layout.bounds.minX) * cadUnit / 100,
+    d: (cadPlan.layout.bounds.maxY - cadPlan.layout.bounds.minY) * cadUnit / 100,
+    tables: cadPlan.layout.pieces.filter(p => p.kind === 'table').length,
+    chairs: cadPlan.layout.pieces.filter(p => p.kind === 'chair').length,
+  } : null);
+  async function chooseCadLayout(e: Event) {
+    const input = e.target as HTMLInputElement, file = input.files?.[0];
+    input.value = '';
+    if (!file || cadBusy) return;
+    layoutError = null; cadPlan = null;
+    if (file.size > CAD_MAX_BYTES) { layoutError = $t('cadLayout.tooLarge'); return; }
+    if (/\.dwg$/i.test(file.name) && !cadConvertEndpoint()) { layoutError = $t('cadLayout.noDwg'); return; }
+    cadBusy = 'reading';
+    try {
+      const { readLayout } = await import('$lib/services/cadLayout');
+      const layout = readLayout(await cadFileText(file, openingLifetime.signal));
+      cadPlan = { layout, name: file.name };
+      cadUnit = cadUnits.reduce((best, u) => Math.abs(Math.log(u.cm / layout.unit.cm)) < Math.abs(Math.log(best.cm / layout.unit.cm)) ? u : best).cm;
+    } catch (error) { layoutError = error instanceof Error ? error.message : String(error); }
+    finally { cadBusy = null; }
+  }
+  async function openCadLayout() {
+    const plan = cadPlan; if (!plan || cadBusy) return;
+    layoutError = null; cadBusy = 'opening';
+    try {
+      const { layoutToProject } = await import('$lib/services/cadLayout');
+      const project = await openProject(() => layoutToProject(plan.layout, plan.name, cadUnit, openingLifetime.signal), 'import', openingLifetime.signal);
+      if (project) { cadPlan = null; await goto(`${base}/editor?id=${encodeURIComponent(project.id)}`); }
+    } catch (error) { layoutError = error instanceof Error ? error.message : String(error); }
+    finally { cadBusy = null; }
   }
   let constructionOpen = $state(true);
   let selectedCategory = $state<string>('All');
@@ -714,6 +755,33 @@
     {:else if activeTab === 'layouts'}
       <div class="space-y-3 pt-1">
         <p class="text-xs leading-relaxed text-gray-600 px-1">{$t('buildTools.layoutsHelp')}</p>
+        {#if cadLayouts}
+          <section class="rounded-xl border border-gray-200 bg-white p-3 space-y-2" aria-label={$t('cadLayout.title')}>
+            <input type="file" accept=".dxf,.dwg" class="hidden" bind:this={layoutInput} onchange={chooseCadLayout} />
+            <button type="button" class="w-full rounded-lg border border-gray-800 px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60"
+              disabled={cadBusy !== null} onclick={() => layoutInput?.click()}>
+              {cadBusy === 'reading' ? $t('cadLayout.reading') : $t('cadLayout.import')}</button>
+            <p class="text-xs leading-relaxed text-gray-500">{$t('cadLayout.help')}</p>
+            {#if cadPlan && cadSize}
+              <div class="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700 space-y-2">
+                <div class="font-semibold text-gray-900 break-all">{cadPlan.name}</div>
+                <div>{$t('cadLayout.size', { w: cadSize.w.toFixed(1), d: cadSize.d.toFixed(1) })}</div>
+                <label class="flex items-center gap-2">{$t('cadLayout.units')}
+                  <select class="rounded border border-gray-300 bg-white px-1.5 py-1" bind:value={cadUnit} disabled={cadBusy !== null}>
+                    {#each cadUnits as u}<option value={u.cm}>{$t(u.key)}</option>{/each}
+                  </select>
+                  {#if cadPlan.layout.unit.guessed}<span class="text-gray-400">{$t('cadLayout.guessed')}</span>{/if}
+                </label>
+                <div>{$t('cadLayout.found', { tables: cadSize.tables, chairs: cadSize.chairs })}</div>
+                <div class="flex gap-2 pt-1">
+                  <button type="button" class="flex-1 rounded-lg bg-gray-900 px-3 py-1.5 font-semibold text-white disabled:opacity-60" disabled={cadBusy !== null} onclick={openCadLayout}>
+                    {cadBusy === 'opening' ? $t('cadLayout.opening') : $t('cadLayout.open')}</button>
+                  <button type="button" class="rounded-lg border border-gray-300 px-3 py-1.5" disabled={cadBusy !== null} onclick={() => cadPlan = null}>{$t('cadLayout.cancel')}</button>
+                </div>
+              </div>
+            {/if}
+          </section>
+        {/if}
         {#each houseTemplates as layout, i}
           <TemplateCard name={layout.name} description={layout.description} area={layout.area} create={layout.create}
             stacked selected={openingLayout === i} busy={openingLayout !== null} onclick={() => openLayout(i)} />
