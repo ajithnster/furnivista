@@ -390,6 +390,8 @@ export interface CadModel {
   heightFrom(top: number): number | null;
   /** 2D: the piece rebuilt from the front and side views (rectangular parts: top, legs, panels), or null. */
   assembled(top: number): THREE.Group | null;
+  /** 2D: the same pieces as boxes in metres (x across and y up the top view, z from the floor), or null. */
+  partBoxes(top: number): PartBox[] | null;
   /** The model in metres, Y up (2D: view `top`'s outline raised to `height` metres). */
   build(height?: number, top?: number): THREE.Group;
 }
@@ -430,7 +432,7 @@ export function dxfToModel(text: string): CadModel {
     for (const list of got.tris.values()) for (let i = 0; i < list.length; i += 3) box.expandByPoint(new THREE.Vector3(list[i], list[i + 1], list[i + 2]));
     const ext = box.getSize(new THREE.Vector3()), unit = unitOf(dxf, Math.max(ext.x, ext.y, ext.z)), k = unit.metres;
     return { kind: '3d', unit, solidsSkipped: got.solids, size: { width: ext.x * k, depth: ext.y * k, height: ext.z * k },
-      views: [], top: 0, heightFrom: () => null, assembled: () => null, build: () => build3d(got, k) };
+      views: [], top: 0, heightFrom: () => null, assembled: () => null, partBoxes: () => null, build: () => build3d(got, k) };
   }
   const views = splitViews(got.paths, got.texts), top = guessTop(views);
   const tsize = views[top].box.getSize(new THREE.Vector2()), unit = unitOf(dxf, Math.max(tsize.x, tsize.y)), k = unit.metres;
@@ -441,6 +443,7 @@ export function dxfToModel(text: string): CadModel {
     top,
     heightFrom: t => { const r = roles(views, t), h = Math.max(...[r.front, r.side].filter(Boolean).map(v => v!.box.max.y - v!.box.min.y)); return h > 0 ? h * k : null; },
     assembled: t => assemble(views, t, k),
+    partBoxes: t => assembleBoxes(views, t)?.boxes.map(b => ({ x0: b.x0 * k, x1: b.x1 * k, y0: b.y0 * k, y1: b.y1 * k, z0: b.z0 * k, z1: b.z1 * k })) ?? null,
     build: (height = 0.75, t = top) => build2d(views[t].paths, k, height),
   };
 }
@@ -609,11 +612,12 @@ function rects(paths: Path2D[], tol: number): Rect[] {
   }
   return out;
 }
+export type PartBox = { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number };
 /** The piece from its front and side views: every rectangle of the front view (across × up) meets the
  * rectangles of the side view (deep × up) at the same height; where both show a part, that part is a box
  * (a top over its legs, each leg, a modesty panel). Kept where the top view has the piece. Rectangles
  * only: a drawing with curves or slants is raised from its top view instead. */
-function assemble(views: View[], t: number, k: number): THREE.Group | null {
+function assembleBoxes(views: View[], t: number): { boxes: PartBox[]; tol: number } | null {
   const { front, side } = roles(views, t);
   if (!front || !side) return null;
   const T = views[t].box, Tw = T.max.x - T.min.x, Td = T.max.y - T.min.y, tol = Math.max(Tw, Td) * 1e-3;
@@ -634,7 +638,12 @@ function assemble(views: View[], t: number, k: number): THREE.Group | null {
   const within = (a: typeof boxes[0], b: typeof boxes[0]) => a !== b && a.x0 >= b.x0 - tol && a.x1 <= b.x1 + tol && a.y0 >= b.y0 - tol
     && a.y1 <= b.y1 + tol && a.z0 >= b.z0 - tol && a.z1 <= b.z1 + tol;
   boxes = boxes.filter((a, i) => !boxes.some((b, j) => within(a, b) && (!within(b, a) || j < i)));
-  if (boxes.length < 2) return null;
+  return boxes.length < 2 ? null : { boxes, tol };
+}
+function assemble(views: View[], t: number, k: number): THREE.Group | null {
+  const got = assembleBoxes(views, t);
+  if (!got) return null;
+  const { boxes, tol } = got;
   // The parts at the top (the worktop) in one finish, the rest (legs, panels) in another: two colourable parts.
   const zTop = Math.max(...boxes.map(b => b.z1));
   const topMat = new THREE.MeshStandardMaterial({ color: 0xd9d4cc, roughness: 0.7, name: 'top' });

@@ -294,6 +294,15 @@ parts' box. Price: each part at the sheet's price of its nearest standard piece,
 (`pieceOf`: a 1500 × 600 top is 1.25 tops; the requirements list it as its own sized part, recipe
 scaled), plus fixings per top (wood supports, tie bars, hardware), glass holders, end clamps, accessory
 rails; overhead per top. The standard build laid out as parts prices as the sheet does (tested).
+**A finished product from a drawing** (Lay out parts → **Import DWG / DXF drawing**; openPlan3D
+`src/lib/workstation/cadProduct.ts`, boxes from cadFurniture `partBoxes`): a manufacturer's sheet with a top view
+plus front and side views (rectangles) is read like the furniture import; each box is named as a part by shape
+and height (thin slab at the top: tabletop; posts on the floor: legs, paired into one B1 leg across the depth;
+thin sheet on the floor: end panel; hanging under the top: modesty or wire tray; on the top: screen, flip box,
+name plate; a box on the floor: pedestal) and listed by kind and size, each marked *In inventory* or *New part*
+(guesses marked ?, kind changeable or *Leave out*). **Lay out** puts them on the layout at their places and
+sizes; saving the product then offers the new sizes as parts (below). A 3D drawing or one without front and
+side views is refused with a message. Tests: openPlan3D `tests/cad-product.test.ts`.
 **Parts and products database** (`server/officein_catalog.py`, `officein-catalog.service` on 127.0.0.1:8098,
 nginx `/officein/api/catalog/`; editor `PUBLIC_CATALOG_ENDPOINT`, `workstationCatalog.ts`): one SQLite file
 (`/var/lib/officein-catalog/catalog.db`) with materials, parts (prices for double- and single-sided clusters,

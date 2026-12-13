@@ -13,3 +13,6 @@ openPlan3D/*.zip
 
 # Client drawings: never commit (traced by hand into the templates)
 *.private.*
+
+# Claude Code personal settings
+.claude/settings.local.json

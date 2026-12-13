@@ -10,10 +10,10 @@
   import { placingFurnitureId, selectedTool, workstationBlock, workstationDraft, workstationDraftColors, workstationToPlace } from '$lib/stores/project';
   import { SINGLE_PLACEMENT, WORKSTATION_ID, changeBuild, formatRupees, workstationColors, workstationLabel, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
-  import { PIECES, SEAT_CHOICES, STRETCH, pieceOf, piecePrice, type FreePart, type PartKind, type WorkstationConfig } from '$lib/workstation/workstationBom';
+  import { PARTS, PART_KINDS, PIECES, SEAT_CHOICES, STRETCH, pieceOf, piecePrice, stretchedParts, type FreePart, type PartKind, type WorkstationConfig } from '$lib/workstation/workstationBom';
   import { assemblyToFree, partsBounds, withParts } from '$lib/workstation/workstationGeometry';
   import { duplicateOf, nextId, placePiece, resizePart, snapMove, snapTargets, turnPart, type Frame } from '$lib/workstation/workstationLayout';
-  import { catalogVersion } from '$lib/workstation/workstationCatalog';
+  import { catalogEndpoint, catalogVersion } from '$lib/workstation/workstationCatalog';
   import WorkstationBuilder from './WorkstationBuilder.svelte';
   import WorkstationColors from './WorkstationColors.svelte';
   import WorkstationSave from './WorkstationSave.svelte';
@@ -91,6 +91,65 @@
   function clearAll() {
     if (!parts.length || !confirm($t('workstation.clearConfirm'))) return;
     change([]); selected = null;
+  }
+
+  // ---- A finished product from a drawing (DWG / DXF): its parts found, checked, then laid out ----
+  type CadProduct = typeof import('$lib/workstation/cadProduct');
+  type Found = import('$lib/workstation/cadProduct').FoundPart & { group: string };
+  let importInput = $state<HTMLInputElement>();
+  let importBusy = $state(false);
+  let importError = $state('');
+  let importNote = $state('');
+  let review = $state<{ file: string; found: Found[]; lib: CadProduct } | null>(null);
+  async function importDrawing(file: File | undefined) {
+    if (!file) return;
+    importBusy = true; importError = ''; importNote = ''; review = null;
+    try {
+      // Loaded on use: the DXF reader is browser-only and stays out of the page's first load.
+      const [cad, lib] = await Promise.all([import('$lib/services/cadFurniture'), import('$lib/workstation/cadProduct')]);
+      const model = cad.dxfToModel(await cad.cadFileText(file));
+      if (model.kind === '3d') throw new Error($t('workstation.importNo3d'));
+      const boxes = model.partBoxes(model.top);
+      if (!boxes) throw new Error($t('workstation.importNoViews'));
+      const mmR = (v: number) => Math.round(v * 10);
+      const found = lib.findParts(boxes).map(f => ({ ...f, group: `${f.kind}|${mmR(f.sx)}|${mmR(f.sy)}|${mmR(f.z1 - f.z0)}|${f.unsure}` }));
+      review = { file: file.name, found, lib };
+    } catch (e) {
+      importError = e instanceof Error ? e.message : String(e);
+    } finally {
+      importBusy = false;
+      if (importInput) importInput.value = '';
+    }
+  }
+  /** The review list: one row per kind and size, with how many and whether the inventory has it. */
+  let reviewRows = $derived.by(() => {
+    void $catalogVersion;
+    if (!review) return [];
+    const rows = new Map<string, { group: string; first: Found; count: number }>();
+    for (const f of review.found) {
+      const row = rows.get(f.group);
+      if (row) row.count++; else rows.set(f.group, { group: f.group, first: f, count: 1 });
+    }
+    const lib = review.lib;
+    return [...rows.values()].map(r => {
+      const part = r.first.kind ? lib.layoutParts([r.first])[0] : null;
+      return { ...r, size: `${mm(r.first.sx)} × ${mm(r.first.sy)} × ${mm(r.first.z1 - r.first.z0)} mm`, known: part ? lib.inInventory(part) : null };
+    });
+  });
+  function setKind(group: string, kind: string) {
+    if (!review) return;
+    review.found = review.found.map(f => f.group === group ? { ...f, kind: (kind || null) as PartKind | null, unsure: false } : f);
+  }
+  function layOutDrawing() {
+    if (!review) return;
+    const list = review.lib.layoutParts(review.found);
+    if (parts.length && !confirm($t('workstation.importReplaceConfirm'))) return;
+    begin(); edit(list); frame = frameAround(list); selected = null; view = 'plan';
+    // What saving will offer: each new size once (as WorkstationSave lists them), if there is a parts database.
+    const count = stretchedParts(withParts($workstationDraft, list)).filter(s => !PARTS[s.part.id]).length;
+    importNote = !catalogEndpoint() ? $t('workstation.importDoneOffline')
+      : count ? $t('workstation.importDone', { count }) : $t('workstation.importDoneNone');
+    review = null;
   }
 
   /** A part from the palette: where it was dropped, or (clicked) in the middle of the placeholder, then
@@ -243,7 +302,42 @@
             <button type="button" class="wd-small" onclick={startStandard}>{$t('workstation.startStandard')}</button>
             <button type="button" class="wd-small" disabled={!parts.length} onclick={clearAll}>{$t('workstation.clearParts')}</button>
           </div>
+          <div class="wd-frame-row">
+            <button type="button" class="wd-small" disabled={importBusy} onclick={() => importInput?.click()}>
+              {importBusy ? $t('workstation.importReading') : $t('workstation.importDrawing')}</button>
+            <input bind:this={importInput} type="file" accept=".dxf,.dwg" hidden onchange={(e) => importDrawing((e.target as HTMLInputElement).files?.[0])} />
+          </div>
+          {#if importError}<p class="wd-error" role="alert">{importError}</p>{/if}
+          {#if importNote}<p class="wd-note" role="status">{importNote}</p>{/if}
         </div>
+        {#if review}
+          <div class="wd-import" role="group" aria-labelledby="wd-import-title">
+            <p id="wd-import-title" class="wd-import-title">{$t('workstation.importFoundTitle', { count: review.found.length, file: review.file })}</p>
+            <p class="wd-help">{$t('workstation.importFoundHelp')}</p>
+            <ul>
+              {#each reviewRows as row (row.group)}
+                <li>
+                  <span class="wd-import-count">{row.count} ×</span>
+                  <select value={row.first.kind ?? ''} aria-label={$t('workstation.importPartKind', { size: row.size })}
+                    onchange={(e) => setKind(row.group, (e.target as HTMLSelectElement).value)}>
+                    {#each PART_KINDS as kind}<option value={kind}>{$t(`workstation.kind.${kind}`)}</option>{/each}
+                    <option value="">{$t('workstation.importLeaveOut')}</option>
+                  </select>
+                  {#if row.first.unsure}<span class="wd-import-guess" title={$t('workstation.importFoundHelp')}>?</span>{/if}
+                  <span class="wd-import-size">{row.size}</span>
+                  {#if row.known !== null}
+                    <span class="wd-import-tag" class:wd-import-new={!row.known}>{row.known ? $t('workstation.importInInventory') : $t('workstation.importNewPart')}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+            <div class="wd-frame-row">
+              <button type="button" class="wd-small wd-primary" disabled={!review.found.some(f => f.kind)} onclick={layOutDrawing}>
+                {$t('workstation.importLayOut', { count: review.found.filter(f => f.kind).length })}</button>
+              <button type="button" class="wd-small" onclick={() => review = null}>{$t('workstation.cancel')}</button>
+            </div>
+          </div>
+        {/if}
         <section aria-label={$t('workstation.partsPalette')}>
           <span class="wd-label">{$t('workstation.partsPalette')}</span>
           <WorkstationPalette {colors} {counts} privacy={$workstationDraft.privacy} onadd={(kind, piece) => { view = 'plan'; addPiece(kind, piece); }}
@@ -340,6 +434,20 @@
   .wd-small { height: 2rem; padding: 0 0.625rem; border-radius: 8px; border: 1px solid var(--rw-line, #e2dccf); background: var(--rw-surface, #fbf9f5); font-size: 0.75rem; font-weight: 500; }
   .wd-small:hover:not(:disabled) { border-color: var(--rw-charcoal, #252925); }
   .wd-small:disabled { opacity: 0.45; }
+  .wd-error { font-size: 0.75rem; color: #b91c1c; }
+  .wd-note { font-size: 0.75rem; color: #166534; }
+  .wd-primary { background: var(--rw-olive, #657c3e); border-color: var(--rw-olive, #657c3e); color: #fff; }
+  .wd-primary:hover:not(:disabled) { background: var(--rw-olive-deep, #52662f); }
+  .wd-import { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-radius: 12px; border: 1px solid #e5c07b; background: #fdf8ec; }
+  .wd-import-title { font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
+  .wd-import ul { display: flex; flex-direction: column; gap: 0.5rem; }
+  .wd-import li { display: grid; grid-template-columns: auto 1fr auto; gap: 0.125rem 0.375rem; align-items: center; font-size: 0.75rem; }
+  .wd-import select { min-width: 0; height: 1.875rem; padding: 0 0.25rem; border-radius: 7px; border: 1px solid var(--rw-line, #e2dccf); background: #fff; font-size: 0.75rem; }
+  .wd-import-count { font-weight: 600; }
+  .wd-import-guess { width: 1.125rem; height: 1.125rem; border-radius: 999px; background: #e5c07b; text-align: center; font-weight: 700; line-height: 1.125rem; }
+  .wd-import-size { grid-column: 2; color: var(--rw-muted, #6e6a60); }
+  .wd-import-tag { grid-column: 3; justify-self: end; color: #166534; }
+  .wd-import-new { color: #92400e; font-weight: 600; }
   .wd-place { height: 2.5rem; border-radius: 10px; border: 1px solid var(--rw-charcoal, #252925); font-weight: 500; font-size: 0.875rem; color: var(--rw-charcoal, #252925); }
   .wd-place:hover:not(:disabled) { background: var(--rw-charcoal, #252925); color: #fff; }
   .wd-place:disabled { opacity: 0.45; }
