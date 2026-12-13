@@ -59,7 +59,8 @@
   import { addFurniture } from '$lib/stores/project';
   import { detectRooms, resolveRoomGeometry, getRoomPolygon, roomCentroid, roomLabelPosition } from '$lib/utils/roomDetection';
   import { getMaterial } from '$lib/utils/materials';
-  import { doorFrameBoxes, windowOuterBars } from '$lib/utils/openingFrames';
+  import { doorCasingBoxes, doorFrameBoxes, windowOuterBars } from '$lib/utils/openingFrames';
+  import { floorMaterial, stoneFloorMaterial, veneerMaterial } from '$lib/utils/surfaceFinish';
   import { DEPTH_ORDER, depthOffset, furnitureDepthOffsets } from '$lib/utils/depthOrder';
   import { columnGeometry } from '$lib/utils/columnGeometry';
   import { getWallTextureCanvas, getFloorTextureCanvas, setTextureLoadCallback } from '$lib/utils/textureGenerator';
@@ -804,30 +805,6 @@
   const BASEBOARD_HEIGHT = 8;
 
   // Create a canvas-based floor texture
-  function createFloorTexture(): THREE.CanvasTexture {
-    const size = 256;
-    const c = document.createElement('canvas');
-    c.width = size; c.height = size;
-    const cx = c.getContext('2d')!;
-    // Hardwood pattern
-    cx.fillStyle = '#c4a882';
-    cx.fillRect(0, 0, size, size);
-    for (let y = 0; y < size; y += 32) {
-      for (let x = 0; x < size; x += 64) {
-        const offset = (y / 32) % 2 === 0 ? 0 : 32;
-        cx.fillStyle = y % 64 < 32 ? '#b89b72' : '#d4b892';
-        cx.fillRect(x + offset, y, 62, 30);
-        cx.strokeStyle = '#a08060';
-        cx.lineWidth = 0.5;
-        cx.strokeRect(x + offset, y, 62, 30);
-      }
-    }
-    const tex = ownColorCanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(10, 10);
-    return tex;
-  }
-
   function setRoomLabelsVisible(visible: boolean) {
     wallGroup?.traverse(o => { if (o.userData.roomLabel) o.visible = visible; });
   }
@@ -1272,10 +1249,10 @@
     scene.add(rimLight);
 
     // Textured floor
-    const floorTex = createFloorTexture();
     const floorGeo = new THREE.PlaneGeometry(SITE_FLOOR_SIZE, SITE_FLOOR_SIZE);
     plainSiteFloor = floorGeo;
-    const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, side: THREE.DoubleSide, roughness: 0.8, ...depthOffset(DEPTH_ORDER.basePlane) });
+    // Honed light stone slabs under and round the building.
+    const floorMat = stoneFloorMaterial(SITE_FLOOR_SIZE, { side: THREE.DoubleSide, ...depthOffset(DEPTH_ORDER.basePlane) });
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     siteFloor = floorMesh;
     floorMesh.rotation.x = -Math.PI / 2;
@@ -1699,16 +1676,23 @@
       doorSpots.push({ floorId: floor.id, x: px, z: py, dx: Math.cos(angle), dz: Math.sin(angle), width: door.width, height: opening.top });
 
       const glazed = isGlazedDoor(door.type);
-      const frameMat = new THREE.MeshStandardMaterial(glazed
-        ? { color: new THREE.Color(doorFrameColor(door)), roughness: 0.4, metalness: 0.25, ...depthOffset(DEPTH_ORDER.openingFrame) }
-        : { color: new THREE.Color(doorFrameColor(door)), roughness: 0.6, ...depthOffset(DEPTH_ORDER.openingFrame) });
+      // Glazed doors: a metal frame; others: wood veneer under a satin lacquer.
+      const frameMat = glazed
+        ? new THREE.MeshStandardMaterial({ color: new THREE.Color(doorFrameColor(door)), roughness: 0.4, metalness: 0.25, ...depthOffset(DEPTH_ORDER.openingFrame) })
+        : veneerMaterial(new THREE.Color(doorFrameColor(door)), depthOffset(DEPTH_ORDER.openingFrame));
       // Wooden leaves follow a chosen frame colour; unset, they keep the natural wood.
-      const leafColor = new THREE.Color(isDoorFrameColor(door.frameColor) ? door.frameColor : 0x8B6914);
+      const leafColor = new THREE.Color(isDoorFrameColor(door.frameColor) ? door.frameColor : 0x9a6a45);   // walnut veneer
       const doorHeight = opening.top;
 
       // Clip jambs and header too when an opening reaches the wall profile.
       for (const box of doorFrameBoxes(path, opening, wt)) {
         addOpeningFrame(wall, box.center / length, box.width, box.bottom, box.height, box.depth, frameMat);
+      }
+      // An architrave round wooden doors and plain doorways, on both faces of the wall.
+      if (!glazed && door.type !== 'garage') {
+        for (const box of doorCasingBoxes(path, opening, wt)) {
+          addOpeningFrame(wall, box.center / length, box.width, box.bottom, box.height, box.depth, frameMat);
+        }
       }
 
       if (door.type === 'opening') {
@@ -1733,7 +1717,7 @@
         // the hinge side (where the plan symbol draws the dashed pocket). It slides no
         // further than the wall runs, and on a curved wall only while the straight slab
         // stays inside the wall faces; the rest of the door stays across the opening.
-        const slabMat = new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.5 });
+        const slabMat = veneerMaterial(leafColor);
         const pullMat = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.4, metalness: 0.6 });
         const group = new THREE.Group();
         group.position.set(px, 0, py);
@@ -1871,14 +1855,15 @@
         // Wooden door leaves, slightly ajar (15°), opening toward the face the plan symbol
         // draws. A single door has one leaf on the saved hinge; a double door has two
         // half-width leaves hinged at opposite jambs that part in the middle.
-        const panelMat = new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.5 });
-        const recessMat = new THREE.MeshStandardMaterial({ color: leafColor.clone().multiplyScalar(0.88), roughness: 0.55 });
+        const panelMat = veneerMaterial(leafColor);
+        const recessMat = veneerMaterial(leafColor.clone().multiplyScalar(0.88), { roughness: 0.6 });
         const leafGlassMat = new THREE.MeshStandardMaterial({
           color: 0xa8d8ea, transparent: true, opacity: 0.3,
           roughness: 0.05, metalness: 0.1, side: THREE.DoubleSide
         });
         const leafStyle = door.leafStyle ?? 'slab';
-        const handleMat = new THREE.MeshStandardMaterial({ color: 0xc0c0c0, metalness: 0.8, roughness: 0.2 });
+        // Brushed stainless steel lever handles.
+        const handleMat = new THREE.MeshStandardMaterial({ color: 0xd4d6d8, metalness: 0.9, roughness: 0.32 });
         const gap = door.type === 'double' ? 1 : 2;
         for (const { width: leafW, pose } of swingLeaves(left, right, door)) {
           if (leafW <= gap + 2) continue;
@@ -1888,16 +1873,21 @@
           panelMesh.rotation.y = -pose.yaw;
           wallGroup.add(panelMesh);
 
-          // Door handle (small sphere) near the leaf's free edge
-          const handleMesh = new THREE.Mesh(new THREE.SphereGeometry(3, 8, 8), handleMat);
-          const handleLocalX = leafW - 12;
-          handleMesh.position.set(
-            panelMesh.position.x + handleLocalX * Math.cos(pose.yaw),
-            handleY,
-            panelMesh.position.z + handleLocalX * Math.sin(pose.yaw)
-          );
-          handleMesh.userData.xray = true;
-          wallGroup.add(handleMesh);
+          // A lever handle on each face near the leaf's free edge: a round rose, and the lever turned
+          // back toward the hinge (leaf space: x from the hinge, y about the leaf's middle, z through it).
+          const hx = leafW - gap - 8, hy = handleY - (doorHeight / 2 - 2);
+          for (const face of [-1, 1]) {
+            const rose = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.8, 24), handleMat);
+            rose.rotation.x = Math.PI / 2;
+            rose.position.set(hx, hy, face * 2.4);
+            const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 3.2, 12), handleMat);
+            neck.rotation.x = Math.PI / 2;
+            neck.position.set(hx, hy, face * 4);
+            const lever = new THREE.Mesh(new THREE.CapsuleGeometry(0.85, 11, 4, 12), handleMat);
+            lever.rotation.z = Math.PI / 2;
+            lever.position.set(hx - 5.5, hy, face * 5.4);
+            for (const m of [rose, neck, lever]) { m.castShadow = true; m.userData.xray = true; panelMesh.add(m); }
+          }
         }
       }
     }
@@ -2025,17 +2015,10 @@
         const floorMat = getMaterial(room.floorTexture);
         const floorCanvas = getFloorTextureCanvas(room.floorTexture);
         if (floorCanvas) {
-          const tex = ownColorCanvasTexture(floorCanvas);
-          tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-          // Tile every 200cm — now UVs are 0-1, so repeat = room size / tile size
+          // Tile every 200cm — now UVs are 0-1, so repeat = room size / tile size. Relief and gloss come
+          // from the photo, the finish (lacquer, polish) from the kind of floor.
           const tileSizeCm = 200;
-          tex.repeat.set(roomW / tileSizeCm, roomH / tileSizeCm);
-          material = new THREE.MeshStandardMaterial({
-            map: tex,
-            roughness: floorMat.roughness ?? 0.8,
-            transparent: false,
-            opacity: 1.0
-          });
+          material = floorMaterial(room.floorTexture, floorCanvas, roomW / tileSizeCm, roomH / tileSizeCm, floorMat.roughness ?? 0.8, floorMat.pattern);
         } else {
           material = new THREE.MeshStandardMaterial({
             color: new THREE.Color(floorMat.color),

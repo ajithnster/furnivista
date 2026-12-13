@@ -68,7 +68,7 @@ it('is where the viewer takes every polygon offset from', () => {
   expect(viewer).not.toMatch(/polygonOffset/);
   const applied = new Set([...viewer.matchAll(/depthOffset\(DEPTH_ORDER\.(\w+)\)/g)].map(match => match[1]));
   expect([...applied].sort()).toEqual(Object.keys(DEPTH_ORDER).filter(key => key !== 'furniture').sort());
-  expect(viewer).toMatch(/const floorMat = new THREE\.MeshStandardMaterial\(\{[^}]*\.\.\.depthOffset\(DEPTH_ORDER\.basePlane\) \}\)/);
+  expect(viewer).toMatch(/const floorMat = stoneFloorMaterial\(SITE_FLOOR_SIZE, \{[^}]*\.\.\.depthOffset\(DEPTH_ORDER\.basePlane\) \}\)/);
   expect(viewer).toContain('Object.assign(groundMat, depthOffset(DEPTH_ORDER.ground));');
   expect(viewer).toContain('Object.assign(material, depthOffset(DEPTH_ORDER.roomFloor));');
   expect(viewer).toContain('const furnitureOffsets = furnitureDepthOffsets(floor.furniture);');

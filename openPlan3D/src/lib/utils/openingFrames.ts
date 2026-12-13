@@ -33,6 +33,19 @@ export function doorFrameBoxes(path: WallPath, opening: WallOpening, wallThickne
   ]).map(box => ({ ...box, depth }));
 }
 
+const CASING = 7;
+
+/** The architrave round a door: a moulding CASING wide outside its jambs and header, standing 2.5 cm proud of
+ * each wall face (1 cm more than the jambs), as clipped by the wall. */
+export function doorCasingBoxes(path: WallPath, opening: WallOpening, wallThickness: number) {
+  const { left, right, top } = opening, depth = wallThickness + 5, outer = DOOR_JAMB + CASING;
+  return present([
+    frameMember(path, { left: left - outer, right: left - DOOR_JAMB, bottom: opening.bottom, top: top + outer }, 'right'),
+    frameMember(path, { left: right + DOOR_JAMB, right: right + outer, bottom: opening.bottom, top: top + outer }, 'left'),
+    frameMember(path, { left: left - DOOR_JAMB, right: right + DOOR_JAMB, bottom: top + DOOR_JAMB, top: top + outer }, 'bottom'),
+  ]).map(box => ({ ...box, depth }));
+}
+
 /** A window's outer frame bars, `bar` wide, around its `opening` on the wall `path` (cm). */
 export function windowOuterBars(path: WallPath, opening: WallOpening, bar: number) {
   const { left, right, bottom, top } = opening;
