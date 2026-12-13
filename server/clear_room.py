@@ -191,6 +191,51 @@ def render_prompt(style: str, lighting: str, mood: str) -> str:
         "DESIGN. DO NOT CHANGE THE ORIGINAL FURNITURE. MAKE THE EXISTING DESIGN LOOK REAL.")
 
 
+# Officein (requests that nginx marks X-Site: officein): the Rockworth office visualization brief (as the
+# walkthrough video in officein_aivideo.py), with the chosen style, lighting and mood and the camera kept.
+OFFICE_RENDER_BRIEF = (
+    'The supplied 3D scene contains three distinct sources of truth:\n'
+    '1. CLIENT LAYOUT: the original AutoCAD-derived office layout determines spatial arrangement, walls, columns, '
+    'doors and furniture positions.\n'
+    '2. ROCKWORTH PRODUCT LIBRARY: the actual 3D chair models determine the appearance and construction of the '
+    'chairs.\n'
+    '3. WORKSTATION DESIGNER: the assembled 3D workstation models determine the appearance, materials and '
+    'construction of the desks and their components.\n'
+    'ABSOLUTE DESIGN PRESERVATION. Treat the supplied 3D scene as the authoritative representation of the '
+    'project. Do not redesign, replace, reinterpret or regenerate any existing furniture. Preserve: the original '
+    'office layout and architectural geometry; exact furniture positions and orientations; the actual Rockworth '
+    'chair models and their individual design characteristics; the actual workstation assemblies and component '
+    'configurations; tabletop dimensions, frame structures and glass screen arrangements; pedestals, castors, '
+    'legs and supporting structures; original furniture quantities, proportions and dimensions; all existing '
+    'architectural elements. Do not substitute generic furniture for actual product models. Do not modify product '
+    'geometry or invent missing components.\n'
+    'MATERIAL REALISM. Enhance the existing product materials without changing their specifications: realistic '
+    'laminate and wood grain; detailed grey powder-coated metal frames; accurate glass transparency and '
+    'reflections; realistic upholstery, mesh and chair materials; natural shadows beneath furniture; accurate '
+    'surface finishes and edge details.\n'
+    'ARCHITECTURAL ENHANCEMENT. Improve the overall office environment using natural daylight, professional '
+    'ceiling lighting, realistic global illumination, physically accurate reflections, ambient occlusion and '
+    'contact shadows, high-quality flooring and wall textures, subtle architectural detailing, and balanced '
+    'colour temperature and exposure. Any environmental enhancements must not obstruct, hide or alter existing '
+    'furniture.\n'
+    'VISUAL PRESENTATION. Keep the exact camera position, angle, framing and field of view of this view; do not '
+    'crop or zoom. Realistic perspective and depth, clear visibility of the actual furniture products, natural '
+    'lighting and shadows, high-resolution textures, physically based rendering, photorealistic material '
+    'response, cinematic but realistic presentation quality.\n'
+    'FINAL OBJECTIVE. Make the supplied office project look like a photograph of a completed, professionally '
+    'executed corporate office, comparable to premium architectural visualization used by international furniture '
+    'manufacturers and commercial interior design firms.\n'
+    'CRITICAL INSTRUCTION: the original client layout, the actual Rockworth chair models and the actual '
+    'Workstation Designer products must remain unchanged. Improve the rendering and presentation, not the '
+    'underlying products or design.'
+)
+
+
+def office_render_prompt(style: str, lighting: str, mood: str) -> str:
+    return ("Transform the supplied 3D office scene into a premium, photorealistic corporate interior visualization.\n"
+            f"Style: {style}. Lighting: {lighting}. Mood: {mood}.\n" + OFFICE_RENDER_BRIEF)
+
+
 ASPECTS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
 
 lock = threading.Lock()
@@ -663,7 +708,8 @@ class Handler(BaseHTTPRequestHandler):
             style, lighting, mood = q.get("style", "photorealistic"), q.get("lighting", "natural daylight"), q.get("mood", "warm and inviting")
             if style not in RENDER_STYLES or lighting not in RENDER_LIGHTING or mood not in RENDER_MOODS:
                 return self.error(400, "Unknown style, lighting or mood.")
-            prompt = render_prompt(style, lighting, mood)
+            office = self.headers.get("X-Site") == "officein"
+            prompt = (office_render_prompt if office else render_prompt)(style, lighting, mood)
         else:
             return self.error(404, "not found")
         n = int(self.headers.get("Content-Length") or 0)

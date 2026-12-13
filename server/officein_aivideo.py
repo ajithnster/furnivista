@@ -85,44 +85,48 @@ POLL_EVERY = 8                  # seconds between asking OpenRouter about one jo
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
 DONE = {"completed", "failed", "cancelled", "expired"}
 
-# The client's interior-visualization brief (shared with the House plan render in clear_room.py), with the
-# camera section made "keep the camera as it moves" for a video, and the text and audio lines added.
+# The Rockworth office visualization brief (also the Officein render in clear_room.py), with the camera
+# section made "keep the camera as it moves" for a video, and the text and audio lines added.
 PROMPT = (
-    "Transform this 3D office walkthrough video into an exceptionally realistic, premium-quality interior visualization film.\n"
-    "1. STRICT DESIGN PRESERVATION (HIGHEST PRIORITY). Treat the supplied video as the absolute source of truth. "
-    "Preserve the original architectural layout and spatial arrangement. Maintain all furniture in its exact original "
-    "position, orientation, proportions and dimensions. Preserve the original furniture design, construction, shapes and "
-    "structural details. Do not redesign, replace, simplify, distort or reinterpret any furniture. Retain all existing "
-    "components, including tables, workstations, chairs, storage units, partitions, cabinets, shelves and accessories. "
-    "Preserve the exact number of furniture items and components. Maintain the original door, window, wall, ceiling and "
-    "flooring positions. Do not add, remove or relocate any elements that affect the design or functionality.\n"
-    "2. REALISTIC MATERIALS AND TEXTURES. Enhance the existing materials with physically realistic textures: natural wood "
-    "grain and laminate finishes; realistic MDF, plywood and particle board surfaces; accurate metal finishes, including "
-    "powder-coated steel and aluminium; realistic glass transparency and reflections; detailed fabric, leather, mesh and "
-    "upholstery textures; natural surface imperfections and subtle material variations. Retain the original material "
-    "colours and specifications wherever provided. Never change the material type of any component.\n"
-    "3. PROFESSIONAL LIGHTING. Natural daylight and realistic window illumination; soft ambient and indirect lighting; "
-    "physically accurate shadows and ambient occlusion; balanced ceiling and task lighting; realistic highlights and "
-    "reflections; natural exposure without excessive brightness or darkness.\n"
-    "4. PREMIUM INTERIOR PRESENTATION. Improve the visual appeal of the surrounding environment while respecting the "
-    "original design: enhance wall, ceiling and flooring finishes; improve glass partitions and reflective surfaces; add "
-    "realistic environmental depth and visual detailing; use tasteful decorative elements only in genuinely unused areas, "
-    "without obstructing furniture or changing the layout; maintain a sophisticated, professional and contemporary "
-    "interior aesthetic.\n"
-    "5. RENDERING QUALITY. Physically based rendering, realistic global illumination, ray-traced reflections, detailed "
-    "textures, natural shadows and professional architectural visualization techniques. Avoid artificial-looking "
-    "surfaces, exaggerated reflections, oversaturated colours, plastic-looking furniture and unrealistic lighting.\n"
-    "6. CAMERA. Keep the camera exactly as it moves in this video: the same path, framing, height, speed and timing, "
-    "smooth and stable, never passing through walls or furniture; keep the elevated establishing and closing views as "
-    "they are. Natural perspective and realistic proportions, clear visibility of furniture details, appropriate depth, "
-    "contrast and exposure, sharp and detailed frames.\n"
-    "7. FINAL OUTPUT. A premium, photorealistic film that looks like footage of a completed, professionally executed "
-    "interior project, suitable for client presentations, marketing materials and commercial proposals. "
-    "Keep any white text (room names in the lower left, titles in the centre) exactly as it is. "
-    "Audio: silence or very quiet room tone only; no music, narration, dialogue or sound effects (music is added afterwards).\n"
-    "ABSOLUTE PRIORITY: preserve the original design, furniture geometry, dimensions, quantity, materials and spatial "
-    "arrangement. Improve ONLY visual quality, material realism, lighting, textures and presentation. DO NOT INVENT A NEW "
-    "DESIGN. DO NOT CHANGE THE ORIGINAL FURNITURE. MAKE THE EXISTING DESIGN LOOK REAL."
+    'Transform the supplied 3D office walkthrough video into a premium, photorealistic corporate interior '
+    'visualization film.\n'
+    'The supplied video contains three distinct sources of truth:\n'
+    '1. CLIENT LAYOUT: the original AutoCAD-derived office layout determines spatial arrangement, walls, columns, '
+    'doors and furniture positions.\n'
+    '2. ROCKWORTH PRODUCT LIBRARY: the actual 3D chair models determine the appearance and construction of the '
+    'chairs.\n'
+    '3. WORKSTATION DESIGNER: the assembled 3D workstation models determine the appearance, materials and '
+    'construction of the desks and their components.\n'
+    'ABSOLUTE DESIGN PRESERVATION. Treat the supplied video as the authoritative representation of the project. '
+    'Do not redesign, replace, reinterpret or regenerate any existing furniture. Preserve: the original office '
+    'layout and architectural geometry; exact furniture positions and orientations; the actual Rockworth chair '
+    'models and their individual design characteristics; the actual workstation assemblies and component '
+    'configurations; tabletop dimensions, frame structures and glass screen arrangements; pedestals, castors, '
+    'legs and supporting structures; original furniture quantities, proportions and dimensions; all existing '
+    'architectural elements. Do not substitute generic furniture for actual product models. Do not modify product '
+    'geometry or invent missing components.\n'
+    'MATERIAL REALISM. Enhance the existing product materials without changing their specifications: realistic '
+    'laminate and wood grain; detailed grey powder-coated metal frames; accurate glass transparency and '
+    'reflections; realistic upholstery, mesh and chair materials; natural shadows beneath furniture; accurate '
+    'surface finishes and edge details.\n'
+    'ARCHITECTURAL ENHANCEMENT. Improve the overall office environment using natural daylight, professional '
+    'ceiling lighting, realistic global illumination, physically accurate reflections, ambient occlusion and '
+    'contact shadows, high-quality flooring and wall textures, subtle architectural detailing, and balanced '
+    'colour temperature and exposure. Any environmental enhancements must not obstruct, hide or alter existing '
+    'furniture.\n'
+    'VISUAL PRESENTATION. Keep the camera exactly as it moves in this video: the same path, framing, height, '
+    'speed and timing, smooth and stable, never passing through walls or furniture; keep the elevated '
+    'establishing and closing views as they are. Realistic perspective and depth, clear visibility of the actual '
+    'furniture products, natural lighting and shadows, high-resolution textures, physically based rendering, '
+    'photorealistic material response, cinematic but realistic presentation quality.\n'
+    'FINAL OBJECTIVE. Make the supplied office project look like footage of a completed, professionally executed '
+    'corporate office, comparable to premium architectural visualization used by international furniture '
+    'manufacturers and commercial interior design firms.\n'
+    'Keep any white text (room names in the lower left, titles in the centre) exactly as it is. Audio: silence or '
+    'very quiet room tone only; no music, narration, dialogue or sound effects (music is added afterwards).\n'
+    'CRITICAL INSTRUCTION: the original client layout, the actual Rockworth chair models and the actual '
+    'Workstation Designer products must remain unchanged. Improve the rendering and presentation, not the '
+    'underlying products or design.'
 )
 
 SCHEMA = """
