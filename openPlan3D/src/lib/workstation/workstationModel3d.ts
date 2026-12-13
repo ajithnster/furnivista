@@ -10,6 +10,9 @@ import type { WorkstationColors } from './workstationItem';
 import { TOP_H, TOP_T, freePartsOf, partLevel } from './workstationGeometry';
 import { screenColor } from './workstationPlan';
 
+/** A pedestal's castors (cm): the body starts this high; the wheels touch the floor. */
+const CASTOR_H = 5, WHEEL_R = 1.8;
+
 function material(color: string, roughness = 0.6, metalness = 0.05, opacity = 1) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, transparent: opacity < 1, opacity });
 }
@@ -57,8 +60,16 @@ export function createWorkstationModel(c: WorkstationConfig, colors: Workstation
       case 'flipbox': box(p.w, h, p.d, dark, 0, z + h / 2, 0); break;
       case 'namePlate': box(p.w, h, 0.6, metal, 0, z + h / 2, 0); break;
       case 'pedestal':
-        // Drawers face its front (+z), towards the seat.
-        box(p.w, p.h - 5, p.d, pedestalBody, 0, 5 + (p.h - 5) / 2, 0);
+        // A mobile pedestal: the body on four castors (a swivel plate and a wheel on the floor at each corner);
+        // drawers face its front (+z), towards the seat.
+        box(p.w, p.h - CASTOR_H, p.d, pedestalBody, 0, CASTOR_H + (p.h - CASTOR_H) / 2, 0);
+        for (const cx of [-p.w / 2 + 4, p.w / 2 - 4]) for (const cz of [-p.d / 2 + 4, p.d / 2 - 4]) {
+          box(3.4, 0.6, 3.4, dark, cx, CASTOR_H - 0.3, cz);                          // swivel plate
+          box(1.2, 1.6, 2.2, dark, cx, CASTOR_H - 1.4, cz);                          // fork
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 1.6, 16), dark);
+          wheel.rotation.z = Math.PI / 2; wheel.position.set(cx, WHEEL_R, cz); wheel.castShadow = true;
+          node.add(wheel);
+        }
         for (const y of [p.h - 12, p.h - 32]) box(p.w - 6, 0.6, 0.6, metal, 0, y, p.d / 2 + 0.3);
         break;
     }
