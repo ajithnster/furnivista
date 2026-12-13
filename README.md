@@ -165,7 +165,10 @@ with the leaf line; swings into the room), blue lines in it a window. Non-rectan
 carried over yet.
 
 Live at **medharank.com/officein** (nginx block: `server/nginx-officein.conf`, after the /showroomin
-block). It shares the /showroomin API (same limits; quotes land in the same list, /showroomin/quotes/).
+block). **Login:** everything under /officein (pages, editor, its APIs) is behind nginx basic auth,
+user `admin`, hash in `/etc/nginx/officein.htpasswd`. Change the password:
+`printf 'NEW' | openssl passwd -apr1 -stdin` → `admin:<hash>` in that file, then `systemctl reload nginx`.
+It shares the /showroomin API (same limits; quotes land in the same list, /showroomin/quotes/).
 Its **Workplace plan** editor is its own openPlan3D: `server/openplan3d-office.service` (127.0.0.1:8096,
 `/opt/openplan3d-office`, built with `BASE_PATH=/officein/plan BUILD_DIR=build-officein`), with
 `PUBLIC_TEMPLATE_SET=workplace`: only workplace templates (`workplaceTemplates` in openPlan3D
