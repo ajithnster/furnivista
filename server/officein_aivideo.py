@@ -1,11 +1,16 @@
 """Realistic walkthrough videos for the Workplace plan (medharank.com/officein/api/ai-video/).
 
 The editor makes a walkthrough video of a plan in the browser (plain 3D) and cuts it into pieces of at most
-15 seconds. Each piece comes here; this service asks an AI video model on OpenRouter (FLUX Video Edit; Gemini
-Omni was failing nearly every edit) to redo it as real camera footage, keeping the camera, the rooms and the
-furniture, and hands the result back. The editor joins the pieces again. The OpenRouter key stays on this
-server; the prompt is fixed here. FLUX fetches the piece from a public address: GET /inputs/<token>.mp4, a
-random token that is only given to OpenRouter, the file deleted when the piece is done.
+15 seconds. Each piece comes here; this service asks an AI video model to redo it as real camera footage,
+keeping the camera, the rooms and the furniture, and hands the result back. The editor joins the pieces again.
+The keys stay on this server; the prompt is fixed here.
+
+Two providers:
+  gemini      Gemini Omni straight from the Gemini API (default when GEMINI_API_KEY is set). One synchronous call
+              a piece, made in a thread here. Google refuses video editing from the EEA, Switzerland and the UK,
+              so from this server (France) the call goes out through GEMINI_PROXY (a US proxy).
+  openrouter  FLUX Video Edit on OpenRouter. FLUX fetches the piece from a public address:
+              GET /inputs/<token>.mp4, a random token only given to OpenRouter, deleted when the piece is done.
 
     GET  /                  {enabled, pricePerSecond, maxSeconds, dailyLimit, spentToday}
     POST /jobs?seconds=N    body: one MP4 piece (video/mp4, 3–15 s, at most 25 MB) → {id, estimate}
@@ -17,8 +22,13 @@ Money is limited: each day (UTC) at most DAILY_LIMIT_USD is spent (pieces under 
 estimate), and each visitor may send at most JOBS_PER_IP_HOUR pieces an hour. Pieces and results are
 deleted after KEEP_HOURS. Standard library only; no client addresses are stored.
 
-Environment:
-    OR_KEY            the OpenRouter API key (from an EnvironmentFile readable by root only)
+Environment (from an EnvironmentFile readable by root only):
+    GEMINI_API_KEY    the Gemini API key; when set, Gemini is used
+    GEMINI_PROXY      http://user:pass@host:port, the proxy Gemini calls go through (needed outside the US)
+    GEMINI_MODEL      default gemini-omni-1.2-flash
+    GEMINI_RESOLUTION default 720p (or 360p, about a third of the price)
+    AIVIDEO_PROVIDER  gemini or openrouter, to choose when both keys are set
+    OR_KEY            the OpenRouter API key
     PORT              default 8099 (bind 127.0.0.1; nginx proxies /officein/api/ai-video/ here)
     AIVIDEO_DIR       default /var/lib/officein-aivideo
     DAILY_LIMIT_USD   default 10
@@ -43,7 +53,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8099"))
 DIR = os.environ.get("AIVIDEO_DIR", "/var/lib/officein-aivideo")
-KEY = os.environ.get("OR_KEY", "").strip()
+OR_KEY = os.environ.get("OR_KEY", "").strip()
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_PROXY = os.environ.get("GEMINI_PROXY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-omni-1.2-flash")
+GEMINI_RESOLUTION = os.environ.get("GEMINI_RESOLUTION", "720p")
+GEMINI_API = os.environ.get("GEMINI_API", "https://generativelanguage.googleapis.com/v1beta")
+PROVIDER = os.environ.get("AIVIDEO_PROVIDER", "gemini" if GEMINI_KEY else "openrouter")
+GEMINI = PROVIDER == "gemini"
+KEY = GEMINI_KEY if GEMINI else OR_KEY
 DAILY_LIMIT = float(os.environ.get("DAILY_LIMIT_USD", "10"))
 JOBS_PER_IP_HOUR = int(os.environ.get("JOBS_PER_IP_HOUR", "12"))
 KEEP_HOURS = float(os.environ.get("KEEP_HOURS", "48"))
@@ -53,8 +71,10 @@ PUBLIC_BASE = os.environ.get("PUBLIC_BASE", "https://medharank.com/officein/api/
 # OpenRouter's price a second of output: FLUX Video Edit 3 cents (no sound: the editor adds music); Gemini Omni
 # 1.2 Flash at 720p with sound.
 PRICES = {"black-forest-labs/flux-video-edit": 0.03, "google/gemini-omni-1.2-flash": 0.069504}
-PRICE_PER_SECOND = PRICES.get(MODEL, 0.07)
-INLINE = MODEL.startswith("google/gemini-omni")   # Gemini Omni takes the video in the request; others fetch it
+# Gemini API's price a second of output video, by resolution.
+GEMINI_PRICES = {"360p": 0.023, "720p": 0.07, "1080p": 0.14}
+PRICE_PER_SECOND = GEMINI_PRICES.get(GEMINI_RESOLUTION, 0.07) if GEMINI else PRICES.get(MODEL, 0.07)
+INLINE = GEMINI or MODEL.startswith("google/gemini-omni")   # Gemini Omni takes the video in the request; others fetch it
 TOKEN = re.compile(r"^[A-Za-z0-9_-]{24,64}$")
 # FLUX Video Edit refuses a 15 s piece (HTTP 422) and takes 14 s ones; Gemini Omni takes up to 15 s.
 MAX_SECONDS = 15 if INLINE else 14
@@ -110,6 +130,12 @@ def init():
         db.executescript(SCHEMA)
         with contextlib.suppress(sqlite3.OperationalError):
             db.execute("ALTER TABLE jobs ADD COLUMN input_token TEXT")
+        # A Gemini piece is made in a thread of this process: one under way when it stopped is lost. Pieces
+        # that never finished in two hours are given up, so they stop counting against the day's limit.
+        db.execute("UPDATE jobs SET status = 'failed', error = 'interrupted' WHERE remote_id = 'gemini' AND status NOT IN "
+                   "('completed','failed','cancelled','expired')")
+        db.execute("UPDATE jobs SET status = 'expired', error = 'never finished' WHERE status NOT IN "
+                   "('completed','failed','cancelled','expired') AND created_at < ?", (time.time() - 7200,))
 
 
 def input_path(token):
@@ -172,7 +198,10 @@ _credit = {"at": 0.0, "left": None}
 
 def credit_left(db):
     """What the OpenRouter key may still spend (its own limit, set on OpenRouter), less the pieces under way that
-    it has not been charged for yet; None when the key has no limit or cannot be asked."""
+    it has not been charged for yet; None when the key has no limit or cannot be asked (or for Gemini, which
+    has no such limit to ask about)."""
+    if GEMINI:
+        return None
     if time.time() - _credit["at"] > 60:
         try:
             data = openrouter("GET", "/key", timeout=15).get("data") or {}
@@ -230,6 +259,11 @@ def submit(data, seconds):
             db.execute("INSERT INTO jobs (id, created_at, day, seconds, estimate, status) VALUES (?, ?, ?, ?, ?, 'submitting')",
                        (job_id, time.time(), today(), seconds, estimate))
     print(f"officein-aivideo: piece of {seconds} s, {len(data) / 1e6:.1f} MB", file=sys.stderr, flush=True)
+    if GEMINI:
+        with connect() as db:
+            db.execute("UPDATE jobs SET remote_id = 'gemini', status = 'in_progress' WHERE id = ?", (job_id,))
+        threading.Thread(target=gemini_job, args=(job_id, data, estimate), daemon=True).start()
+        return {"id": job_id, "estimate": estimate}
     if INLINE:
         body = {"model": MODEL, "task": "edit", "duration": seconds, "resolution": "720p", "prompt": PROMPT,
                 "input_references": [{"type": "video_url", "video_url": {"url": "data:video/mp4;base64," + base64.b64encode(data).decode()}}]}
@@ -264,6 +298,65 @@ def submit(data, seconds):
     return {"id": job_id, "estimate": estimate}
 
 
+def gemini_call(method, url, body=None, timeout=60):
+    handlers = [urllib.request.ProxyHandler({"https": GEMINI_PROXY, "http": GEMINI_PROXY} if GEMINI_PROXY else {})]
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"})
+    with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as r:
+        data = r.read(MAX_RESULT + 1)
+        if len(data) > MAX_RESULT:
+            raise ValueError("The result is too large.")
+        return data
+
+
+def gemini_video(res):
+    """The MP4 in a Gemini interactions answer: inline, or a file to fetch."""
+    for step in res.get("steps") or []:
+        for c in step.get("content") or []:
+            if c.get("type") != "video":
+                continue
+            if c.get("data"):
+                return base64.b64decode(c["data"])
+            uri = c.get("uri") or c.get("file_uri")
+            if uri:
+                name = re.search(r"files/[A-Za-z0-9_-]+", uri)
+                url = f"{GEMINI_API}/{name.group(0)}:download?alt=media" if name else uri
+                return gemini_call("GET", url, timeout=300)
+    raise ValueError("no video in the answer")
+
+
+def gemini_job(job_id, data, estimate):
+    """Make one piece with Gemini Omni; the call answers when the video is made (about 10 s a second of video)."""
+    body = {"model": GEMINI_MODEL,
+            "input": [{"type": "user_input", "content": [
+                {"type": "video", "mime_type": "video/mp4", "data": base64.b64encode(data).decode()},
+                {"type": "text", "text": PROMPT}]}],
+            "response_format": {"type": "video", "resolution": GEMINI_RESOLUTION}}
+    started, st, cost, error = time.time(), "failed", None, None
+    try:
+        res = json.loads(gemini_call("POST", f"{GEMINI_API}/interactions", body, timeout=900))
+        video = gemini_video(res)
+        if not is_mp4(video):
+            raise ValueError("not an MP4")
+        tmp = video_path(job_id) + ".part"
+        with open(tmp, "wb") as f:
+            f.write(video)
+        os.replace(tmp, video_path(job_id))
+        # The answer gives tokens, not money: the piece is charged at the published price a second.
+        st, cost = "completed", estimate
+        print(f"officein-aivideo: gemini piece done in {time.time() - started:.0f} s", file=sys.stderr, flush=True)
+    except urllib.error.HTTPError as e:
+        detail = e.read(2000).decode("utf-8", "replace")
+        error = f"refused ({e.code})"
+        print(f"officein-aivideo: gemini refused {e.code}: {detail[:300]}", file=sys.stderr, flush=True)
+    except Exception as e:
+        error = "unreachable" if isinstance(e, (urllib.error.URLError, TimeoutError, OSError)) else "no video"
+        print(f"officein-aivideo: gemini failed: {e}", file=sys.stderr, flush=True)
+    with connect() as db:
+        db.execute("UPDATE jobs SET status = ?, cost = ?, error = ?, polled_at = ? WHERE id = ?",
+                   (st, cost, error, time.time(), job_id))
+
+
 _job_locks = {}
 
 
@@ -277,7 +370,7 @@ def status(job_id):
     with lock:
         with connect() as db:
             row = db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if row["status"] not in DONE and row["remote_id"] and time.time() - row["polled_at"] >= POLL_EVERY:
+        if row["status"] not in DONE and row["remote_id"] and row["remote_id"] != "gemini" and time.time() - row["polled_at"] >= POLL_EVERY:
             try:
                 res = openrouter("GET", "/videos/" + row["remote_id"])
             except Exception as e:

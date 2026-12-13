@@ -439,23 +439,33 @@ MP4, **Preview first: 24 s · about $0.72** makes just two 12 s clips realistic,
 (the end of the aerial opening and the way in), and from 2 s before the first workstation area's name shows (else
 the first area's, else the middle); a tour under 26 s is one clip, and the button only shows when it is under $2
 and well under the whole. It gets its own music. **Make realistic (AI) · about $X** cuts the whole video at key
-frames into pieces of at most 14 s (`splitMp4`; FLUX refuses a 15 s piece with HTTP 422). A piece that fails is
+frames into pieces of at most the service's `maxSeconds` (15 s with Gemini, 14 s with FLUX, which refuses 15 s with
+HTTP 422; `splitMp4`). A piece that fails is
 sent once more; if it fails again the pieces already made are kept, and the button becomes **Make the N missing
 piece(s)**, which makes and pays for only those. When all pieces are ready the panel says it is joining them. Each piece is re-encoded to 720p at about 3 Mbps (`shrinkMp4`)
-and sent to the server, which asks **FLUX Video Edit** (`black-forest-labs/flux-video-edit`) on OpenRouter to
-redo it (fixed prompt: a premium photorealistic architectural film, keeping the plan, every piece of furniture
-and the camera's path exactly; real wood, fabric, glass and metal, soft daylight, ambient occlusion). FLUX fetches
-the piece from the service (`/inputs/<random token>.mp4`, deleted when the piece is done) and makes no sound; the
-pieces are joined in the browser (`concatMp4`, no ffmpeg) with the background music under them. Price: $0.03 a
-second of output ($3 for a 100 s tour). Gemini Omni 1.2 Flash (`AIVIDEO_MODEL=google/gemini-omni-1.2-flash`, video
-sent inline, $0.069504 a second) is still supported, but in Dec 2026 its edits failed almost every time
-("Video generation failed", unbilled) even for a stock sample video, while text-to-video worked. a few minutes. The OpenRouter key is only on the server, in
-`/etc/officein-aivideo.env` (`OR_KEY=…`, root 600). Spending is capped per day (UTC; `DAILY_LIMIT_USD`, default
-$10; pieces under way count at their estimate, finished ones at OpenRouter's reported cost) and per visitor
-(`JOBS_PER_IP_HOUR`, 12 pieces), and by the OpenRouter key's own limit (set on OpenRouter): the service reads
-what the key has left (`GET /key`, every minute, less the pieces under way) and reports it as `creditLeft`; the
-panel offers a video only if all its pieces fit, since a video cut short still costs the pieces already made, and
-the service refuses a piece the credit does not cover (402, "credit is used up"); pieces and results are deleted after 48 h; state in `/var/lib/officein-aivideo`.
+and sent to the server, which has it redone (fixed prompt: a premium photorealistic architectural film, keeping the
+plan, every piece of furniture and the camera's path exactly; real wood, fabric, glass and metal, soft daylight,
+ambient occlusion). The pieces are joined in the browser (`concatMp4`, no ffmpeg) with the background music under them.
+
+The provider (`server/officein_aivideo.py`) is **Gemini Omni 1.2 Flash straight from the Gemini API** when
+`GEMINI_API_KEY` is set: one synchronous `POST /v1beta/interactions` a piece (video inline, `response_format`
+720p, `GEMINI_RESOLUTION=360p` for about a third of the price), made in a thread of the service, about 10 s a second
+of video; $0.07 a second at 720p ($7 for a 100 s tour). Google refuses edits of uploaded video from the EEA,
+Switzerland and the UK ("isn't available in your region"), and the server is in France, so these calls go out
+through the US proxy in `GEMINI_PROXY` (the same one as `HTTPS_PROXY` in `/etc/medharank.env`); only the Gemini
+calls use it. Gemini redraws the room names and titles burnt into the frames, so small text can come out scrambled
+("Open orea"). Without a Gemini key (or with `AIVIDEO_PROVIDER=openrouter`) it uses **FLUX Video Edit** on
+OpenRouter (`OR_KEY`, $0.03 a second, no sound), which fetches the piece from the service (`/inputs/<random
+token>.mp4`, deleted when the piece is done); Gemini Omni through OpenRouter failed almost every edit in Dec 2026.
+The keys are only on the server, in `/etc/officein-aivideo.env` (root 600). Spending is capped per day (UTC;
+`DAILY_LIMIT_USD`, default $10; pieces under way count at their estimate, finished ones at their cost: OpenRouter's
+reported cost, or for Gemini the published price a second) and per visitor (`JOBS_PER_IP_HOUR`, 12 pieces). With
+OpenRouter the key's own limit counts too: the service reads what the key has left (`GET /key`, every minute, less
+the pieces under way) and reports it as `creditLeft` (null with Gemini); the panel offers a video only if all its
+pieces fit, since a video cut short still costs the pieces already made, and the service refuses a piece the credit
+does not cover (402, "credit is used up"). A Gemini piece under way when the service restarts is lost (marked
+failed), and pieces unfinished after 2 h are marked expired. Pieces and results are deleted after 48 h; state in
+`/var/lib/officein-aivideo`.
 Chairs come out as similar mesh chairs rather than exact Rockworth models.
 
 ## House plan tab (live site)
