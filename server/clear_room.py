@@ -152,13 +152,43 @@ RENDER_MOODS = ['warm and inviting', 'clean and modern', 'cozy', 'elegant', 'rus
 
 
 def render_prompt(style: str, lighting: str, mood: str) -> str:
-    return (f"Transform this interior 3D floor plan render into a {style} image. "
-            f"Lighting: {lighting}. Mood: {mood}. "
-            "Keep the exact same room geometry, furniture placement, and camera angle. "
-            "Add realistic materials, textures, shadows, and reflections. "
-            "Make walls, floors, and furniture look like real materials (wood, fabric, metal, etc). "
-            "Keep each piece of furniture's exact design, shape, proportions and colour. "
-            "Do NOT change the room layout, furniture positions, or camera perspective.")
+    # The client's interior-visualization brief (shared with the walkthrough video in officein_aivideo.py), with the
+    # chosen style, lighting and mood, and the camera kept as it is in the view.
+    return (
+        "Transform this 3D view into an exceptionally realistic, premium-quality interior visualization.\n"
+        f"Style: {style}. Lighting: {lighting}. Mood: {mood}.\n"
+        "1. STRICT DESIGN PRESERVATION (HIGHEST PRIORITY). Treat the supplied 3D view as the absolute source of truth. "
+        "Preserve the original architectural layout and spatial arrangement. Maintain all furniture in its exact original "
+        "position, orientation, proportions and dimensions. Preserve the original furniture design, construction, shapes and "
+        "structural details. Do not redesign, replace, simplify, distort or reinterpret any furniture. Retain all existing "
+        "components, including tables, workstations, chairs, storage units, partitions, cabinets, shelves and accessories. "
+        "Preserve the exact number of furniture items and components. Maintain the original door, window, wall, ceiling and "
+        "flooring positions. Do not add, remove or relocate any elements that affect the design or functionality.\n"
+        "2. REALISTIC MATERIALS AND TEXTURES. Enhance the existing materials with physically realistic textures: natural wood "
+        "grain and laminate finishes; realistic MDF, plywood and particle board surfaces; accurate metal finishes, including "
+        "powder-coated steel and aluminium; realistic glass transparency and reflections; detailed fabric, leather, mesh and "
+        "upholstery textures; natural surface imperfections and subtle material variations. Retain the original material "
+        "colours and specifications wherever provided. Never change the material type of any component.\n"
+        f"3. PROFESSIONAL LIGHTING, in the chosen lighting ({lighting}): realistic window illumination; soft ambient and "
+        "indirect lighting; physically accurate shadows and ambient occlusion; balanced ceiling and task lighting; realistic "
+        "highlights and reflections; natural exposure without excessive brightness or darkness.\n"
+        "4. PREMIUM INTERIOR PRESENTATION. Improve the visual appeal of the surrounding environment while respecting the "
+        "original design: enhance wall, ceiling and flooring finishes; improve glass partitions and reflective surfaces; add "
+        "realistic environmental depth and visual detailing; use tasteful decorative elements only in genuinely unused areas, "
+        "without obstructing furniture or changing the layout; maintain a sophisticated, professional and contemporary "
+        "interior aesthetic.\n"
+        "5. RENDERING QUALITY. Physically based rendering, realistic global illumination, ray-traced reflections, detailed "
+        "textures, natural shadows and professional architectural visualization techniques. Avoid artificial-looking "
+        "surfaces, exaggerated reflections, oversaturated colours, plastic-looking furniture and unrealistic lighting.\n"
+        "6. CAMERA. Keep the exact camera position, angle, framing and field of view of this view; do not crop or zoom. "
+        "Natural perspective and realistic proportions, clear visibility of furniture details, appropriate depth, contrast "
+        "and exposure; a high-resolution, sharp and detailed image.\n"
+        "7. FINAL OUTPUT. A premium, photorealistic interior visualization that looks like a photograph of a completed, "
+        "professionally executed interior project, suitable for client presentations, marketing materials and commercial "
+        "proposals.\n"
+        "ABSOLUTE PRIORITY: preserve the original design, furniture geometry, dimensions, quantity, materials and spatial "
+        "arrangement. Improve ONLY visual quality, material realism, lighting, textures and presentation. DO NOT INVENT A NEW "
+        "DESIGN. DO NOT CHANGE THE ORIGINAL FURNITURE. MAKE THE EXISTING DESIGN LOOK REAL.")
 
 
 ASPECTS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
