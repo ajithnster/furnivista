@@ -8,8 +8,10 @@
 
 import type { TourPose } from './walkthroughTour';
 
-/** Draws the eye view of one pose of the tour (the 3D view provides it). */
+/** Draws the camera's view of one pose of the tour (the 3D view provides it). */
 export interface TourRenderer { canvas: HTMLCanvasElement; render(pose: TourPose): void; dispose(): void }
+/** Makes one: 'final' for the video (full lighting, ambient occlusion), 'preview' for a quick look. */
+export type MakeTourRenderer = (width: number, height: number, quality?: 'final' | 'preview') => TourRenderer;
 
 // ---------------------------------------------------------------------------------------------
 // MP4 files: written, read, cut into pieces and joined (plain MP4s with a video and maybe a sound track)
@@ -224,6 +226,26 @@ export function splitMp4(bytes: Uint8Array, maxSeconds: number): { bytes: Uint8A
   });
 }
 
+/** About `seconds` of an MP4's picture from `from` (s) as a playable MP4: from the key frame at or before `from`
+ *  up to the key frame nearest the wanted end, never longer than `maxSeconds` (or to the end of the video). */
+export function cutMp4(bytes: Uint8Array, from: number, seconds: number, maxSeconds = 15): { bytes: Uint8Array; seconds: number } {
+  const video = readMp4(bytes).find(t => t.kind === 'video');
+  if (!video) throw new Error('No video track');
+  const time: number[] = [];
+  let t = 0;
+  for (const s of video.samples) { time.push(t / video.timescale); t += s.duration; }
+  const total = t / video.timescale, keys = video.samples.flatMap((s, i) => s.key ? [i] : []);
+  const first = keys.filter(k => time[k] <= from + 1e-6).pop() ?? 0;
+  const want = time[first] + seconds, limit = time[first] + maxSeconds + 1e-6;
+  let end = video.samples.length;
+  if (want < total - 1e-6 || total - time[first] > limit - time[first]) {
+    const ok = keys.filter(k => k > first && time[k] <= limit);
+    end = ok.length ? ok.reduce((a, b) => Math.abs(time[b] - want) < Math.abs(time[a] - want) ? b : a) : video.samples.length;
+  }
+  const samples = video.samples.slice(first, end).map(s => ({ ...s, chunk: 0 }));
+  return { bytes: writeMp4([{ ...video, skip: 0, samples }]), seconds: samples.reduce((n, s) => n + s.duration, 0) / video.timescale };
+}
+
 /** MP4s one after another as one MP4: their video tracks joined, and their sound if every piece has sound. */
 export function concatMp4(files: Uint8Array[]): Uint8Array {
   const parsed = files.map(readMp4), out: Mp4TrackData[] = [];
@@ -256,12 +278,15 @@ export interface VideoWriter {
 }
 
 const CODECS = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028', 'avc1.42001f'];
+/** Above 1080p, H.264 needs level 5 or more. */
+const CODECS_LARGE = ['avc1.640033', 'avc1.640032', 'avc1.4d0032'];
 
 /** The best way this browser can make a video of this size: an H.264 MP4 if it can, else WebM, else null. */
 export async function videoWriter(width: number, height: number, fps: number): Promise<VideoWriter | null> {
-  const bitrate = width * height >= 1920 * 1080 ? 10_000_000 : 6_000_000;
+  const large = width * height > 1920 * 1088;
+  const bitrate = large ? 18_000_000 : width * height >= 1920 * 1080 ? 12_000_000 : 6_000_000;
   if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
-    for (const codec of CODECS) {
+    for (const codec of large ? CODECS_LARGE : CODECS) {
       const config: VideoEncoderConfig = { codec, width, height, bitrate, framerate: fps, avc: { format: 'avc' }, latencyMode: 'quality' };
       try {
         if ((await VideoEncoder.isConfigSupported(config)).supported) return mp4Writer(config, fps);
@@ -342,4 +367,71 @@ function webmWriter(type: string, fps: number, bitrate: number): VideoWriter {
     },
     cancel() { try { recorder?.stop(); } catch { /* stopped */ } },
   };
+}
+
+/** An MP4's picture again, smaller: scaled down to fit `width` × `height` and encoded at about `bitrate`, a key
+ *  frame every 2 s, each frame keeping its time. For sending pieces to the AI video service, which makes 720p
+ *  anyway and fails on large uploads (a 14 s piece of 1080p is about 20 MB). Unchanged when it is already that
+ *  small, or when this browser cannot decode and encode H.264. */
+export async function shrinkMp4(bytes: Uint8Array, width = 1280, height = 720, bitrate = 3_000_000): Promise<Uint8Array> {
+  if (typeof VideoDecoder === 'undefined' || typeof VideoEncoder === 'undefined' || typeof OffscreenCanvas === 'undefined') return bytes;
+  const video = readMp4(bytes).find(t => t.kind === 'video');
+  if (!video) throw new Error('No video track');
+  const seconds = video.samples.reduce((n, s) => n + s.duration, 0) / video.timescale;
+  const scale = Math.min(1, width / video.width, height / video.height);
+  if (scale === 1 && bytes.length * 8 / Math.max(seconds, 0.1) <= bitrate * 1.3) return bytes;
+  const entry = video.entries[0], at = entry.findIndex((_, i) => entry[i] === 0x61 && entry[i + 1] === 0x76 && entry[i + 2] === 0x63 && entry[i + 3] === 0x43);
+  if (at < 4) return bytes;
+  const size = new DataView(entry.buffer, entry.byteOffset).getUint32(at - 4), avcC = entry.slice(at + 4, at - 4 + size);
+  const hex = (n: number) => n.toString(16).padStart(2, '0');
+  const decoderConfig: VideoDecoderConfig = { codec: `avc1.${hex(avcC[1])}${hex(avcC[2])}${hex(avcC[3])}`, description: avcC, codedWidth: video.width, codedHeight: video.height };
+  try { if (!(await VideoDecoder.isConfigSupported(decoderConfig)).supported) return bytes; } catch { return bytes; }
+  const w = Math.round(video.width * scale / 2) * 2, h = Math.round(video.height * scale / 2) * 2;
+  let config: VideoEncoderConfig | null = null;
+  for (const codec of CODECS) {
+    const c: VideoEncoderConfig = { codec, width: w, height: h, bitrate, framerate: Math.round(video.samples.length / Math.max(seconds, 0.1)), avc: { format: 'avc' }, latencyMode: 'quality' };
+    try { if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; } } catch { /* try the next */ }
+  }
+  if (!config) return bytes;
+
+  const timescale = 90000, durations = video.samples.map(s => Math.round(s.duration * timescale / video.timescale));
+  const keyEvery = Math.max(1, Math.round(2 * video.samples.length / Math.max(seconds, 0.1)));
+  const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d')!;
+  const samples: Mp4Sample[] = [];
+  let outAvcC: Uint8Array | null = null, error: unknown = null, n = 0;
+  const encoder = new VideoEncoder({
+    output(chunk, meta) {
+      const desc = meta?.decoderConfig?.description;
+      if (desc && !outAvcC) outAvcC = desc instanceof ArrayBuffer ? new Uint8Array(desc.slice(0)) : new Uint8Array((desc as ArrayBufferView).buffer.slice(0));
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      samples.push({ data, key: chunk.type === 'key', duration: durations[samples.length] ?? durations[durations.length - 1] });
+    },
+    error(e) { error = e; },
+  });
+  encoder.configure(config);
+  const decoder = new VideoDecoder({
+    output(frame) {
+      ctx.drawImage(frame, 0, 0, w, h);
+      const out = new VideoFrame(canvas, { timestamp: frame.timestamp, duration: frame.duration ?? undefined });
+      encoder.encode(out, { keyFrame: n % keyEvery === 0 });
+      n++;
+      out.close(); frame.close();
+    },
+    error(e) { error = e; },
+  });
+  decoder.configure(decoderConfig);
+  let t = 0;
+  for (const s of video.samples) {
+    if (error) break;
+    const us = Math.round(t * 1e6 / video.timescale), dur = Math.round(s.duration * 1e6 / video.timescale);
+    decoder.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: us, duration: dur, data: s.data }));
+    t += s.duration;
+    while (decoder.decodeQueueSize > 8 || encoder.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 2));
+  }
+  await decoder.flush(); decoder.close();
+  await encoder.flush(); encoder.close();
+  if (error) throw error;
+  if (!outAvcC) throw new Error('The encoder gave no stream description');
+  return muxMp4({ width: w, height: h, timescale, avcC: outAvcC, samples });
 }

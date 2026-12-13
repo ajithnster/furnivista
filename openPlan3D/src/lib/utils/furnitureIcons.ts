@@ -4,6 +4,8 @@
  * where w = width*zoom, d = depth*zoom. Context is already translated & rotated.
  */
 
+import { kidneyOutline } from './poolShapes';
+
 type DrawFn = (ctx: CanvasRenderingContext2D, w: number, d: number, color: string) => void;
 
 // Helper: rounded rect
@@ -953,6 +955,19 @@ const iconDrawers: Record<string, DrawFn> = {
   workstation_row_end: workstationIcon('glass', 'green'),
   chair_spot: drawChairSpot,
   table_spot: drawTableSpot,
+  // Pools drawn in the shape their 3D model has.
+  pool_kidney: (ctx, w, d) => {
+    const pts = kidneyOutline(w, d);
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  },
+  pool_round: (ctx, w, d) => {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w / 2, d / 2, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+  },
   stairs: (ctx, w, d) => {
     ctx.fillRect(-w / 2, -d / 2, w, d);
     ctx.strokeRect(-w / 2, -d / 2, w, d);

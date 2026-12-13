@@ -1,14 +1,17 @@
 """Realistic walkthrough videos for the Workplace plan (medharank.com/officein/api/ai-video/).
 
 The editor makes a walkthrough video of a plan in the browser (plain 3D) and cuts it into pieces of at most
-15 seconds. Each piece comes here; this service asks an AI video model (Gemini Omni on OpenRouter) to redo it
-as real camera footage, keeping the camera, the rooms and the furniture, and hands the result back. The
-editor joins the pieces again. The OpenRouter key stays on this server; the prompt is fixed here.
+15 seconds. Each piece comes here; this service asks an AI video model on OpenRouter (FLUX Video Edit; Gemini
+Omni was failing nearly every edit) to redo it as real camera footage, keeping the camera, the rooms and the
+furniture, and hands the result back. The editor joins the pieces again. The OpenRouter key stays on this
+server; the prompt is fixed here. FLUX fetches the piece from a public address: GET /inputs/<token>.mp4, a
+random token that is only given to OpenRouter, the file deleted when the piece is done.
 
     GET  /                  {enabled, pricePerSecond, maxSeconds, dailyLimit, spentToday}
     POST /jobs?seconds=N    body: one MP4 piece (video/mp4, 3–15 s, at most 25 MB) → {id, estimate}
     GET  /jobs/<id>         {status: pending|in_progress|completed|failed|…, cost?, error?}
     GET  /jobs/<id>/video   the finished piece (MP4)
+    GET  /inputs/<token>.mp4  a piece being made, for the model to fetch
 
 Money is limited: each day (UTC) at most DAILY_LIMIT_USD is spent (pieces under way count at their
 estimate), and each visitor may send at most JOBS_PER_IP_HOUR pieces an hour. Pieces and results are
@@ -21,7 +24,8 @@ Environment:
     DAILY_LIMIT_USD   default 10
     JOBS_PER_IP_HOUR  default 12
     KEEP_HOURS        default 48
-    AIVIDEO_MODEL     default google/gemini-omni-1.2-flash
+    AIVIDEO_MODEL     default black-forest-labs/flux-video-edit (or google/gemini-omni-1.2-flash, sent inline)
+    PUBLIC_BASE       default https://medharank.com/officein/api/ai-video (where the model fetches pieces)
 """
 import base64
 import contextlib
@@ -43,10 +47,17 @@ KEY = os.environ.get("OR_KEY", "").strip()
 DAILY_LIMIT = float(os.environ.get("DAILY_LIMIT_USD", "10"))
 JOBS_PER_IP_HOUR = int(os.environ.get("JOBS_PER_IP_HOUR", "12"))
 KEEP_HOURS = float(os.environ.get("KEEP_HOURS", "48"))
-MODEL = os.environ.get("AIVIDEO_MODEL", "google/gemini-omni-1.2-flash")
+MODEL = os.environ.get("AIVIDEO_MODEL", "black-forest-labs/flux-video-edit")
 API = os.environ.get("OPENROUTER_API", "https://openrouter.ai/api/v1")
-PRICE_PER_SECOND = 0.069504     # 720p with sound, OpenRouter's price for Gemini Omni 1.2 Flash
-MAX_SECONDS = 15
+PUBLIC_BASE = os.environ.get("PUBLIC_BASE", "https://medharank.com/officein/api/ai-video").rstrip("/")
+# OpenRouter's price a second of output: FLUX Video Edit 3 cents (no sound: the editor adds music); Gemini Omni
+# 1.2 Flash at 720p with sound.
+PRICES = {"black-forest-labs/flux-video-edit": 0.03, "google/gemini-omni-1.2-flash": 0.069504}
+PRICE_PER_SECOND = PRICES.get(MODEL, 0.07)
+INLINE = MODEL.startswith("google/gemini-omni")   # Gemini Omni takes the video in the request; others fetch it
+TOKEN = re.compile(r"^[A-Za-z0-9_-]{24,64}$")
+# FLUX Video Edit refuses a 15 s piece (HTTP 422) and takes 14 s ones; Gemini Omni takes up to 15 s.
+MAX_SECONDS = 15 if INLINE else 14
 MAX_BODY = 25 * 1024 * 1024
 MAX_RESULT = 200 * 1024 * 1024
 MAX_PENDING = 8
@@ -55,15 +66,20 @@ JOB_ID = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
 DONE = {"completed", "failed", "cancelled", "expired"}
 
 PROMPT = (
-    "Make this architectural walkthrough look like real camera footage of a modern, newly furnished corporate office in India. "
-    "Keep the exact same camera path, timing, room layout, walls, doors and proportions. "
-    "Keep every piece of furniture exactly as it is, in the same place, size, shape and colour: workstations, desks, screens, "
-    "pedestals, chairs, tables, sofas and storage. Do not add, remove, replace or restyle any furniture, and do not add any "
-    "objects, plants, screens, computers or people. "
-    "Photorealistic materials and lighting only: real flooring, matte painted walls, a white ceiling with recessed LED panel "
-    "lights, soft natural daylight, realistic shadows and reflections, steady gimbal camera at eye height. "
-    "Keep any white room-name caption in the lower left corner exactly as it is. "
-    "Audio: quiet office ambience only, no music, no speech."
+    "Turn this basic 3D office walkthrough into a premium, photorealistic architectural visualization film of a high-end "
+    "corporate office: professional architectural interior photography, not a CAD walkthrough. "
+    "Preserve architectural accuracy above everything else. Keep the exact floor plan, room arrangement, walls, partitions, "
+    "glass walls, doors, columns, meeting rooms, cabins and collaboration spaces, and every workstation, desk, screen, "
+    "pedestal, chair, table, sofa and storage unit exactly where it is, at the same size, shape and colour. Do not redesign, "
+    "invent, add, remove, replace or rearrange anything: no extra objects, plants, artwork, computers or people. "
+    "Keep the camera exactly as it moves in this video: the same path, framing, height, speed and timing, smooth and "
+    "stable, never passing through walls or furniture; keep the elevated establishing and closing views as they are. "
+    "Materials: real versions of the finishes shown (realistic wood flooring where the floor is wood), fabric and leather upholstery, laminate and wood desk tops, clear glass with soft "
+    "reflections, brushed and powder-coated metal, matte painted walls, a clean white ceiling with recessed LED panels. "
+    "Lighting: bright, soft natural daylight with balanced warm-neutral corporate interior lighting, realistic soft "
+    "shadows, ambient occlusion and subtle reflections; a bright, welcoming, sophisticated workplace. "
+    "Keep any white text (room names in the lower left, titles in the centre) exactly as it is. "
+    "Audio: silence or very quiet room tone only; no music, narration, dialogue or sound effects (music is added afterwards)."
 )
 
 SCHEMA = """
@@ -89,8 +105,21 @@ def connect():
 
 def init():
     os.makedirs(os.path.join(DIR, "videos"), exist_ok=True)
+    os.makedirs(os.path.join(DIR, "inputs"), exist_ok=True)
     with connect() as db:
         db.executescript(SCHEMA)
+        with contextlib.suppress(sqlite3.OperationalError):
+            db.execute("ALTER TABLE jobs ADD COLUMN input_token TEXT")
+
+
+def input_path(token):
+    return os.path.join(DIR, "inputs", token + ".mp4")
+
+
+def drop_input(token):
+    if token:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(input_path(token))
 
 
 def today():
@@ -111,9 +140,10 @@ def spent_today(db):
 
 def cleanup(db):
     old = time.time() - KEEP_HOURS * 3600
-    for r in db.execute("SELECT id FROM jobs WHERE created_at < ?", (old,)).fetchall():
+    for r in db.execute("SELECT id, input_token FROM jobs WHERE created_at < ?", (old,)).fetchall():
         with contextlib.suppress(FileNotFoundError):
             os.remove(video_path(r["id"]))
+        drop_input(r["input_token"])
     # Rows are kept for the day's spending; only their videos go.
     db.execute("DELETE FROM jobs WHERE created_at < ? AND day <> ?", (old, today()))
 
@@ -133,6 +163,29 @@ class Refused(Exception):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
+
+
+NO_CREDIT = ("The AI video account's credit is used up ({left} left). Raise the OpenRouter key's limit to make "
+             "more realistic videos.")
+_credit = {"at": 0.0, "left": None}
+
+
+def credit_left(db):
+    """What the OpenRouter key may still spend (its own limit, set on OpenRouter), less the pieces under way that
+    it has not been charged for yet; None when the key has no limit or cannot be asked."""
+    if time.time() - _credit["at"] > 60:
+        try:
+            data = openrouter("GET", "/key", timeout=15).get("data") or {}
+            left = data.get("limit_remaining")
+            _credit.update(at=time.time(), left=None if left is None else float(left))
+        except Exception as e:
+            print(f"officein-aivideo: key check failed: {e}", file=sys.stderr, flush=True)
+            _credit.update(at=time.time(), left=None)
+    if _credit["left"] is None:
+        return None
+    pending = db.execute("SELECT COALESCE(SUM(estimate), 0) FROM jobs WHERE cost IS NULL AND status NOT IN "
+                         "('completed','failed','cancelled','expired') AND created_at > ?", (time.time() - 7200,)).fetchone()[0]
+    return max(0.0, _credit["left"] - float(pending))
 
 
 _lock = threading.Lock()          # one money decision at a time
@@ -171,23 +224,40 @@ def submit(data, seconds):
                 raise Refused(429, "Too many realistic videos are being made right now; please try again in a few minutes.")
             if spent_today(db) + estimate > DAILY_LIMIT:
                 raise Refused(429, f"Today's limit for realistic videos (${DAILY_LIMIT:g}) is reached; please try again tomorrow.")
+            credit = credit_left(db)
+            if credit is not None and credit < estimate:
+                raise Refused(402, NO_CREDIT.format(left=f"${credit:.2f}"))
             db.execute("INSERT INTO jobs (id, created_at, day, seconds, estimate, status) VALUES (?, ?, ?, ?, ?, 'submitting')",
                        (job_id, time.time(), today(), seconds, estimate))
+    print(f"officein-aivideo: piece of {seconds} s, {len(data) / 1e6:.1f} MB", file=sys.stderr, flush=True)
+    if INLINE:
+        body = {"model": MODEL, "task": "edit", "duration": seconds, "resolution": "720p", "prompt": PROMPT,
+                "input_references": [{"type": "video_url", "video_url": {"url": "data:video/mp4;base64," + base64.b64encode(data).decode()}}]}
+    else:
+        token = secrets.token_urlsafe(24)
+        with open(input_path(token), "wb") as f:
+            f.write(data)
+        with connect() as db:
+            db.execute("UPDATE jobs SET input_token = ? WHERE id = ?", (token, job_id))
+        body = {"model": MODEL, "prompt": PROMPT,
+                "input_references": [{"type": "video_url", "video_url": {"url": f"{PUBLIC_BASE}/inputs/{token}.mp4"}}]}
     try:
-        res = openrouter("POST", "/videos", {
-            "model": MODEL, "task": "edit", "duration": seconds, "resolution": "720p", "prompt": PROMPT,
-            "input_references": [{"type": "video_url", "video_url": {"url": "data:video/mp4;base64," + base64.b64encode(data).decode()}}],
-        }, timeout=180)
+        res = openrouter("POST", "/videos", body, timeout=180)
     except urllib.error.HTTPError as e:
         detail = e.read(2000).decode("utf-8", "replace")
         print(f"officein-aivideo: submit refused {e.code}: {detail[:300]}", file=sys.stderr, flush=True)
         with connect() as db:
             db.execute("UPDATE jobs SET status = 'failed', error = ? WHERE id = ?", (f"refused ({e.code})", job_id))
+            drop_input((db.execute("SELECT input_token FROM jobs WHERE id = ?", (job_id,)).fetchone() or [None])[0])
+        if e.code in (402, 403) and "limit" in detail.lower():
+            _credit.update(at=time.time(), left=0.0)
+            raise Refused(402, NO_CREDIT.format(left="$0.00")) from None
         raise Refused(502, "The video service refused this piece; please try again later.") from None
     except Exception as e:
         print(f"officein-aivideo: submit failed: {e}", file=sys.stderr, flush=True)
         with connect() as db:
             db.execute("UPDATE jobs SET status = 'failed', error = 'unreachable' WHERE id = ?", (job_id,))
+            drop_input((db.execute("SELECT input_token FROM jobs WHERE id = ?", (job_id,)).fetchone() or [None])[0])
         raise Refused(502, "The video service could not be reached; please try again later.") from None
     with connect() as db:
         db.execute("UPDATE jobs SET remote_id = ?, status = ? WHERE id = ?", (str(res.get("id")), str(res.get("status") or "pending"), job_id))
@@ -216,6 +286,8 @@ def status(job_id):
             st = str(res.get("status") or row["status"])
             cost = (res.get("usage") or {}).get("cost")
             error = res.get("error")
+            if st in DONE and st != "completed":
+                print(f"officein-aivideo: piece {st}: {str(error)[:300]}", file=sys.stderr, flush=True)
             if st == "completed":
                 try:
                     url = (res.get("unsigned_urls") or res.get("urls") or [None])[0]
@@ -235,6 +307,8 @@ def status(job_id):
                 db.execute("UPDATE jobs SET status = ?, cost = COALESCE(?, cost), error = ?, polled_at = ? WHERE id = ?",
                            (st, float(cost) if cost is not None else None, str(error)[:300] if error else None, time.time(), job_id))
                 row = db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if row["status"] in DONE:
+                drop_input(row["input_token"])
     out = {"status": row["status"]}
     if row["cost"] is not None:
         out["cost"] = row["cost"]
@@ -264,8 +338,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "":
             with connect() as db:
                 spent = spent_today(db)
+                credit = credit_left(db) if KEY else None
             return self.send(200, {"enabled": bool(KEY), "pricePerSecond": PRICE_PER_SECOND, "maxSeconds": MAX_SECONDS,
-                                   "dailyLimit": DAILY_LIMIT, "spentToday": round(spent, 2)})
+                                   "dailyLimit": DAILY_LIMIT, "spentToday": round(spent, 2),
+                                   "creditLeft": None if credit is None else round(credit, 2)})
+        i = re.match(r"^/inputs/([A-Za-z0-9_-]+)\.mp4$", path)
+        if i:
+            if not TOKEN.match(i.group(1)):
+                return self.send(404, {"error": "not found"})
+            try:
+                with open(input_path(i.group(1)), "rb") as f:
+                    data = f.read()
+            except FileNotFoundError:
+                return self.send(404, {"error": "not found"})
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            return self.wfile.write(data)
         m = re.match(r"^/jobs/([A-Za-z0-9_-]+)(/video)?$", path)
         if not m or not JOB_ID.match(m.group(1)):
             return self.send(404, {"error": "not found"})

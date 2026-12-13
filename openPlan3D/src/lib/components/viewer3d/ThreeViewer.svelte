@@ -42,6 +42,11 @@
   import type { TourPose } from '$lib/utils/walkthroughTour';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
   import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
+  import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+  import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+  import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+  import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+  import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
   import { getCatalogItem, furnitureCatalog, furnitureCategories } from '$lib/utils/furnitureCatalog';
   import type { FurnitureDef } from '$lib/utils/furnitureCatalog';
   import { createWallHighlight } from '$lib/utils/wallHighlight';
@@ -513,25 +518,104 @@
     link.click();
   }
 
-  /** An off-screen renderer for the walkthrough video: a person's eye view from each pose of the tour. */
-  function tourRenderer(width: number, height: number): TourRenderer {
+  /** An off-screen renderer for the walkthrough video: the camera of each pose of the tour (at its height,
+   *  look and field of view). The finished video ('final') is drawn as a presentation: soft image-based light
+   *  from a studio room besides the scene's own lights, ambient occlusion in the corners and under the
+   *  furniture, anti-aliased, with a sharp shadow map kept round the camera and sharper textures at an
+   *  angle; the 'preview' is the plain quick view. The scene is left as it was after each frame. */
+  function tourRenderer(width: number, height: number, quality: 'final' | 'preview' = 'final'): TourRenderer {
+    const final = quality === 'final';
     const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false });
     r.setSize(width, height, false);
     r.setPixelRatio(1);
-    r.shadowMap.enabled = shadowsAllowed(r);
+    r.shadowMap.enabled = final && shadowsAllowed(r);
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.0;
-    const cam = new THREE.PerspectiveCamera(68, width / height, 5, 40000);
+    r.toneMappingExposure = 1.05;
+    const cam = new THREE.PerspectiveCamera(66, width / height, 5, 40000);
+
+    // Image-based light: reflections on metal and glass, and light into the corners the lamps miss.
+    const pmrem = new THREE.PMREMGenerator(r);
+    const room = new RoomEnvironment();
+    const envMap = pmrem.fromScene(room, 0.04).texture;
+    pmrem.dispose(); room.dispose();
+
+    // Ambient occlusion, on a multisampled target (anti-aliased), then tone mapping.
+    let composer: EffectComposer | null = null, ao: GTAOPass | null = null;
+    if (final) {
+      try {
+        const target = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 });
+        composer = new EffectComposer(r, target);
+        composer.setPixelRatio(1);
+        composer.setSize(width, height);
+        composer.addPass(new RenderPass(scene, cam));
+        ao = new GTAOPass(scene, cam, width, height);
+        ao.updateGtaoMaterial({ radius: 45, distanceExponent: 1.6, thickness: 12, scale: 1, samples: 16 });   // cm
+        ao.blendIntensity = 0.85;
+        composer.addPass(ao);
+        composer.addPass(new OutputPass());
+      } catch (e) {
+        console.warn('Walkthrough video: ambient occlusion unavailable', e);
+        composer?.dispose(); composer = null; ao = null;
+      }
+    }
+
+    // Textures stay sharp seen at a glance along the floor.
+    const aniso = Math.min(8, r.capabilities.getMaxAnisotropy());
+    scene.traverse(o => {
+      const mats = (o as THREE.Mesh).material;
+      for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) {
+        for (const tex of [(m as THREE.MeshStandardMaterial).map, (m as THREE.MeshStandardMaterial).normalMap, (m as THREE.MeshStandardMaterial).roughnessMap]) {
+          if (tex && tex.anisotropy < aniso) { tex.anisotropy = aniso; tex.needsUpdate = true; }
+        }
+      }
+    });
+
+    // The sun's shadow map, kept round the camera (at 2048 px, sharp where the camera looks) while filming.
+    const sun = sunLight, shadowCam = sun.shadow.camera;
+    const saved = { pos: sun.position.clone(), target: sun.target.position.clone(), size: sun.shadow.mapSize.clone(),
+      box: [shadowCam.left, shadowCam.right, shadowCam.top, shadowCam.bottom, shadowCam.near, shadowCam.far] as const, bias: sun.shadow.bias, normalBias: sun.shadow.normalBias };
+    const sunDir = saved.pos.clone().sub(saved.target).normalize();
+    const resetShadowMap = () => { sun.shadow.map?.dispose(); sun.shadow.map = null; };
+    if (r.shadowMap.enabled) { sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 1.5; resetShadowMap(); }
+
     return {
       canvas: r.domElement,
       render(p: TourPose) {
-        const eye = 160, c = Math.cos(p.pitch);
-        setFloorCameraPose(cam, activeFloorElevation, { x: p.x, y: eye, z: p.y },
-          { x: p.x + Math.cos(p.yaw) * c * 100, y: eye + Math.sin(p.pitch) * 100, z: p.y + Math.sin(p.yaw) * c * 100 });
-        withInteriorScene(() => r.render(scene, cam), false);
+        const c = Math.cos(p.pitch);
+        cam.fov = p.fov; cam.updateProjectionMatrix();
+        setFloorCameraPose(cam, activeFloorElevation, { x: p.x, y: p.eye, z: p.y },
+          { x: p.x + Math.cos(p.yaw) * c * 100, y: p.eye + Math.sin(p.pitch) * 100, z: p.y + Math.sin(p.yaw) * c * 100 });
+        if (r.shadowMap.enabled) {
+          // Centred a little ahead of the camera, moved in whole texels so the edges don't crawl.
+          const half = p.eye > 400 ? Math.min(6000, p.eye * 1.2) : 1500, texel = 2 * half / 2048;
+          const ahead = p.eye > 400 ? 0 : half * 0.45;
+          const cx = Math.round((p.x + Math.cos(p.yaw) * ahead) / texel) * texel, cz = Math.round((p.y + Math.sin(p.yaw) * ahead) / texel) * texel;
+          sun.target.position.set(cx, activeFloorElevation, cz);
+          sun.position.copy(sun.target.position).addScaledVector(sunDir, 4000);
+          sun.target.updateMatrixWorld();
+          shadowCam.left = -half; shadowCam.right = half; shadowCam.top = half; shadowCam.bottom = -half;
+          shadowCam.near = 100; shadowCam.far = 9000;
+          shadowCam.updateProjectionMatrix();
+        }
+        const env = scene.environment, envIntensity = scene.environmentIntensity;
+        scene.environment = envMap; scene.environmentIntensity = 0.45;
+        try {
+          withInteriorScene(() => composer ? composer.render() : r.render(scene, cam), false);
+        } finally {
+          scene.environment = env; scene.environmentIntensity = envIntensity;
+        }
       },
-      dispose() { releaseRenderer(r); },
+      dispose() {
+        sun.position.copy(saved.pos); sun.target.position.copy(saved.target); sun.target.updateMatrixWorld();
+        [shadowCam.left, shadowCam.right, shadowCam.top, shadowCam.bottom, shadowCam.near, shadowCam.far] = saved.box;
+        shadowCam.updateProjectionMatrix();
+        if (!sun.shadow.mapSize.equals(saved.size)) { sun.shadow.mapSize.copy(saved.size); resetShadowMap(); }
+        sun.shadow.bias = saved.bias; sun.shadow.normalBias = saved.normalBias;
+        ao?.dispose(); composer?.dispose(); envMap.dispose();
+        releaseRenderer(r);
+        markSceneDirty();
+      },
     };
   }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Door, Floor, FurnitureItem, Wall } from '$lib/models/types';
 import { detectRooms } from '$lib/utils/roomDetection';
-import { findEntrance, inPolygon, OPEN_AREA, planTour, roomContents, roomOutline, tourPoses, WalkGrid } from '$lib/utils/walkthroughTour';
+import { checkTour, cleanName, EYE, findEntrance, inPolygon, OPEN_AREA, planTour, roomContents, roomOutline, shotKind, tourPoses, WalkGrid } from '$lib/utils/walkthroughTour';
 
 const wall = (id: string, x1: number, y1: number, x2: number, y2: number): Wall =>
   ({ id, start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: 15, height: 280, color: '#fff' }) as Wall;
@@ -79,38 +79,99 @@ describe('walkthrough tour', () => {
     const stop = plan.stops[0];
     expect(stop.look!.x).toBeCloseTo(250); expect(stop.look!.y).toBeCloseTo(120);
     expect(stop.at.y).toBeGreaterThan(300);   // across the room from the desks, so they are all in view
-    const poses = tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 4 });
-    // Mid-look the camera faces the desks (towards -y).
-    const look = poses.filter(p => Math.hypot(p.x - stop.at.x, p.y - stop.at.y) < 3);
+    const poses = tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 4, overview: false });
+    // At the stop (drifting in a little) the camera faces the desks (towards -y).
+    const look = poses.filter(p => Math.hypot(p.x - stop.at.x, p.y - stop.at.y) < 80);
     expect(look.length).toBeGreaterThan(20);
     expect(look.some(p => Math.sin(p.yaw) < -0.95)).toBe(true);
   });
 
-  it('still reaches a room whose way in furniture closes, past the furniture', () => {
-    // A cabinet right across the inner door: the tour goes on (furniture ignored for that stretch).
+  it('still shows a room whose way in furniture closes, fading across rather than passing through it', () => {
+    // A cabinet right across the inner door.
     const cab = { id: 'c', catalogId: 'cabinet', position: { x: 560, y: 300 }, rotation: 90 } as unknown as FurnitureItem;
     const f = office({ furniture: [cab] });
-    const plan = planTour(f, f.rooms.map(r => r.id), () => ({ width: 200, depth: 60, height: 120 }));
+    const sizeOf = () => ({ width: 200, depth: 60, height: 120 });
+    const plan = planTour(f, f.rooms.map(r => r.id), sizeOf);
     expect(plan.unreachable).toEqual([]);
-    expect(plan.stops).toHaveLength(2);
+    expect(plan.stops.map(s => !!s.cut)).toEqual([false, true]);
+    expect(checkTour(tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 2 }), f, sizeOf).furnitureFrames).toBe(0);
   });
 
-  it('frames: a hold outside, the walk, a look round each room with its name, fades at the ends', () => {
+  it('frames: a hold outside, the walk, a shot of each room with its name, fades at the ends', () => {
     const f = office();
     const plan = planTour(f, f.rooms.map(r => r.id));
-    const poses = tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 4 });
+    const poses = tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 4, overview: false });
     expect(poses.length).toBeGreaterThan(100);
     expect(poses[0].fade).toBe(1);
-    expect(poses[1].fade).toBeCloseTo(1 - 0.1 / 0.8);
+    expect(poses[1].fade).toBeCloseTo(0.9);
     expect(poses[10].fade).toBe(0);
     expect(poses[poses.length - 1].fade).toBeGreaterThan(0.8);
     expect(poses[0].caption).toBeNull();
-    // The first look is towards the building.
+    // The first look is towards the building, at standing eye height.
     expect(Math.sin(poses[0].yaw)).toBeLessThan(-0.9);
+    expect(poses.every(p => p.eye === EYE)).toBe(true);
     const names = new Set(poses.map(p => p.caption).filter(Boolean));
     expect([...names]).toEqual(['A', 'B']);
-    // No jumps: the camera moves at most ~ walking pace a frame.
-    for (let i = 1; i < poses.length; i++) expect(Math.hypot(poses[i].x - poses[i - 1].x, poses[i].y - poses[i - 1].y)).toBeLessThan(30);
+    // No jumps, no whip pans: at most ~ walking pace and 0.7 rad/s; the horizon level, a natural field of view.
+    for (let i = 1; i < poses.length; i++) {
+      expect(Math.hypot(poses[i].x - poses[i - 1].x, poses[i].y - poses[i - 1].y)).toBeLessThan(30);
+      expect(Math.abs(Math.atan2(Math.sin(poses[i].yaw - poses[i - 1].yaw), Math.cos(poses[i].yaw - poses[i - 1].yaw)))).toBeLessThan(0.071);
+    }
+    expect(poses.every(p => p.fov >= 60 && p.fov <= 75 && Math.abs(p.pitch) < 0.2)).toBe(true);
+  });
+
+  it('opens on an aerial view with the title, cranes down outside the entrance, and closes with a title', () => {
+    const f = office();
+    const plan = planTour(f, f.rooms.map(r => r.id));
+    const poses = tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 4 });
+    expect(poses[0].eye).toBeGreaterThan(1000);
+    expect(poses[0].pitch).toBeLessThan(-0.5);
+    expect(poses.slice(0, 60).some(p => p.title?.kind === 'intro' && p.title.alpha > 0.9)).toBe(true);
+    expect(poses.slice(-20).some(p => p.title?.kind === 'outro' && p.title.alpha > 0.9)).toBe(true);
+    // Above the walls until outside the way in: nowhere lower over the building.
+    for (const p of poses) if (p.eye > EYE + 1 && p.eye < 280 + 200) expect(p.y).toBeGreaterThan(600);
+    // Then at eye height the rest of the way, the camera checked clear.
+    const check = checkTour(poses, f);
+    expect(check.furnitureFrames).toBe(0);
+    expect(check.minWall).toBeGreaterThanOrEqual(20);
+    expect(check.wallFrames).toBeLessThan(check.frames * 0.05);
+  });
+
+  it('films each kind of area its own way, reception first and the executive cabin last', () => {
+    const piece = (id: string, catalogId: string, x: number, y: number) =>
+      ({ id, catalogId, position: { x, y }, rotation: 0, width: 60, depth: 60, scale: { x: 1, y: 1, z: 1 } }) as FurnitureItem;
+    const size = () => ({ width: 60, depth: 60, height: 75 });
+    expect(shotKind('Reception', [], 1e6)).toBe('reception');
+    expect(shotKind('MD Cabin', [], 1e5)).toBe('executive');
+    expect(shotKind('Conference room', [], 1e6)).toBe('meeting');
+    expect(shotKind('AI Lab', [], 1e6)).toBe('collaboration');
+    expect(shotKind('', [piece('a', 'drawn_furniture', 0, 0), piece('b', 'drawn_furniture', 1, 0), piece('c', 'chair_spot', 2, 0)], Infinity)).toBe('collaboration');
+    expect(shotKind('', ['a', 'b', 'c', 'd'].map((id, i) => piece(id, 'table_spot', i * 100, 0)), Infinity)).toBe('workstations');
+    expect(shotKind('', [piece('t', 'meeting_table', 0, 0), ...[1, 2, 3, 4].map(i => piece(`c${i}`, 'chair_spot', i, 0))], 2e5, () => ({ width: 240, depth: 100, height: 75 }))).toBe('meeting');
+    expect(shotKind('Room 4', [piece('d', 'desk', 0, 0), piece('c', 'chair', 0, 50)], 1.2e5, size)).toBe('cabin');
+    // A plan with the executive room nearest the entrance: still filmed last.
+    const f = office();
+    const a = roomAt(f, 250, 300), b = roomAt(f, 750, 300);
+    a.name = 'CEO'; b.name = 'Reception';
+    const plan = planTour(f, [a.id, b.id]);
+    expect(plan.stops.map(s => s.kind)).toEqual(['reception', 'executive']);
+  });
+
+  it('looks at what the area holds on the way in, not only where it walks', () => {
+    const desks = [700, 850].map((x, i) => ({ id: `d${i}`, catalogId: 'desk', position: { x, y: 100 }, rotation: 0 }) as unknown as FurnitureItem);
+    const f = office({ furniture: desks });
+    const plan = planTour(f, [roomAt(f, 750, 300).id], () => ({ width: 120, depth: 60, height: 75 }));
+    const poses = tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 2, overview: false });
+    const end = poses.findIndex(p => Math.hypot(p.x - plan.stops[0].at.x, p.y - plan.stops[0].at.y) < 5);
+    // Shortly before arriving, still moving, the camera already turns from the way it moves to the desks.
+    const moving = poses.slice(0, end).filter((p, i, arr) => i > 0 && Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 2);
+    const turned = moving.filter((p, i) => {
+      if (!i) return false;
+      const q = moving[i - 1], move = Math.atan2(p.y - q.y, p.x - q.x), toDesks = Math.atan2(100 - p.y, 775 - p.x);
+      const off = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+      return off(p.yaw, move) > 0.3 && off(p.yaw, toDesks) < off(move, toDesks);
+    });
+    expect(turned.length).toBeGreaterThan(2);
   });
 
   it('with no outside door, starts in the first chosen room', () => {
@@ -132,7 +193,7 @@ describe('walkthrough tour', () => {
     const dark = poses.findIndex((p, i) => i > 30 && p.fade > 0.95);
     expect(dark).toBeGreaterThan(0);
     expect(poses.slice(0, dark - 2).filter(p => p.fade < 0.5).every(p => p.x < 500)).toBe(true);
-    expect(poses.slice(dark + 2).filter(p => p.fade < 0.5).every(p => p.x > 500)).toBe(true);
+    expect(poses.slice(dark + 2).filter(p => p.fade < 0.5 && p.eye < 300).every(p => p.x > 500)).toBe(true);
   });
 
   it('counts the chairs and tables in each room, a piece in the smaller room when rooms nest', () => {
@@ -164,5 +225,12 @@ describe('walkthrough tour', () => {
     expect(b).toBeTruthy();
     const poses = tourPoses(plan, f, { speed: 100, fps: 10, lookAround: 2 });
     expect(poses.some(p => p.caption === 'Open area' && p.x > 500)).toBe(true);
+  });
+
+  it('shows a room name without the drawing sizes and seat counts', () => {
+    expect(cleanName('Executive Dining-1 40 Seat 2129 SQ.FT')).toBe('Executive Dining-1');
+    expect(cleanName('common area 7355 X 5650 / Work station 6250x885 no 20')).toBe('Common area');
+    expect(cleanName('MEETING ROOM 2')).toBe('Meeting Room 2');
+    expect(cleanName('Reception')).toBe('Reception');
   });
 });

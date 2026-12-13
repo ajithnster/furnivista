@@ -354,19 +354,55 @@ workstation then gets its row piece (`settleRows`). The Open-Plan Office templat
 filled workstation's open side faces its chair.
 
 **Walkthrough video** (3D view, play-button icon in the top-right toolbar; `WalkthroughVideoPanel.svelte`,
-`walkthroughTour.ts`, `walkthroughVideo.ts`): tick the rooms of the active floor to show; the video, at a person's
-eye height (160 cm), always starts outside the **main entrance** (found automatically: a door with the
-outside on one side; the widest wins, garage doors last), walks in and visits the ticked rooms nearest
-first, stopping in each room's most open spot to look left and right, with the room name shown and fades
-at the ends. The route keeps to aisle middles on a 10 cm grid (walls, columns and furniture grown by half a
-person; door openings free). If furniture closes the way into a room, chairs and then all furniture are
-ignored for that stretch. The preview shows the route on the plan. 720p or 1080p, Relaxed or Normal pace.
-Encoded in the browser: H.264 MP4 through WebCodecs (Chrome, Edge, Safari; muxed by `muxMp4`, no library),
-or a real-time WebM recording elsewhere (Firefox). The plain video is not uploaded. In each chosen room the camera
-stands where all its furniture fits in view (about ±30°), at least about 1 m off the walls where it can, and faces it.
-A big room with furniture spread through it (an open office) gets a stop at each group of furniture (about 9.5 m
-across, up to 8), visited together. A room with no way in on foot (imported drawings often have walls across
-their doorways) is not left out: the video fades out and in again inside it, and the panel names those rooms.
+`walkthroughTour.ts`, `walkthroughVideo.ts`, `tourRenderer` in ThreeViewer): tick the areas of the active floor
+to show; the video is filmed like an architectural presentation, from the plan's own 3D model (no AI, nothing
+added to the plan).
+
+- *Sequence*: an aerial view of the whole floor turning slowly, with the opening title (project name, "Office
+  walkthrough"), craning down outside the **main entrance** (a door with the outside on one side; the widest wins,
+  garage doors last; with none, a fade to the first area); then each ticked area: reception first, executive areas
+  last, nearest first in between (the rest of an area once in it); then a fade back to the aerial view with the
+  closing title. "Aerial opening and titles" in the panel turns the aerial views and titles off.
+- *Areas* (`shotKind`): reception, workstations, meeting room, collaboration area, cabin, executive area or
+  room, from the room's name (Reception, MD/CEO/Director…, Meeting/Conference…, Lounge/Cafe/Pantry/Dining/Lab…,
+  Cabin/Manager…), else from what stands in it (lounge pieces and drawn furniture: collaboration; one big table
+  with 4+ chairs: meeting; 4+ desks: workstations; a small room with a desk: cabin). Each kind has its own time,
+  field of view (62–72°) and downward look. A big area with furniture spread through it gets a stop per group
+  (about 9.5 m across, up to 8).
+- *Where to stand*: every free spot of the area is scored for all its furniture in the frame, near it, clear
+  of the walls and with no wall across the middle of the view; the best 60 then for what they really see: the
+  share of the furniture past the walls, the depth of the view (a wall within 2 m fills the picture) and
+  furniture close in front of the lens. A cabin is best seen from its doorway. With no good spot in the area,
+  one near it looking in; with none at all (a sliver of a room, furniture seen only through a wall) the area is
+  left out and named in the panel rather than filmed as a wall.
+- *Route*: the shortest way keeping to aisle middles on a 10–20 cm grid (walls, columns and furniture grown by
+  the camera's clearance, door openings free), straightened only where the straight line keeps room to spare,
+  corners rounded only where every interpolated point stays clear. It never passes through furniture: where
+  there is no clear way (a doorway walled over in an imported drawing, furniture across it), the video fades
+  across. A way longer than 25 m between areas also fades, to 6 m before the next area, and walks in from there.
+- *Camera*: eye height 168 cm, level horizon; the look is independent of the walk: ahead, then (once the area's
+  furniture is in sight within 6.5 m) turning to it; never straight at a wall closer than 2.4 m (it looks the
+  nearest open way). Turns are a damped spring (no overshoot, at most 0.7 rad/s); the walk eases in, glides up to
+  1.8× the pace on long stretches, slows on arrival and eases out. At each area: settle on one side of the view,
+  pan once slowly across it, drift in up to 70 cm where clear, and hold.
+- *Check* (`checkTour`, shown in the panel): on every eye-level frame, the nearest wall (door openings not
+  counting), frames inside furniture, and frames whose view a wall fills (half of it closer than 1.5 m).
+- *Look*: the final render adds image-based light (a studio room, for reflections and soft fill), ambient
+  occlusion (GTAO) on a 4× multisampled target, a 2048 px sun shadow map kept round the camera and anisotropic
+  texture filtering; then a light grade (contrast, saturation, vignette), the area name as a lower third (its
+  kind above it; drawing sizes and seat counts taken off the name) and the titles. The scene is left as it was.
+- *Preview*: **Preview** plays the camera in a small quick view (play, pause, scrub), and the map marks the
+  route, what each shot looks at and where the previewed camera is.
+- 720p, 1080p (default) or 1440p; Relaxed or Normal pace. Encoded in the browser: H.264 MP4 through WebCodecs
+  (Chrome, Edge, Safari; muxed by `muxMp4`, no library), or a real-time WebM recording elsewhere (Firefox). The
+  video is not uploaded.
+- *Music* (`walkthroughMusic.ts`, **Background music**, on by default): a quiet instrumental piece written in the
+  code (pad, electric-piano arpeggio, bass, and from the third chord a light beat that stops 8 s before the end;
+  D maj9 – B m9 – G maj9 – A sus2, 80 bpm), rendered for the video's exact length with an OfflineAudioContext,
+  fading in over 2 s and out over 4 s, encoded as 160 kbps AAC (WebCodecs `AudioEncoder`) and muxed under the
+  picture (`withMusic`). No licence and no file. The same track replaces the sound of the realistic version, so
+  the music runs on across its 15 s pieces. MP4 only (the WebM recording has no sound).
+
 The room list puts rooms with chairs or tables first and shows their counts (each piece counts in the smallest
 room round it); **With furniture** picks just those; pointing at a room lights it up on the map.
 Imported office drawings name a room holding three or more different labels **Open area** (the open floor round
@@ -389,14 +425,28 @@ panel → **Accessories** turns them off.
 
 **Realistic version (AI)** (`aiWalkthrough.ts`; server `server/officein_aivideo.py`, port 8099, nginx
 `/officein/api/ai-video/`, unit `officein-aivideo.service`, editor env `PUBLIC_AI_VIDEO_ENDPOINT`): under a finished
-MP4, **Make realistic (AI) · about $X** cuts it at key frames into pieces of at most 15 s (`splitMp4`), sends each
-to the server, which asks Gemini Omni 1.2 Flash on OpenRouter (task `edit`, 720p, fixed prompt: keep the camera,
-rooms and every piece of furniture; real materials and light; office ambience) and hands the result back; the
-pieces are joined in the browser with their sound (`concatMp4`, no ffmpeg). Price: $0.069504 a second at 720p
-(about $1 per 15 s, $2.70 for a 40 s tour), a few minutes. The OpenRouter key is only on the server, in
+MP4, **Preview first: 24 s · about $0.72** makes just two 12 s clips realistic, to judge the look cheaply
+(`previewStarts`/`previewPieces`, cut at key frames by `cutMp4`): from 4 s before the camera reaches eye height
+(the end of the aerial opening and the way in), and from 2 s before the first workstation area's name shows (else
+the first area's, else the middle); a tour under 26 s is one clip, and the button only shows when it is under $2
+and well under the whole. It gets its own music. **Make realistic (AI) · about $X** cuts the whole video at key
+frames into pieces of at most 14 s (`splitMp4`; FLUX refuses a 15 s piece with HTTP 422). A piece that fails is
+sent once more; if it fails again the pieces already made are kept, and the button becomes **Make the N missing
+piece(s)**, which makes and pays for only those. When all pieces are ready the panel says it is joining them. Each piece is re-encoded to 720p at about 3 Mbps (`shrinkMp4`)
+and sent to the server, which asks **FLUX Video Edit** (`black-forest-labs/flux-video-edit`) on OpenRouter to
+redo it (fixed prompt: a premium photorealistic architectural film, keeping the plan, every piece of furniture
+and the camera's path exactly; real wood, fabric, glass and metal, soft daylight, ambient occlusion). FLUX fetches
+the piece from the service (`/inputs/<random token>.mp4`, deleted when the piece is done) and makes no sound; the
+pieces are joined in the browser (`concatMp4`, no ffmpeg) with the background music under them. Price: $0.03 a
+second of output ($3 for a 100 s tour). Gemini Omni 1.2 Flash (`AIVIDEO_MODEL=google/gemini-omni-1.2-flash`, video
+sent inline, $0.069504 a second) is still supported, but in Dec 2026 its edits failed almost every time
+("Video generation failed", unbilled) even for a stock sample video, while text-to-video worked. a few minutes. The OpenRouter key is only on the server, in
 `/etc/officein-aivideo.env` (`OR_KEY=…`, root 600). Spending is capped per day (UTC; `DAILY_LIMIT_USD`, default
 $10; pieces under way count at their estimate, finished ones at OpenRouter's reported cost) and per visitor
-(`JOBS_PER_IP_HOUR`, 12 pieces); pieces and results are deleted after 48 h; state in `/var/lib/officein-aivideo`.
+(`JOBS_PER_IP_HOUR`, 12 pieces), and by the OpenRouter key's own limit (set on OpenRouter): the service reads
+what the key has left (`GET /key`, every minute, less the pieces under way) and reports it as `creditLeft`; the
+panel offers a video only if all its pieces fit, since a video cut short still costs the pieces already made, and
+the service refuses a piece the credit does not cover (402, "credit is used up"); pieces and results are deleted after 48 h; state in `/var/lib/officein-aivideo`.
 Chairs come out as similar mesh chairs rather than exact Rockworth models.
 
 ## House plan tab (live site)

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FurnitureDef } from './furnitureCatalog';
 import { proceduralMountOffset } from './furnitureElevation';
+import { insetOutline, kidneyOutline } from './poolShapes';
 
 // Helper to darken/lighten colors
 function adjustColor(color: string, factor: number): number {
@@ -1138,8 +1139,8 @@ function createHangingPlant(group: THREE.Group, w: number, d: number, h: number,
   group.add(potMesh);
   // Trailing foliage
   const leafMat = createMaterial(color, 0.9, 0.0);
-  const leafGeo = new THREE.SphereGeometry(w * 0.35, 10, 10);
-  leafGeo.scale(1, 1.5, 1);
+  const leafGeo = new THREE.SphereGeometry(w / 2, 12, 10);
+  leafGeo.scale(1, Math.min(1.2, h * 0.45 / (w / 2)), d / w);
   const leafMesh = new THREE.Mesh(leafGeo, leafMat);
   leafMesh.position.y = h * 0.5;
   group.add(leafMesh);
@@ -1193,7 +1194,8 @@ function createMirror(group: THREE.Group, w: number, d: number, h: number, color
 
 function createClock(group: THREE.Group, w: number, d: number, h: number, color: string): void {
   const mat = createMaterial(color, 0.6, 0.2);
-  const r = Math.min(w, d) / 2;
+  // The face is the width across (and as high), the depth its thickness.
+  const r = Math.min(w, h) / 2;
   const geo = new THREE.CylinderGeometry(r, r, d, 24);
   geo.rotateX(Math.PI / 2);
   const mesh = new THREE.Mesh(geo, mat);
@@ -1281,13 +1283,15 @@ function createChandelier(group: THREE.Group, w: number, d: number, h: number, c
   group.add(body);
   // Arms with bulbs
   const armMat = createMaterial('#888', 0.3, 0.8);
+  // Six arms out to an oval of the width and depth, the bulbs at their ends just inside it.
+  const rx = Math.max(4, w / 2 - 4), rz = Math.max(4, d / 2 - 4);
   for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const r = w * 0.35;
+    const t = (i / 6) * Math.PI * 2, bx = Math.cos(t) * rx, bz = Math.sin(t) * rz;
+    const a = Math.atan2(bz, bx), r = Math.hypot(bx, bz);
     const armGeo = new THREE.CylinderGeometry(1.5, 1.5, r, 6);
     armGeo.rotateZ(Math.PI / 2);
     const arm = new THREE.Mesh(armGeo, armMat);
-    arm.position.set(Math.cos(a) * r * 0.5, 260 - h * 0.5, Math.sin(a) * r * 0.5);
+    arm.position.set(bx * 0.5, 260 - h * 0.5, bz * 0.5);
     arm.rotation.y = -a;
     group.add(arm);
     // Bulb
@@ -1296,7 +1300,7 @@ function createChandelier(group: THREE.Group, w: number, d: number, h: number, c
     bulbMat.emissive = new THREE.Color(0xfff5c0);
     bulbMat.emissiveIntensity = 0.5;
     const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-    bulb.position.set(Math.cos(a) * r, 260 - h * 0.6, Math.sin(a) * r);
+    bulb.position.set(bx, 260 - h * 0.6, bz);
     group.add(bulb);
   }
   // Light
@@ -1323,7 +1327,8 @@ function createRecessedLight(group: THREE.Group, w: number, d: number, h: number
 function createFloorLamp(group: THREE.Group, w: number, d: number, h: number, color: string): void {
   // Base
   const baseMat = createMaterial('#333', 0.5, 0.8);
-  const baseGeo = new THREE.CylinderGeometry(w * 0.25, w * 0.3, 5, 16);
+  const baseGeo = new THREE.CylinderGeometry(w * 0.28, w * 0.32, 5, 16);
+  baseGeo.scale(1, 1, d / w);
   const base = new THREE.Mesh(baseGeo, baseMat);
   base.position.y = 2.5;
   group.add(base);
@@ -1334,7 +1339,9 @@ function createFloorLamp(group: THREE.Group, w: number, d: number, h: number, co
   group.add(pole);
   // Shade
   const shadeMat = createMaterial(color, 0.9, 0.0);
-  const shadeGeo = new THREE.CylinderGeometry(w * 0.3, w * 0.2, h * 0.15, 16, 1, true);
+  // Wider at the bottom, its rim the width (and depth) across.
+  const shadeGeo = new THREE.CylinderGeometry(w * 0.34, w * 0.5, h * 0.15, 20, 1, true);
+  shadeGeo.scale(1, 1, d / w);
   const shade = new THREE.Mesh(shadeGeo, shadeMat);
   shade.position.y = h * 0.925;
   group.add(shade);
@@ -1407,18 +1414,18 @@ function createBenchOutdoor(group: THREE.Group, w: number, d: number, h: number,
   const wood = createMaterial(color || WOOD_BROWN, 0.8, 0.05);
   const seatH = 3; const seatY = h * 0.45;
   // Seat
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(w, seatH, d * 0.6), wood);
-  seat.position.set(0, seatY, -d * 0.1);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(w, seatH, d * 0.75), wood);
+  seat.position.set(0, seatY, d * 0.1);
   group.add(seat);
-  // Back rest
+  // Back rest, along the back edge
   const back = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.45, 2), wood);
-  back.position.set(0, seatY + h * 0.25, -d * 0.35);
+  back.position.set(0, seatY + h * 0.25, -d / 2 + 1);
   group.add(back);
   // Two side supports
   const supportMat = createMaterial(WOOD_DARK, 0.8, 0.05);
   for (const side of [-1, 1]) {
-    const support = new THREE.Mesh(new THREE.BoxGeometry(3, seatY, d * 0.7), supportMat);
-    support.position.set(side * (w / 2 - 3), seatY / 2, -d * 0.05);
+    const support = new THREE.Mesh(new THREE.BoxGeometry(3, seatY, d), supportMat);
+    support.position.set(side * (w / 2 - 3), seatY / 2, 0);
     group.add(support);
   }
 }
@@ -1460,17 +1467,17 @@ function createPatioTable(group: THREE.Group, w: number, d: number, h: number, c
 function createPatioChair(group: THREE.Group, w: number, d: number, h: number, color: string): void {
   const mat = createMaterial(color || METAL_GRAY, 0.4, 0.5);
   const seatY = h * 0.45; const seatH = 2;
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, seatH, d * 0.8), mat);
-  seat.position.set(0, seatY, d * 0.05);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(w, seatH, d - 2), mat);
+  seat.position.set(0, seatY, 1);
   group.add(seat);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, h * 0.5, 2), mat);
-  back.position.set(0, seatY + h * 0.28, -d * 0.35);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.5, 2), mat);
+  back.position.set(0, seatY + h * 0.28, -d / 2 + 1);
   group.add(back);
   const legR = 1.5;
   for (const x of [-1, 1]) {
     for (const z of [-1, 1]) {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(legR, legR, seatY, 6), mat);
-      leg.position.set(x * (w * 0.35), seatY / 2, z * (d * 0.3));
+      leg.position.set(x * (w / 2 - legR), seatY / 2, z * (d / 2 - legR));
       group.add(leg);
     }
   }
@@ -1492,19 +1499,25 @@ function createBBQGrill(group: THREE.Group, w: number, d: number, h: number, col
   const bodyMat = createMaterial(color || METAL_DARK, 0.4, 0.6);
   const bodyH = h * 0.4;
   const bodyY = h * 0.55;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w * 0.85, bodyH, d * 0.7), bodyMat);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w * 0.6, bodyH, d), bodyMat);
   body.position.set(0, bodyY, 0);
   group.add(body);
   // Lid
-  const lid = new THREE.Mesh(new THREE.BoxGeometry(w * 0.85, 3, d * 0.7), bodyMat);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(w * 0.6, 3, d), bodyMat);
   lid.position.set(0, bodyY + bodyH / 2 + 1.5, 0);
   group.add(lid);
+  // Side shelves, out to the full width
+  for (const side of [-1, 1]) {
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(w * 0.2, 2, d * 0.8), createMaterial(METAL_GRAY, 0.4, 0.6));
+    shelf.position.set(side * w * 0.4, bodyY + bodyH / 2 - 1, 0);
+    group.add(shelf);
+  }
   // 4 legs
   const legMat = createMaterial(METAL_GRAY, 0.3, 0.7);
   for (const x of [-1, 1]) {
     for (const z of [-1, 1]) {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, bodyY - bodyH / 2, 6), legMat);
-      leg.position.set(x * (w * 0.35), (bodyY - bodyH / 2) / 2, z * (d * 0.25));
+      leg.position.set(x * (w * 0.27), (bodyY - bodyH / 2) / 2, z * (d / 2 - 2));
       group.add(leg);
     }
   }
@@ -1680,13 +1693,27 @@ function createPool(group: THREE.Group, w: number, d: number, h: number, color: 
   (waterMat as THREE.MeshStandardMaterial).opacity = 0.7;
   const rimMat = createMaterial('#d6d3d1', 0.9, 0.0);
   const rimH = 8;
-  if (type === 'pool_round' || type === 'pool_kidney') {
-    const rx = w / 2, rz = d / 2;
-    const water = new THREE.Mesh(new THREE.CylinderGeometry(rx, rx, h, 32), waterMat);
+  if (type === 'pool_kidney') {
+    // The same outline as its plan symbol: water inside a stone rim along it.
+    const outer = kidneyOutline(w, d), inner = insetOutline(outer, w, d, rimH);
+    const shapeOf = (pts: { x: number; y: number }[]) => new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y)));
+    const water = new THREE.Mesh(new THREE.ExtrudeGeometry(shapeOf(inner), { depth: h, bevelEnabled: false }).rotateX(-Math.PI / 2), waterMat);
+    group.add(water);
+    const ring = shapeOf(outer);
+    ring.holes.push(new THREE.Path(inner.map(p => new THREE.Vector2(p.x, -p.y))));
+    const rim = new THREE.Mesh(new THREE.ExtrudeGeometry(ring, { depth: rimH, bevelEnabled: false }).rotateX(-Math.PI / 2), rimMat);
+    rim.position.y = h;
+    group.add(rim);
+  } else if (type === 'pool_round') {
+    // Round, or oval when its width and depth differ.
+    const rx = w / 2, sz = d / w;
+    const water = new THREE.Mesh(new THREE.CylinderGeometry(rx - rimH / 2, rx - rimH / 2, h, 48), waterMat);
+    water.scale.z = sz;
     water.position.y = h / 2;
     group.add(water);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(rx, rimH / 2, 8, 32), rimMat);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(rx - rimH / 2, rimH / 2, 8, 48), rimMat);
     rim.rotation.x = -Math.PI / 2;
+    rim.scale.y = sz;
     rim.position.y = h;
     group.add(rim);
   } else {
@@ -1741,18 +1768,18 @@ function createCar(group: THREE.Group, w: number, d: number, h: number, color: s
   (glassMat as THREE.MeshStandardMaterial).opacity = 0.5;
   const wheelMat = createMaterial('#1e1e1e', 0.9, 0.0);
   // Body
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.4, d * 0.8), bodyMat);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.4, d), bodyMat);
   body.position.set(0, h * 0.2, 0);
   group.add(body);
   // Cabin
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.85, h * 0.35, d * 0.45), glassMat);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.85, h * 0.35, d * 0.5), glassMat);
   cabin.position.set(0, h * 0.575, -d * 0.05);
   group.add(cabin);
   // Wheels (4)
   const wheelR = h * 0.15;
   const positions = [
-    [-w / 2, wheelR, -d * 0.3], [w / 2, wheelR, -d * 0.3],
-    [-w / 2, wheelR, d * 0.3], [w / 2, wheelR, d * 0.3]
+    [-(w / 2 - 4), wheelR, -d * 0.32], [w / 2 - 4, wheelR, -d * 0.32],
+    [-(w / 2 - 4), wheelR, d * 0.32], [w / 2 - 4, wheelR, d * 0.32]
   ];
   for (const [x, y, z] of positions) {
     const wheel = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, 8, 12), wheelMat);
@@ -1793,16 +1820,20 @@ function createLampPost(group: THREE.Group, w: number, d: number, h: number, col
   pole.position.y = h * 0.425;
   group.add(pole);
   // Lamp head(s)
+  // One lantern as wide as the post's place; two side by side across its width.
+  const r = Math.min(isDouble ? w / 4 : w / 2, d / 2);
   const addLamp = (offsetX: number) => {
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 25, 6), poleMat);
-    arm.rotation.z = Math.PI / 2;
-    arm.position.set(offsetX / 2, h * 0.85, 0);
-    group.add(arm);
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(8, 12, 8), lightMat);
+    if (offsetX) {
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, Math.abs(offsetX), 6), poleMat);
+      arm.rotation.z = Math.PI / 2;
+      arm.position.set(offsetX / 2, h * 0.85, 0);
+      group.add(arm);
+    }
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), lightMat);
     lamp.position.set(offsetX, h * 0.9, 0);
     group.add(lamp);
   };
-  if (isDouble) { addLamp(-15); addLamp(15); } else { addLamp(0); }
+  if (isDouble) { addLamp(-(w / 2 - r)); addLamp(w / 2 - r); } else { addLamp(0); }
 }
 
 function createBollardLight(group: THREE.Group, w: number, d: number, h: number, color: string): void {
@@ -1874,15 +1905,17 @@ function createArbor(group: THREE.Group, w: number, d: number, h: number, color:
   const mat = createMaterial(color || '#92400e', 0.85, 0.0);
   const postW = 6;
   // 4 posts
-  for (const [x, z] of [[-w/2, -d/2], [w/2, -d/2], [-w/2, d/2], [w/2, d/2]]) {
+  // The posts at the corners inside the outline, the beams the width.
+  const px = w / 2 - postW / 2, pz = Math.max(0, d / 2 - postW / 2);
+  for (const [x, z] of [[-px, -pz], [px, -pz], [-px, pz], [px, pz]]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(postW, h, postW), mat);
     post.position.set(x, h / 2, z);
     group.add(post);
   }
   // Cross beams on top
   for (let i = 0; i < 4; i++) {
-    const z = -d / 2 + (d / 3) * i;
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(w + 20, 4, 4), mat);
+    const z = -pz + (2 * pz / 3) * i;
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(w, 4, Math.min(4, d)), mat);
     beam.position.set(0, h, z);
     group.add(beam);
   }
