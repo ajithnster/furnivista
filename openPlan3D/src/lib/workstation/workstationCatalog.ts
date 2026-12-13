@@ -1,0 +1,58 @@
+/**
+ * The parts and products database (server/officein_catalog.py, PUBLIC_CATALOG_ENDPOINT, e.g.
+ * /officein/api/catalog): loaded once in the browser over the built-in catalogue (the cost sheet), so
+ * parts added there price and lay out like the sheet's; stretched sizes can be added to it as parts of
+ * their own. Without an endpoint (or while it cannot be reached) the built-in catalogue is used as is.
+ */
+import { env } from '$env/dynamic/public';
+import { writable } from 'svelte/store';
+import { applyCatalog, type Catalog, type StretchedPart } from './workstationBom';
+import type { WorkstationBuild } from '$lib/models/types';
+
+export const catalogEndpoint = (): string => (env.PUBLIC_CATALOG_ENDPOINT ?? '').replace(/\/+$/, '');
+
+/** A finished product as the database holds it. */
+export interface StoredProduct { id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string> }
+export type CatalogResponse = Catalog & { products: StoredProduct[] };
+
+/** Bumped whenever a catalogue is loaded: what lists parts or prices reads it to follow. */
+export const catalogVersion = writable(0);
+export const catalogState = writable<'builtin' | 'loading' | 'ready' | 'offline'>('builtin');
+
+const listeners: ((c: CatalogResponse) => void)[] = [];
+/** Called with every catalogue loaded (the product library keeps its products from it). */
+export function onCatalog(fn: (c: CatalogResponse) => void) { listeners.push(fn); }
+
+function take(c: CatalogResponse) {
+  applyCatalog(c);
+  catalogVersion.update(v => v + 1);
+  catalogState.set('ready');
+  for (const fn of listeners) fn(c);
+}
+
+async function request(path: string, init?: RequestInit) {
+  const res = await fetch(catalogEndpoint() + path, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body?.error || `The catalogue answered ${res.status}.`);
+  return body;
+}
+
+let loading: Promise<void> | null = null;
+/** Load the catalogue (once; again with force). */
+export function loadCatalog(force = false): Promise<void> {
+  if (!catalogEndpoint() || typeof fetch === 'undefined') return Promise.resolve();
+  if (loading && !force) return loading;
+  catalogState.set('loading');
+  loading = request('/').then(take).catch(() => { catalogState.set('offline'); loading = null; });
+  return loading;
+}
+
+/** Add stretched sizes to the database as parts of their own; the catalogue then offers and prices them. */
+export async function addParts(list: StretchedPart[]): Promise<void> {
+  if (!list.length) return;
+  take(await request('/parts', { method: 'POST', body: JSON.stringify({ parts: list.map(s => ({ part: s.part, piece: s.piece })) }) }));
+}
+
+export const saveProductRemote = (p: { name: string; build: WorkstationBuild; partColors: Record<string, string> }): Promise<StoredProduct> =>
+  request('/products', { method: 'POST', body: JSON.stringify(p) });
+export const deleteProductRemote = (id: string): Promise<unknown> => request(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' });

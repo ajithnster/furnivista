@@ -17,7 +17,8 @@
   import LibraryStorageNote from '$lib/components/LibraryStorageNote.svelte';
   import ProjectActionsMenu from '$lib/components/ProjectActionsMenu.svelte';
   import { houseTemplates, workplaceTemplatesSubtitle } from '$lib/utils/houseTemplates';
-  import { convertPlanImage, planImportEndpoint } from '$lib/services/planImageImport';
+  import { planImportEndpoint } from '$lib/services/planImageImport';
+  import { convertPlanFile, PLAN_FILE_ACCEPT } from '$lib/services/planFileImport';
   import { listenForEmbeddedPlan } from '$lib/services/embeddedPlan';
 
   const openingLifetime = new AbortController();
@@ -104,21 +105,24 @@
   function createFromTemplate(index: number) { return createProject(houseTemplates[index].create); }
   function newProject() { return createProject(() => createDefaultProject('Untitled Project')); }
 
-  // Upload a floor-plan image: the hosting site converts it to an editable plan (walls, doors, rooms).
+  // Upload floor plan: a picture goes to the hosting site's converter (walls, doors, rooms); a DWG / DXF
+  // office layout is read as in the sidebar's Layouts import.
   const planUpload = planImportEndpoint() !== '';
   let planInput = $state<HTMLInputElement>();
   let planConverting = $state(false);
+  /** Progress of a DWG / DXF drawing; empty for a picture. */
+  let planStep = $state('');
   async function onPlanImage(e: Event) {
     const input = e.target as HTMLInputElement, file = input.files?.[0];
     input.value = '';
     if (!file || planConverting) return;
-    planConverting = true;
+    planConverting = true; planStep = '';
     try {
       await withLibraryError(async () => {
-        const project = await openProject(() => convertPlanImage(file, openingLifetime.signal), 'import', openingLifetime.signal);
+        const project = await openProject(() => convertPlanFile(file, openingLifetime.signal, $t, step => planStep = step), 'import', openingLifetime.signal);
         if (project) goto(`${base}/editor?id=${encodeURIComponent(project.id)}`);
       });
-    } finally { planConverting = false; }
+    } finally { planConverting = false; planStep = ''; }
   }
 
   /** The last copy Duplicate made: named in a status line and outlined in the list. */
@@ -209,15 +213,25 @@
       </div>
       <div class="flex flex-wrap items-center gap-3">
         {#if planUpload}
-          <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden" bind:this={planInput} onchange={onPlanImage} />
+          <input type="file" accept={PLAN_FILE_ACCEPT} class="hidden" bind:this={planInput} onchange={onPlanImage} />
           <button
             onclick={() => planInput?.click()} disabled={planConverting}
             class="px-4 py-2.5 bg-white/10 text-white rounded-lg hover:bg-white/20 font-medium text-sm transition-all flex items-center gap-2 border border-white/20 disabled:opacity-60"
             title={$t('planImport.tooltip')}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h8v12M11 13h10"/></svg>
-            {planConverting ? $t('planImport.reading') : $t('planImport.button')}
+            {planConverting ? planStep || $t('planImport.reading') : $t('planImport.button')}
           </button>
+        {/if}
+        {#if workplace}
+        <a
+          href="{base}/designer"
+          class="px-4 py-2.5 bg-white/10 text-white rounded-lg hover:bg-white/20 font-medium text-sm transition-all flex items-center gap-2 border border-white/20"
+          title={$t('workstation.designerTooltip')}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="5" rx="1"/><path d="M5 12v8M19 12v8M12 3v4"/></svg>
+          {$t('workstation.designer')}
+        </a>
         {/if}
         {#if houseTemplates.length}
         <button

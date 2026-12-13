@@ -19,17 +19,20 @@
   import { furnitureCatalog, furnitureCategories, offeredInCatalog } from '$lib/utils/furnitureCatalog';
   import type { FurnitureDef } from '$lib/utils/furnitureCatalog';
   import { isWorkplace } from '$lib/utils/siteMode';
+  import { workplaceStage, setWorkplaceStage } from '$lib/stores/workplaceStage';
   import { houseTemplates } from '$lib/utils/houseTemplates';
   import TemplateCard from '$lib/components/TemplateCard.svelte';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import FurnitureThumbnail from './FurnitureThumbnail.svelte';
   import CustomModelPanel from './CustomModelPanel.svelte';
+  import WorkstationCard from './WorkstationCard.svelte';
+  import WorkstationProducts from './WorkstationProducts.svelte';
   import CustomModelThumbnail from './CustomModelThumbnail.svelte';
   import { CUSTOM_PLACING } from '$lib/services/customModelPlacement';
   import { planImportEndpoint } from '$lib/services/planImageImport';
   import { createProjectFromRoomPlan, extractRoomJsonFromZip, importRoomPlanFloors, interchangeStateFromRoomPlan, roomPlanImportOptions, roomPlanStoryIndices, validateRoomPlan, ORTHO_VERSION } from '$lib/utils/roomplanImport';
-  import { addRoomPlanFloorToFloor, addRoomPlanFloorsToProject, currentProject, selectImportedElements } from '$lib/stores/project';
+  import { addRoomPlanFloorToFloor, addRoomPlanFloorsToProject, currentProject, selectImportedElements, isSeat } from '$lib/stores/project';
   import { orderedFloors } from '$lib/utils/floors';
   import { selectableContentIds, type AddedContent } from '$lib/utils/roomplanMerge';
   import { interchangeProjectName } from '$lib/utils/interchange';
@@ -52,6 +55,8 @@
   // office floors to start from): no Build or Rooms tabs for now.
   const workplace = isWorkplace();
   let activeTab = $state<'draw' | 'rooms' | 'objects' | 'layouts'>(workplace ? 'objects' : 'draw');
+  // The Products stage has only its catalogue (a project reopened in it, or switched by the Layers list).
+  $effect(() => { if (workplace && $workplaceStage === 'products') activeTab = 'objects'; });
   let layoutError = $state<string | null>(null);
   /** The layout being opened, marked on its card. */
   let openingLayout = $state<number | null>(null);
@@ -184,9 +189,12 @@
     try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentIds)); } catch { /* Blocked or full storage: the list lasts for this session. */ }
   }
 
+  /** Workplace plan: the Layout stage offers layout furniture (desks, workstations, tables; chairs are
+   *  products, and chair spots stand in for them), the Products stage only finished products (the chairs). */
+  const inStage = (f: FurnitureDef) => !workplace || ($workplaceStage === 'products' ? !!f.product : !f.product && !isSeat(f.id));
   let recentItems = $derived(
     // Only what this site offers (the office showroom hides home pieces used on /showroomin).
-    (recentIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog)
+    (recentIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog).filter(inStage)
   );
 
   // --- Favorites (localStorage) ---
@@ -206,11 +214,11 @@
 
   let favoriteItems = $derived(
     // Only what this site offers (the office showroom hides home pieces used on /showroomin).
-    (favoriteIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog)
+    (favoriteIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog).filter(inStage)
   );
 
   // Imported models (DXF / DWG, GLB) as cards at the head of the Workplace catalogue; the search finds them by name.
-  let myModels = $derived(selectedCategory === 'Favorites' ? [] : ($currentProject?.customModels ?? [])
+  let myModels = $derived(selectedCategory === 'Favorites' || (workplace && $workplaceStage === 'products') ? [] : ($currentProject?.customModels ?? [])
     .filter(model => !search || normalizeCatalogSearch(model.name).includes(normalizeCatalogSearch(search))));
   /** An imported model's card works like a catalogue card: it arms placing, and a click on a table in
    *  the plan fills every table of that kind (Alt-click: just that one). */
@@ -225,7 +233,7 @@
         ? favoriteItems
         : furnitureCatalog.filter((f) => {
             const matchCat = selectedCategory === 'All' || f.category === selectedCategory;
-            return matchCat && offeredInCatalog(f);
+            return matchCat && offeredInCatalog(f) && inStage(f);
           });
       if (s) {
         items = items.filter(f => [f.name, furnitureName(f.id, $locale), f.category, catalogCategoryLabels[f.category] ? $t(catalogCategoryLabels[f.category]) : f.category]
@@ -497,17 +505,26 @@
 <div bind:this={panel} class="{workplace ? 'rw-panel w-[300px] xl:w-[352px] max-w-[88vw]' : 'w-64 bg-white'} border-r border-gray-200 flex flex-col h-full overflow-hidden">
   <!-- Tabs -->
   {#if workplace}
-    <div class="grid grid-cols-2 gap-2 px-4 pt-4 pb-3" role="tablist">
-      {#each [['objects', 'buildTools.furniture'], ['layouts', 'buildTools.layouts']] as const as [tab, label]}
-        <button role="tab" aria-selected={activeTab === tab} class="rw-tab" class:rw-tab-active={activeTab === tab} onclick={() => activeTab = tab}>
-          {#if tab === 'objects'}
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v8H7zM5 12h14v3H5zM7 15v5M17 15v5"/></svg>
-          {:else}
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5"/></svg>
-          {/if}
-          {$t(label)}
-        </button>
-      {/each}
+    <!-- Two stages: 1 · Layout (build the floor, lay out desks and spots), 2 · Products (furnish it). -->
+    <div class="px-4 pt-4 pb-3 space-y-2.5">
+      <div class="rw-stages" role="tablist" aria-label={$t('stage.label')}>
+        {#each [['layout', 'stage.layout'], ['products', 'stage.products']] as const as [stage, label], i}
+          <button role="tab" aria-selected={$workplaceStage === stage} class="rw-stage" class:rw-stage-active={$workplaceStage === stage}
+            title={$t(stage === 'layout' ? 'stage.layoutHelp' : 'stage.productsHelp')}
+            onclick={() => { setWorkplaceStage(stage); activeTab = 'objects'; }}>
+            <span class="rw-stage-num" aria-hidden="true">{i + 1}</span>{$t(label)}
+          </button>
+        {/each}
+      </div>
+      {#if $workplaceStage === 'layout'}
+        <div class="grid grid-cols-3 gap-2" role="tablist">
+          {#each [['layouts', 'buildTools.layouts'], ['draw', 'stage.draw'], ['objects', 'buildTools.furniture']] as const as [tab, label]}
+            <button role="tab" aria-selected={activeTab === tab} class="rw-tab rw-tab-small" class:rw-tab-active={activeTab === tab} onclick={() => activeTab = tab}>{$t(label)}</button>
+          {/each}
+        </div>
+      {:else}
+        <p class="rw-note">{$t('stage.productsHelp')}</p>
+      {/if}
     </div>
   {:else}
   <div class="flex border-b border-gray-200">
@@ -556,6 +573,7 @@
         </button>
 
         <h3 class="text-xs font-semibold text-gray-400 uppercase mb-2 mt-3">{$t('buildTools.structure')}</h3>
+        {#if !workplace}
         <button
           class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors {isPlacingStair ? 'bg-blue-50 text-slate-800 ring-1 ring-blue-200' : 'hover:bg-gray-50 text-gray-700'}"
           aria-pressed={isPlacingStair}
@@ -570,6 +588,7 @@
           </div>
         </button>
 
+        {/if}
         <div class="flex gap-2">
           <button
             class="flex-1 flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm transition-colors {columnArmed('round') ? 'bg-blue-50 text-slate-800 ring-1 ring-blue-200' : 'hover:bg-gray-50 text-gray-700'}"
@@ -636,6 +655,7 @@
           </div>
         </button>
 
+        {#if !workplace}
         <h3 class="text-xs font-semibold text-gray-400 uppercase mb-2 mt-3">{$t('buildTools.import')}</h3>
         <button
           class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors hover:bg-gray-50 text-gray-700"
@@ -674,6 +694,7 @@
           </div>
         </button>
 
+        {/if}
         <button
           class="w-full flex items-center justify-between px-1 py-2 mt-3"
           onclick={() => constructionOpen = !constructionOpen}
@@ -809,7 +830,12 @@
            click-to-place and drag-and-drop as the House plan catalogue below. -->
       <div class="rw-catalogue">
         <!-- Own furniture from AutoCAD drawings (DXF / DWG) only: the office sidebar stays a catalogue. -->
-        <CustomModelPanel cadOnly onLayout={cadLayouts ? layoutFromFurniture : undefined} />
+        {#if $workplaceStage === 'layout'}
+          <WorkstationCard />
+          <CustomModelPanel cadOnly onLayout={cadLayouts ? layoutFromFurniture : undefined} />
+        {:else}
+          <WorkstationProducts />
+        {/if}
         <div class="rw-search">
           <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
           <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
@@ -894,6 +920,9 @@
         </div>
         {#if selectedCategory === 'Favorites' && filtered.length === 0}
           <p class="rw-note text-center py-6">{$t('buildTools.noFavorites')}</p>
+        {/if}
+        {#if $workplaceStage === 'layout'}
+          <button class="rw-next" onclick={() => setWorkplaceStage('products')}>{$t('stage.next')} →</button>
         {/if}
       </div>
 
@@ -1176,6 +1205,17 @@
   }
   .rw-tab:hover { border-color: var(--rw-olive, #657c3e); }
   .rw-tab-active { background: var(--rw-olive, #657c3e); border-color: var(--rw-olive, #657c3e); color: #fff; box-shadow: 0 1px 2px rgb(37 41 37 / 0.15); }
+  .rw-stages { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 14px; background: var(--rw-ivory-deep, #efeadf); border: 1px solid var(--rw-line, #e2dccf); }
+  .rw-stage { display: flex; align-items: center; justify-content: center; gap: 0.5rem; height: 2.5rem; border-radius: 11px;
+    font-size: 0.95rem; font-weight: 500; color: var(--rw-muted, #6e6a60); transition: background-color 0.15s, color 0.15s; }
+  .rw-stage:hover { color: var(--rw-charcoal, #252925); }
+  .rw-stage-active { background: var(--rw-charcoal, #252925); color: #fff; box-shadow: 0 1px 2px rgb(37 41 37 / 0.2); }
+  .rw-stage-active:hover { color: #fff; }
+  .rw-stage-num { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 999px; font-size: 0.7rem; font-weight: 600;
+    border: 1px solid currentColor; }
+  .rw-tab-small { height: 2.25rem; font-size: 0.8125rem; }
+  .rw-next { margin-top: 0.25rem; height: 2.75rem; border-radius: 12px; background: var(--rw-olive, #657c3e); color: #fff; font-weight: 500; }
+  .rw-next:hover { background: var(--rw-olive-deep, #52662f); }
   .rw-catalogue { display: flex; flex-direction: column; gap: 0.875rem; }
   .rw-search {
     display: flex; align-items: center; gap: 0.25rem; height: 2.875rem; padding: 0 0.375rem 0 0.875rem;

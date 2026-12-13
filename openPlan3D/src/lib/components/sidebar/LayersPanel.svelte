@@ -3,8 +3,12 @@
   import { furnitureName, customModelName } from '$lib/i18n/furnitureNames';
   import { entourageLabels } from '$lib/i18n/entourageLabels';
   import { onDestroy } from 'svelte';
-  import { currentProject, activeFloor, selectedElementId, selectedElementIds, selectedRoomId, detectedRoomsStore, layerVisibility } from '$lib/stores/project';
-  import { getCatalogItem } from '$lib/utils/furnitureCatalog';
+  import { currentProject, activeFloor, selectedElementId, selectedElementIds, selectedRoomId, detectedRoomsStore, layerVisibility, revealSelection } from '$lib/stores/project';
+  import { getCatalogItem, isProduct } from '$lib/utils/furnitureCatalog';
+  import { workstationLabel } from '$lib/workstation/workstationItem';
+  import { layoutLocked } from '$lib/stores/workplaceStage';
+  import { shopProducts } from '$lib/services/shopQuote';
+  import { currentFinish, productFinishes } from '$lib/utils/productFinishes';
   import { getEntourageDef } from '$lib/utils/entourageCatalog';
   import type { Floor } from '$lib/models/types';
 
@@ -20,9 +24,15 @@
   // Collapsed state per category
   let collapsed: Record<string, boolean> = $state({});
 
-  function toggle(cat: string) {
-    collapsed[cat] = !collapsed[cat];
+  /** A section starts closed when it holds more than 20 rows (an imported office has hundreds of
+   *  walls), so Furniture, listed by kind, stays in reach; otherwise it starts open. Furniture counts
+   *  its kinds, not its pieces. */
+  const LONG = 20;
+  function isCollapsed(key: string, rows: number) { return collapsed[key] ?? rows > LONG; }
+  function toggle(cat: string, rows = 0) {
+    collapsed[cat] = !isCollapsed(cat, rows);
   }
+  const rowCount = (cat: { key: string; items: unknown[] }) => cat.key === 'furniture' ? furnitureGroups.length : cat.items.length;
 
   function toggleVisibility(cat: Category['key']) {
     layerVisibility.update(v => ({ ...v, [cat]: !v[cat] }));
@@ -33,7 +43,42 @@
     selectedElementIds.set(new Set());
     selectedRoomId.set(null);
     selectedElementId.set(id);
+    revealSelection.update(n => n + 1);
   }
+
+  /** Every piece of one kind selected together on the plan (as a selection box would), shown in view. */
+  function selectGroup(ids: string[]) {
+    if (!vis.furniture) layerVisibility.update(v => ({ ...v, furniture: true }));
+    selectedRoomId.set(null);
+    selectedElementIds.set(ids.length > 1 ? new Set(ids) : new Set());
+    selectedElementId.set(ids[0] ?? null);
+    revealSelection.update(n => n + 1);
+  }
+
+  /** Furniture by kind (same model and name), most numerous first: an imported office layout lists
+   *  "Chair spot 48" instead of 48 rows. Each group opens to its pieces. Finished products (Workplace
+   *  plan) are grouped by finish too ("Aurex Chair · Black 30") and come first. */
+  interface FurnitureGroup { key: string; label: string; icon: string; ids: string[]; product: boolean }
+  let furnitureGroups: FurnitureGroup[] = $derived.by(() => {
+    const groups = new Map<string, FurnitureGroup>();
+    for (const fi of floor?.furniture ?? []) {
+      const name = customModelName(fi, $currentProject) ?? furnitureName(fi.catalogId, $locale);
+      const product = !fi.customModelId && isProduct(fi.catalogId);
+      const finishes = product ? productFinishes($shopProducts[fi.catalogId]) : [];
+      const finish = finishes.length > 1 ? currentFinish(fi, finishes)?.value : undefined;
+      const label = fi.workstation ? workstationLabel(fi.workstation) : finish ? `${name} · ${finish}` : name;
+      const key = `${fi.catalogId}|${label}`;
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = { key, label, icon: getCatalogItem(fi.catalogId)?.icon ?? '📦', ids: [], product });
+      group.ids.push(fi.id);
+    }
+    return [...groups.values()].sort((a, b) => Number(b.product) - Number(a.product) || b.ids.length - a.ids.length || a.label.localeCompare(b.label));
+  });
+  /** Groups opened to show their pieces (closed by default, so a large layout stays short). */
+  let openGroups: Record<string, boolean> = $state({});
+  let multiIds = $state<Set<string>>(new Set());
+  onDestroy(selectedElementIds.subscribe(ids => { multiIds = ids; }));
+  const groupSelected = (ids: string[]) => ids.length > 1 ? multiIds.size === ids.length && ids.every(id => multiIds.has(id)) : selId === ids[0];
 
   let rooms = $derived.by(() => {
     const result = new Map((floor?.rooms ?? []).map(room => [room.id, room]));
@@ -135,7 +180,8 @@
       });
     }
 
-    return cats;
+    // Products stage (Workplace plan): the layout is locked, so only furniture (and entourage) is listed.
+    return $layoutLocked ? cats.filter(cat => cat.key === 'furniture' || cat.key === 'entourage') : cats;
   });
 </script>
 
@@ -150,9 +196,9 @@
         <!-- Category header -->
         <button
           class="w-full flex items-center gap-1.5 px-2 py-1.5 hover:bg-gray-50 text-left"
-          onclick={() => toggle(cat.key)}
+          onclick={() => toggle(cat.key, rowCount(cat))}
         >
-          <span class="text-[10px] text-gray-400 w-3">{collapsed[cat.key] ? '▸' : '▾'}</span>
+          <span class="text-[10px] text-gray-400 w-3">{isCollapsed(cat.key, rowCount(cat)) ? '▸' : '▾'}</span>
           <span>{cat.icon}</span>
           <span class="font-medium text-gray-700 flex-1">{cat.label}</span>
           <span class="text-gray-400 mr-1">{cat.items.length}</span>
@@ -167,8 +213,35 @@
           onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleVisibility(cat.key); } }}
           title={vis[cat.key] ? $t('layers.hide', { category: cat.label }) : $t('layers.show', { category: cat.label })}
         >👁</span>
-        <!-- Items -->
-        {#if !collapsed[cat.key]}
+        <!-- Items (furniture: by kind, with counts) -->
+        {#if !isCollapsed(cat.key, rowCount(cat)) && cat.key === 'furniture' && furnitureGroups.length}
+          {#each furnitureGroups as group (group.key)}
+            <div class="flex items-center" class:opacity-40={!vis.furniture}>
+              {#if group.ids.length > 1}
+                <button class="ml-3 w-4 shrink-0 text-[10px] text-gray-400 hover:text-gray-700" aria-expanded={!!openGroups[group.key]}
+                  aria-label={$t(openGroups[group.key] ? 'layers.hideEach' : 'layers.showEach', { name: group.label })}
+                  onclick={() => openGroups[group.key] = !openGroups[group.key]}>{openGroups[group.key] ? '▾' : '▸'}</button>
+              {:else}<span class="ml-3 w-4 shrink-0"></span>{/if}
+              <button class="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-0.5 pr-2 text-left transition-colors hover:bg-blue-50"
+                class:bg-blue-100={groupSelected(group.ids)} class:text-blue-700={groupSelected(group.ids)}
+                title={group.ids.length > 1 ? $t('layers.selectAll', { count: group.ids.length, name: group.label }) : undefined}
+                onclick={() => selectGroup(group.ids)}>
+                <span class="text-[10px]">{group.icon}</span>
+                <span class="truncate flex-1">{group.label}</span>
+                <span class="text-gray-400 tabular-nums">{group.ids.length}</span>
+              </button>
+            </div>
+            {#if openGroups[group.key] && group.ids.length > 1}
+              {#each group.ids as id, i (id)}
+                <button class="w-full flex items-center gap-1.5 pl-11 pr-2 py-1 hover:bg-blue-50 text-left transition-colors"
+                  class:bg-blue-100={selId === id && multiIds.size === 0} class:text-blue-700={selId === id && multiIds.size === 0}
+                  class:opacity-40={!vis.furniture} onclick={() => select(id, 'furniture')}>
+                  <span class="truncate flex-1 text-gray-600">{$t('layers.piece', { name: group.label, number: i + 1 })}</span>
+                </button>
+              {/each}
+            {/if}
+          {/each}
+        {:else if !isCollapsed(cat.key, rowCount(cat))}
           {#each cat.items as item}
             <button
               class="w-full flex items-center gap-1.5 pl-7 pr-2 py-1 hover:bg-blue-50 text-left transition-colors"
@@ -187,13 +260,13 @@
         {/if}
       </div>
     {/each}
-    {#if rooms.length}
+    {#if rooms.length && !$layoutLocked}
       <div class="border-b border-gray-100">
-        <button onclick={() => toggle('rooms')} class="flex w-full items-center gap-1.5 px-2 py-1.5 text-left hover:bg-gray-50">
-          <span class="w-3 text-[10px] text-gray-400">{collapsed.rooms ? '▸' : '▾'}</span>
+        <button onclick={() => toggle('rooms', rooms.length)} class="flex w-full items-center gap-1.5 px-2 py-1.5 text-left hover:bg-gray-50">
+          <span class="w-3 text-[10px] text-gray-400">{isCollapsed('rooms', rooms.length) ? '▸' : '▾'}</span>
           <span>🏠</span><span class="flex-1 font-medium text-gray-700">{$t('layers.rooms')}</span><span class="text-gray-400">{rooms.length}</span>
         </button>
-        {#if !collapsed.rooms}
+        {#if !isCollapsed('rooms', rooms.length)}
           {#each rooms as room (room.id)}
             <button aria-label={$t('layers.selectRoom', { name: room.name || $t('layers.unnamed') })} onclick={() => { selectedElementId.set(null); selectedElementIds.set(new Set()); selectedRoomId.set(room.id); }} class="w-full truncate py-1 pl-7 pr-2 text-left hover:bg-blue-50" class:bg-blue-100={$selectedRoomId === room.id}>{room.name || $t('layers.unnamed')}</button>
           {/each}

@@ -9,7 +9,7 @@
   import { replaceState } from '$app/navigation';
   import { page } from '$app/state';
   import { reportLoadingFailure } from '$lib/services/deployment';
-  import { currentProject, viewMode, selectedElementId, selectedRoomId, createDefaultProject, loadProject, selectedTool, placingFurnitureId, elevationWallId, elevationPickMode } from '$lib/stores/project';
+  import { currentProject, viewMode, selectedElementId, selectedRoomId, createDefaultProject, loadProject, selectedTool, placingFurnitureId, elevationWallId, elevationPickMode, layersListOpen } from '$lib/stores/project';
   import { USER_GUIDE_URL } from '$lib/stores/exportNotice';
   import { interchangeProjectName } from '$lib/utils/interchange';
   import { localStore, storageErrorMessage, downloadLibraryBackup } from '$lib/services/datastore';
@@ -22,7 +22,6 @@
   import PropertiesPanel from '$lib/components/sidebar/PropertiesPanel.svelte';
   import LayersPanel from '$lib/components/sidebar/LayersPanel.svelte';
 
-  let showLayers = $state(false);
   import FloorPlanCanvas from '$lib/components/editor/FloorPlanCanvas.svelte';
   import AlignmentToolbar from '$lib/components/editor/AlignmentToolbar.svelte';
   import UndoHistoryPanel from '$lib/components/editor/UndoHistoryPanel.svelte';
@@ -223,7 +222,7 @@
     }
     if (e.key === '?' && !mod && !e.altKey && !typing) { showHelp = !showHelp; e.preventDefault(); }
     if (e.key === 'Escape' && showHelp) showHelp = false;
-    if (e.key === 'l' && !mod && !e.altKey && !typing) showLayers = !showLayers;
+    if (e.key === 'l' && !mod && !e.altKey && !typing) $layersListOpen = !$layersListOpen;
   }
 </script>
 
@@ -231,7 +230,7 @@
 
 {#if ready}
   <div class="h-screen flex flex-col overflow-hidden">
-    <TopBar onToggleLayers={() => showLayers = !showLayers} layersOpen={showLayers} onToggleHistory={toggleHistory} historyOpen={showUndoHistory} />
+    <TopBar onToggleLayers={() => $layersListOpen = !$layersListOpen} layersOpen={$layersListOpen} onToggleHistory={toggleHistory} historyOpen={showUndoHistory} />
     <!-- Keep canvas/viewer controls beneath toolbar menus and project dialogs. -->
     <div class="flex flex-1 overflow-hidden isolate">
       {#if mode === '2d'}
@@ -263,7 +262,7 @@
           {/if}
         {/if}
       </div>
-      {#if showLayers && mode === '2d'}
+      {#if $layersListOpen && mode === '2d'}
         <LayersPanel />
       {/if}
       <PropertiesPanel is3D={mode === '3d'} />
@@ -287,8 +286,8 @@
     <button class="grid place-items-center w-9 h-9 rounded-full bg-blue-500 text-white text-[15px] font-semibold hover:bg-blue-600 transition-colors"
       onclick={() => showHelp = !showHelp} title={`${$t('shortcuts.title')} (?)`} aria-label={$t('shortcuts.title')}>?</button>
     <span class="w-px h-6 bg-gray-200 mx-2" aria-hidden="true"></span>
-    <button class="grid place-items-center w-9 h-9 rounded-lg transition-colors {showLayers ? 'bg-blue-50 text-blue-500' : 'text-gray-700 hover:bg-gray-100'}"
-      onclick={() => showLayers = !showLayers} title={$t('editorPanels.layersTitle')} aria-label={$t('editorPanels.layers')} aria-expanded={showLayers}>
+    <button class="grid place-items-center w-9 h-9 rounded-lg transition-colors {$layersListOpen ? 'bg-blue-50 text-blue-500' : 'text-gray-700 hover:bg-gray-100'}"
+      onclick={() => $layersListOpen = !$layersListOpen} title={$t('editorPanels.layersTitle')} aria-label={$t('editorPanels.layers')} aria-expanded={$layersListOpen}>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5"/></svg>
     </button>
     <button class="grid place-items-center w-9 h-9 rounded-lg transition-colors {showUndoHistory ? 'bg-blue-50 text-blue-500' : 'text-gray-700 hover:bg-gray-100'}"
@@ -301,14 +300,14 @@
   {#if mode === '2d' && !utilitiesInPanel}
     <button
       class="max-md:hidden fixed bottom-4 left-14 w-8 h-8 rounded-full shadow-lg hover:bg-slate-600 transition-colors z-50 text-sm"
-      class:bg-blue-600={showLayers}
-      class:text-white={showLayers}
-      class:bg-slate-700={!showLayers}
-      class:text-gray-300={!showLayers}
-      onclick={() => showLayers = !showLayers}
+      class:bg-blue-600={$layersListOpen}
+      class:text-white={$layersListOpen}
+      class:bg-slate-700={!$layersListOpen}
+      class:text-gray-300={!$layersListOpen}
+      onclick={() => $layersListOpen = !$layersListOpen}
       title={$t('editorPanels.layersTitle')}
       aria-label={$t('editorPanels.layers')}
-      aria-expanded={showLayers}
+      aria-expanded={$layersListOpen}
     >🗂</button>
   {/if}
 

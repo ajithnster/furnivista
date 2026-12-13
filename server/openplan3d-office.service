@@ -18,6 +18,8 @@ Environment=PUBLIC_TEMPLATE_SET=workplace
 Environment=PUBLIC_RENDER_ENDPOINT=/officein/api/render
 Environment=PUBLIC_PLAN_IMPORT_ENDPOINT=/officein/api/plan-import
 Environment=PUBLIC_CAD_CONVERT_ENDPOINT=/officein/api/cad-convert
+Environment=PUBLIC_CATALOG_ENDPOINT=/officein/api/catalog
+Environment=PUBLIC_AI_VIDEO_ENDPOINT=/officein/api/ai-video
 Environment=PUBLIC_QUOTE_URL=/officein/quote/
 Environment=PUBLIC_PRODUCTS_URL=/officein/products.json
 Environment=NODE_ENV=production

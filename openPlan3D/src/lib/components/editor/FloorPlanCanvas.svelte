@@ -14,7 +14,10 @@
   import { connectedWallEndpoints } from '$lib/utils/wallEditing';
   import { createDrawScheduler } from '$lib/utils/drawScheduler';
   import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, sameRoomIds, removeAllSeats, removeAllTables, clearSeatSpots, clearTableSpots, TABLE_SPOT, deleteElements, updateFurniture } from '$lib/stores/project';
-  import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors } from '$lib/stores/project';
+  import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors, revealSelection, layersListOpen, workstationDraft, workstationDraftColors, workstationToPlace, workstationBlock, addWorkstations, swapTablesForWorkstation } from '$lib/stores/project';
+  import { WORKSTATION_ID, workstationSize, workstationColors, arrayPositions, workstationLabel } from '$lib/workstation/workstationItem';
+  import type { WorkstationBuild } from '$lib/models/types';
+  import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
   import type { Point, Wall, Door, Window as Win, FurnitureItem, Stair, Column, GuideLine, Measurement, Annotation, TextAnnotation, CustomEntourageDef } from '$lib/models/types';
   import type { Floor, Room } from '$lib/models/types';
   import { resolveRoomGeometry, roomLabelPosition, roomCentroid } from '$lib/utils/roomDetection';
@@ -43,6 +46,7 @@
   import { translatedOpeningPosition } from '$lib/utils/openingTranslation';
   import { translatedWallGeometry, wallGeometryOf, type WallGeometry } from '$lib/utils/wallTranslation';
   import { marqueeSelectionIds } from '$lib/utils/marqueeSelection';
+  import { layoutLocked } from '$lib/stores/workplaceStage';
   import { isTracingImageType } from '$lib/utils/tracingImage';
   import { findRoomLabelAt as _findRoomLabelAt, positionOnWall, findWallAt as _findWallAt, findHandleAt as _findHandleAt, findFurnitureAt as _findFurnitureAt, findColumnAt as _findColumnAt, findStairAt as _findStairAt, findDoorAt as _findDoorAt, findWindowAt as _findWindowAt, findRoomAt as _findRoomAt, hitTestMeasurement as _hitTestMeasurement, hitTestAnnotation as _hitTestAnnotation, hitTestTextAnnotation as _hitTestTextAnnotation, findEntourageAt } from '$lib/utils/hitTesting';
 
@@ -293,6 +297,10 @@
   let placementPreview: { wallId: string; position: number; type: 'door' | 'window' } | null = $state(null);
 
   // Marquee (drag-to-select) state
+  /** Workplace plan, Products stage: walls, doors, windows, columns, stairs, rooms and notes can't be
+   *  selected, moved or edited from the plan; furniture can (the hit tests below find only it). */
+  let locked = false;
+  onDestroy(layoutLocked.subscribe(v => { locked = v; }));
   let marqueeStart: Point | null = $state(null);
   let marqueeEnd: Point | null = $state(null);
   let currentSelectedIds: Set<string> = $state(new Set());
@@ -410,7 +418,7 @@
   function selectAllPlanElements() {
     if (!currentFloor) return;
     const ids = new Set<string>();
-    for (const items of [currentFloor.walls, currentFloor.furniture, currentFloor.doors,
+    for (const items of locked ? [currentFloor.furniture, currentFloor.entourage] : [currentFloor.walls, currentFloor.furniture, currentFloor.doors,
       currentFloor.windows, currentFloor.stairs, currentFloor.columns, currentFloor.entourage,
       layerVis.textAnnotations ? currentFloor.textAnnotations : [],
       layerVis.measurements ? currentFloor.measurements : [], layerVis.annotations ? currentFloor.annotations : []]) {
@@ -660,14 +668,22 @@
   // Track wall snap during placement preview
   let placementWallSnap: { position: Point; rotation: number; wallId: string } | null = $state(null);
 
+  /** The workstation (design or finished product) a click places. */
+  function workstationPlacing() {
+    return get(workstationToPlace) ?? { build: get(workstationDraft), partColors: get(workstationDraftColors) };
+  }
+
   function drawFurniturePreview() {
     if (!currentPlacingId) return;
     const modelId = customPlacingId(currentPlacingId);
     if (modelId) { drawCustomPreview(modelId); return; }
-    const cat = getCatalogItem(currentPlacingId);
-    if (!cat) return;
+    const catalog = getCatalogItem(currentPlacingId);
+    if (!catalog) return;
+    const placing = currentPlacingId === WORKSTATION_ID ? workstationPlacing() : null;
+    const draft = placing?.build ?? null;
+    const cat = draft ? { ...catalog, ...workstationSize(draft) } : catalog;
 
-    const wallSnap = snapFurnitureToWall(mousePos, cat);
+    const wallSnap = draft ? null : snapFurnitureToWall(mousePos, cat);
     placementWallSnap = wallSnap;
 
     const pos = wallSnap ? wallSnap.position : mousePos;
@@ -694,6 +710,17 @@
       }
     }
 
+    if (placing) {
+      // One workstation, or a block of them centred on the pointer.
+      const colors = workstationColors(placing.build, placing.partColors);
+      for (const at of arrayPositions(placing.build, get(workstationBlock), pos, rot)) {
+        const p = worldToScreen(at.x, at.y);
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(angle); ctx.globalAlpha = 0.55;
+        drawWorkstationPlan(ctx, placing.build, w, d, colors, '#7c6a55');
+        ctx.restore();
+      }
+      return;
+    }
     ctx.save();
     ctx.translate(s.x, s.y);
     ctx.rotate(angle);
@@ -889,7 +916,7 @@
   }
 
   function hitTestMeasurement(wp: Point, floor: Floor): string | null {
-    return layerVis.measurements ? _hitTestMeasurement(wp, floor, zoom) : null;
+    return layerVis.measurements && !locked ? _hitTestMeasurement(wp, floor, zoom) : null;
   }
 
   function drawAnnotation(a: Annotation, selected: boolean) {
@@ -956,7 +983,7 @@
   }
 
   function hitTestAnnotation(wp: Point, floor: Floor): string | null {
-    return layerVis.annotations ? _hitTestAnnotation(wp, floor, zoom) : null;
+    return layerVis.annotations && !locked ? _hitTestAnnotation(wp, floor, zoom) : null;
   }
 
   function drawTextAnnotations(floor: Floor) {
@@ -964,7 +991,7 @@
   }
 
   function hitTestTextAnnotation(wp: Point, floor: Floor): string | null {
-    return layerVis.textAnnotations ? _hitTestTextAnnotation(wp, floor, ctx, zoom) : null;
+    return layerVis.textAnnotations && !locked ? _hitTestTextAnnotation(wp, floor, ctx, zoom) : null;
   }
 
   function drawWallJoints(floor: Floor, selId: string | null) {
@@ -1981,6 +2008,8 @@
     const unsub12 = calibrationMode.subscribe((v) => { isCalibrating = v; markDirty(); });
     const unsub13 = calibrationPoints.subscribe((pts) => { calPoints = pts; markDirty(); });
     const unsub_multi = selectedElementIds.subscribe((ids) => { currentSelectedIds = ids; markDirty(); });
+    let revealAsked = false;                // the store's current value on subscribing is not a request
+    const unsub_reveal = revealSelection.subscribe(() => { if (revealAsked) showSelection(); revealAsked = true; });
     const unsub_elevopen = elevationWallId.subscribe((id) => { elevationOpen = !!id; markDirty(); });
     const unsub_elevpick = elevationPickMode.subscribe((v) => { pickingElevation = v; markDirty(); });
     const unsub_join = doorJoinMode.subscribe((v) => { joinMode = v; joinHint = 'doorJoin.hint'; markDirty(); });
@@ -2043,7 +2072,7 @@
     canvas.addEventListener('touchend', onTouchEnd, { passive: false });
     canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
 
-    return () => { mounted = false; drawing?.stop(); stopTextures(); resizeObs.disconnect(); unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); unsub6(); unsub7(); unsub8(); unsub9(); unsub10(); unsub11(); unsub12(); unsub13(); unsub_multi(); unsub_elevopen(); unsub_elevpick(); unsub_join(); unsub14(); unsub_col(); unsub_cols(); unsub_layers(); unsub_snapgrid(); unsubEnt1(); unsubEnt2(); document.removeEventListener('paste', handlePaste); canvas.removeEventListener('touchstart', onTouchStart); canvas.removeEventListener('touchmove', onTouchMove); canvas.removeEventListener('touchend', onTouchEnd); canvas.removeEventListener('touchcancel', onTouchEnd); };
+    return () => { mounted = false; drawing?.stop(); stopTextures(); resizeObs.disconnect(); unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); unsub6(); unsub7(); unsub8(); unsub9(); unsub10(); unsub11(); unsub12(); unsub13(); unsub_multi(); unsub_reveal(); unsub_elevopen(); unsub_elevpick(); unsub_join(); unsub14(); unsub_col(); unsub_cols(); unsub_layers(); unsub_snapgrid(); unsubEnt1(); unsubEnt2(); document.removeEventListener('paste', handlePaste); canvas.removeEventListener('touchstart', onTouchStart); canvas.removeEventListener('touchmove', onTouchMove); canvas.removeEventListener('touchend', onTouchEnd); canvas.removeEventListener('touchcancel', onTouchEnd); };
   });
 
   /** Compute world bounding box of all elements */
@@ -2190,6 +2219,23 @@
     return ids;
   }
 
+  /** Bring the selection into view (Layers panel): nothing if it is already on screen, a pan to centre
+   *  it if it fits at this zoom, otherwise zoom out to fit it (as Shift+F). */
+  function showSelection() {
+    if (!currentFloor || !width || !height) return;
+    const bounds = boundsForFloor(currentFloor, zoom, fitSelectionIds());
+    if (!bounds) return;
+    const margin = 40, visibleHeight = visibleCanvasHeight();
+    const topLeft = screenToWorld(margin, margin), bottomRight = screenToWorld(width - margin, visibleHeight - margin);
+    if (bounds.minX >= topLeft.x && bounds.maxX <= bottomRight.x && bounds.minY >= topLeft.y && bounds.maxY <= bottomRight.y) return;
+    if ((bounds.maxX - bounds.minX) * zoom > width - 2 * margin || (bounds.maxY - bounds.minY) * zoom > visibleHeight - 2 * margin) {
+      zoomToFit(true); return;
+    }
+    camX = (bounds.minX + bounds.maxX) / 2;
+    camY = (bounds.minY + bounds.maxY) / 2 + (height - visibleHeight) / (2 * zoom);
+    markDirty();
+  }
+
   function zoomToFit(selectionOnly = false) {
     const ids = fitSelectionIds();
     const boundsAt = (scale = 1) => selectionOnly
@@ -2230,7 +2276,7 @@
   // ── Hit-testing wrappers (delegating to hitTesting.ts) ──────────────
 
   function findWallAt(p: Point): Wall | null {
-    if (!currentFloor) return null;
+    if (!currentFloor || locked) return null;
     return _findWallAt(p, currentFloor.walls, zoom);
   }
 
@@ -2245,27 +2291,27 @@
   }
 
   function findColumnAt(p: Point): Column | null {
-    if (!currentFloor) return null;
+    if (!currentFloor || locked) return null;
     return _findColumnAt(p, currentFloor.columns);
   }
 
   function findStairAt(p: Point): Stair | null {
-    if (!currentFloor) return null;
+    if (!currentFloor || locked) return null;
     return _findStairAt(p, currentFloor.stairs);
   }
 
   function findDoorAt(p: Point): Door | null {
-    if (!currentFloor) return null;
+    if (!currentFloor || locked) return null;
     return _findDoorAt(p, currentFloor.doors, currentFloor.walls, zoom);
   }
 
   function findWindowAt(p: Point): Win | null {
-    if (!currentFloor) return null;
+    if (!currentFloor || locked) return null;
     return _findWindowAt(p, currentFloor.windows, currentFloor.walls, zoom);
   }
 
   function findRoomLabelAt(p: Point): Room | null {
-    if (!currentFloor || !showRoomLabels) return null;
+    if (!currentFloor || !showRoomLabels || locked) return null;
     return _findRoomLabelAt(p, detectedRooms, currentFloor.walls, zoom, roomPolygons);
   }
 
@@ -2547,11 +2593,19 @@
     // Column and stair placement moved earlier (before select-mode handlers)
 
     if (tool === 'furniture' && currentPlacingId) {
-      if (trySeatSwap(currentPlacingId, wp, !e.altKey)) return;
+      if (currentPlacingId === WORKSTATION_ID && tryWorkstationSwap(wp, !e.altKey)) return;
+      if (currentPlacingId !== WORKSTATION_ID && trySeatSwap(currentPlacingId, wp, !e.altKey)) return;
       const placingModel = customPlacingId(currentPlacingId);
       if (placingModel) {
         try { placeCustomModelAt(placingModel, { x: snap(wp.x), y: snap(wp.y) }, currentPlacingRotation, true); }
         catch { placingFurnitureId.set(null); }      // the model is gone (removed or undone)
+        return;
+      }
+      if (currentPlacingId === WORKSTATION_ID) {
+        const { build, partColors } = workstationPlacing();
+        const ids = addWorkstations(build, arrayPositions(build, get(workstationBlock), { x: snap(wp.x), y: snap(wp.y) }, currentPlacingRotation), currentPlacingRotation, partColors);
+        selectedElementIds.set(ids.length > 1 ? new Set(ids) : new Set());
+        selectedElementId.set(ids[0]);
         return;
       }
       const placingCat = getCatalogItem(currentPlacingId);
@@ -2663,7 +2717,8 @@
       const handle = findHandleAt(wp);
       if (!e.ctrlKey && !e.metaKey && handle && currentSelectedId && currentFloor) {
         const fi = currentFloor.furniture.find(f => f.id === currentSelectedId);
-        if (fi) {
+        // A workstation's size follows its seats (Properties), so it only turns.
+        if (fi && (handle === 'rotate' || !fi.workstation)) {
           draggingHandle = handle;
           handleOrigPosition = { ...fi.position };
           handleOrigScale = { x: fi.scale?.x ?? 1, y: fi.scale?.y ?? 1 };
@@ -2786,7 +2841,7 @@
           selectedElementIds.set(new Set());
           return;
         }
-        const room = findRoomLabelAt(wp) ?? findRoomAt(wp);
+        const room = locked ? null : findRoomLabelAt(wp) ?? findRoomAt(wp);
         if (room) {
           selectedRoomId.set(room.id);
           selectedElementId.set(null);
@@ -2834,13 +2889,13 @@
     selectionPress = null;
 
     // Double-click on horizontal ruler → add horizontal guide
-    if (sy < R && sx > R) {
+    if (sy < R && sx > R && !locked) {
       const wp = screenToWorld(sx, sy);
       addGuide('horizontal', wp.y);
       return;
     }
     // Double-click on vertical ruler → add vertical guide
-    if (sx < R && sy > R) {
+    if (sx < R && sy > R && !locked) {
       const wp = screenToWorld(sx, sy);
       addGuide('vertical', wp.x);
       return;
@@ -2867,7 +2922,7 @@
     // Double-click on a room to edit its name inline
     if (currentTool === 'select') {
       const wp = selectionPoint;
-      const room = findRoomLabelAt(wp) ?? findRoomAt(wp);
+      const room = locked ? null : findRoomLabelAt(wp) ?? findRoomAt(wp);
       if (room) {
         const poly = (roomPolygons.get(room.id) ?? []);
         const centroid = roomLabelPosition(room, poly, roomHolePolygons.get(room.id));
@@ -3241,7 +3296,8 @@
       // Only treat as marquee if dragged at least a small distance
       if (marqueeW > 5 || marqueeH > 5) {
         const ids = new Set<string>(e.shiftKey ? currentSelectedIds : []);
-        for (const id of marqueeSelectionIds(currentFloor, { minX, maxX, minY, maxY }, layerVis)) ids.add(id);
+        const movable = locked ? new Set([...currentFloor.furniture, ...(currentFloor.entourage ?? [])].map(item => item.id)) : null;
+        for (const id of marqueeSelectionIds(currentFloor, { minX, maxX, minY, maxY }, layerVis)) if (!movable || movable.has(id)) ids.add(id);
 
         if (ids.size > 0) {
           clearAuxiliarySelection();
@@ -3739,12 +3795,14 @@
   const tableCount = $derived(($activeFloor?.furniture ?? []).filter(isTableItem).length);
   const pill = 'bg-white/95 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg border border-slate-200 hover:bg-white';
   /** After a drop that filled every piece of a kind: undo it and change only the piece dropped on. */
-  let justOne = $state<{ targetId: string; catalogId: string; tables: boolean; room?: { ids: Set<string>; count: number } } | null>(null);
+  let justOne = $state<{ targetId: string; catalogId: string; tables: boolean; room?: { ids: Set<string>; count: number };
+    workstation?: { build: WorkstationBuild; partColors: Record<string, string> } } | null>(null);
   function onlyThisOne() {
     const j = justOne; if (!j) return;
     justOne = null;
     undo();
-    const n = j.tables ? swapTables(j.targetId, j.catalogId, false, customPlacingId(j.catalogId) ?? undefined) : swapSeats(j.targetId, j.catalogId, false);
+    const n = j.workstation ? swapTablesForWorkstation(j.targetId, j.workstation.build, j.workstation.partColors, false)
+      : j.tables ? swapTables(j.targetId, j.catalogId, false, customPlacingId(j.catalogId) ?? undefined) : swapSeats(j.targetId, j.catalogId, false);
     notice(n ? 'Changed just this one' : null, 3000);
   }
   /** After a drop that filled every piece of a kind: undo it and fill only those in the same room. */
@@ -3752,7 +3810,8 @@
     const j = justOne; if (!j?.room) return;
     justOne = null;
     undo();
-    const n = j.tables ? swapTables(j.targetId, j.catalogId, true, customPlacingId(j.catalogId) ?? undefined, j.room.ids) : swapSeats(j.targetId, j.catalogId, true, j.room.ids);
+    const n = j.workstation ? swapTablesForWorkstation(j.targetId, j.workstation.build, j.workstation.partColors, true, j.room.ids)
+      : j.tables ? swapTables(j.targetId, j.catalogId, true, customPlacingId(j.catalogId) ?? undefined, j.room.ids) : swapSeats(j.targetId, j.catalogId, true, j.room.ids);
     notice(n ? `Changed the ${n} in this room` : null, 4000);
   }
   /** Which pieces a fill-all changed in the target's room: offered as "This room (n)" when that is some, not all. */
@@ -3804,6 +3863,31 @@
     const snapTo = rowSnap(fi, fi.position);
     if (snapTo) updateFurniture(id, { position: snapTo.position, rotation: snapTo.rotation });
     settleRows();
+  }
+
+  /** A workstation product clicked onto a table (desk, table spot, another workstation…): every table of
+   *  that kind becomes the product in place (Alt: just that one), with Just this one / this room after. */
+  function tryWorkstationSwap(wp: Point, all: boolean): boolean {
+    if (!currentFloor) return false;
+    const hit = _findFurnitureAt(wp, currentFloor.furniture.filter(isTableItem));
+    if (!hit) return false;
+    const { build, partColors } = workstationPlacing();
+    const before = new Map(currentFloor.furniture.map(f => [f.id, JSON.stringify([f.catalogId, f.customModelId, f.workstation])]));
+    const from = hit.catalogId === TABLE_SPOT ? null : customModelName(hit, get(currentProject)) ?? (hit.workstation ? workstationLabel(hit.workstation) : getCatalogItem(hit.catalogId)?.name ?? 'table');
+    const n = swapTablesForWorkstation(hit.id, build, partColors, all);
+    if (!n) return false;
+    selectedElementId.set(hit.id); selectedTool.set('select'); placingFurnitureId.set(null);
+    const to = workstationLabel(build);
+    notice(from === null ? `Filled ${n > 1 ? `all ${n} table spots` : 'the table spot'} with ${to}`
+      : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
+    if (n > 1) {
+      const ids = sameRoomIds(hit.id);
+      const changed = (f: FurnitureItem) => before.get(f.id) !== JSON.stringify([f.catalogId, f.customModelId, f.workstation]);
+      const inRoom = ids ? (currentFloor?.furniture ?? []).filter(f => ids.has(f.id) && changed(f)).length : 0;
+      justOne = { targetId: hit.id, catalogId: WORKSTATION_ID, tables: true, workstation: { build, partColors },
+        room: ids && inRoom > 1 && inRoom < n ? { ids, count: inRoom } : undefined };
+    }
+    return true;
   }
 
   function trySeatSwap(catalogId: string, wp: Point, all: boolean): boolean {
@@ -3998,7 +4082,7 @@
             ctxMenuFurniture = null;
             ctxMenuRoom = null;
           } else {
-            const room = findRoomLabelAt(wp) ?? findRoomAt(wp);
+            const room = locked ? null : findRoomLabelAt(wp) ?? findRoomAt(wp);
             if (room) {
               selectedRoomId.set(room.id);
               ctxMenuTargetType = 'room';
@@ -4406,6 +4490,9 @@
   {#if showLayerPanel}
     <div style:--visible-bottom={`${zoomControlsBottom}px`} class="absolute bottom-12 right-2 max-md:bottom-[calc(var(--visible-bottom)+6rem)] z-20 bg-white rounded-lg shadow-lg border border-gray-200 p-3 text-xs min-w-[160px]">
       <div class="font-semibold text-gray-700 mb-2">{$t('layers.title')}</div>
+      <!-- The list of every element (furniture by kind, click to select) is a separate panel. -->
+      <button type="button" class="mb-2 w-full rounded-md border border-gray-300 px-2 py-1.5 text-left font-medium text-gray-800 hover:bg-gray-50"
+        onclick={() => { layersListOpen.set(true); showLayerPanel = false; }}>☰ {$t('layerVisibility.openList')}</button>
       {#each [['walls',$t('layers.walls')],['doors',$t('layers.doors')],['windows',$t('layers.windows')],['furniture',$t('layers.furniture')],['stairs',$t('layers.stairs')],['columns',$t('layers.columns')],['guides',$t('layers.guides')],['measurements',$t('layers.measurements')],['annotations',$t('layerVisibility.dimensions')],['textAnnotations',$t('layers.textAnnotations')]] as [key, label]}
         <label class="flex items-center gap-2 py-0.5 cursor-pointer hover:bg-gray-50 rounded px-1">
           <input type="checkbox" checked={(layerVis as Record<string, boolean>)[key]} onchange={() => layerVisibility.update(v => ({ ...v, [key]: !(v as Record<string, boolean>)[key] }))} class="accent-blue-500" />

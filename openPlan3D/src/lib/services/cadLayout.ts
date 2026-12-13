@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { parseDxf, ocs, arcPoints, polyPoints, UNIT_M, ANNOTATION } from './cadFurniture';
 import { planImportEndpoint, nameImportedRooms, type PlanJson } from './planImageImport';
 import type { BackgroundImage, FurnitureItem } from '$lib/models/types';
+import { DRAWN_FURNITURE } from '$lib/utils/drawnFurniture';
 
 type Any = any;                                    // dxf-parser's entity shapes
 type XY = { x: number; y: number };
@@ -28,7 +29,13 @@ export interface CadLayout {
   wallLines: { a: XY; b: XY; glass: boolean }[];
   /** Columns: column blocks and closed outlines on column layers (centre, side in drawing units). */
   columns: { x: number; y: number; w: number; d: number; rotation: number; round: boolean }[];
+  /** The other furniture drawn (sofas, lounge chairs, round tables, counters…): each piece's outer outlines
+   *  (closed) and loose lines, in drawing units, with its box. Raised in 3D as simple solids. */
+  drawn: DrawnShape[];
+  /** Curved walls and partitions (arcs, ellipses, splines on wall layers), as short straight pieces. */
+  curveWalls: { start: XY; end: XY; thickness: number; glass: boolean }[];
 }
+export interface DrawnShape { x: number; y: number; w: number; d: number; rings: XY[][]; lines: XY[][] }
 
 /** Layers of walls and partitions (a drawing's own names: OST-WALL-N, GYPSUM PARTITION, 02-Glass, A_Wall…). */
 const WALL_LAYER = /wall|prtn|partition|(^|[^a-z])part([^a-z]|$)|glaz|glass|curtain|gyp|drywall|brick|masonry/i;
@@ -80,6 +87,7 @@ export function readLayout(text: string): CadLayout {
   const furnitureLayerLines: XY[][] = [], noteLines: XY[][] = [], layerCount = new Map<string, number>();
   // Closed furniture outlines (not inside a chair or desk): tables drawn as shapes, found by the chairs round them.
   const outlines: XY[][] = [], loose: XY[][] = [], wallOutlines: XY[][] = [], wallLoose: XY[][] = [];
+  const wallCurves: { pts: XY[]; glass: boolean; alone: boolean }[] = [];
   const wallLines: CadLayout['wallLines'] = [], columnOutlines: XY[][] = [], columns: CadLayout['columns'] = [];
   // Tables known by their block's name or layer: kept even with no chair beside them.
   const namedTables = new Set<LayoutPiece>();
@@ -147,7 +155,7 @@ export function readLayout(text: string): CadLayout {
   }
 
   function walk(entities: Any[], m: THREE.Matrix4, mode: 'plan' | 'furniture' | 'piece' | 'box', depth: number, box?: THREE.Box2) {
-    const line = (pts: Any[], closed: boolean, e: Any, mm: THREE.Matrix4) => {
+    const line = (pts: Any[], closed: boolean, e: Any, mm: THREE.Matrix4, curve = false) => {
       if (pts.length < 2) return;
       const out = pts.map(p => { const v = new THREE.Vector3(p.x, p.y, 0).applyMatrix4(mm); return { x: v.x, y: v.y }; });
       if (closed) out.push(out[0]);
@@ -161,7 +169,12 @@ export function readLayout(text: string): CadLayout {
       else if ((mode === 'furniture' && !buildingLayer) || FURN_LAYER.test(ln)) { furniture.push(out); furnitureLayerLines.push(out); if (closed && out.length >= 4) outlines.push(out); else if (!closed) loose.push(out); }
       else if (!ANNOTATION.test(ln)) {
         building.push(out); (closed ? wallOutlines : wallLoose).push(out);
-        if (WALL_LAYER.test(ln) && !NOT_WALL_LAYER.test(ln)) for (let i = 0; i + 1 < out.length; i++) wallLines.push({ a: out[i], b: out[i + 1], glass: GLASS.test(ln) });
+        if (WALL_LAYER.test(ln) && !NOT_WALL_LAYER.test(ln)) {
+          if (curve) wallCurves.push({ pts: out, glass: GLASS.test(ln), alone: true });
+          else for (let i = 0; i + 1 < out.length; i++) wallLines.push({ a: out[i], b: out[i + 1], glass: GLASS.test(ln) });
+        }
+        // A curve on another building layer (a curved glass enclosure drawn on layer 0): only as a pair.
+        else if (curve && !BUILDING_PART.test(ln)) wallCurves.push({ pts: out, glass: true, alone: false });
         if (closed && COLUMN.test(ln)) columnOutlines.push(out);
       }
       else if (!DIM_LAYER.test(ln)) noteLines.push(out);
@@ -220,12 +233,12 @@ export function readLayout(text: string): CadLayout {
             line(vs.map((v: Any) => { const o = Number.isFinite(v.offsets[j]) ? v.offsets[j] : 0; return { x: v.x + v.miter.x * o, y: v.y + v.miter.y * o }; }), !!(e.flags & 2), e, em);
           break;
         }
-        case 'LWPOLYLINE': line(polyPoints(e.vertices ?? [], !!e.shape), !!e.shape, e, em); break;
+        case 'LWPOLYLINE': line(polyPoints(e.vertices ?? [], !!e.shape), !!e.shape, e, em, (e.vertices ?? []).some((v: Any) => v.bulge)); break;
         case 'POLYLINE':
-          if (!(e.flags & (16 | 64))) line(polyPoints(e.vertices ?? [], !!(e.flags & 1)), !!(e.flags & 1), e, e.flags & 8 ? m : em);
+          if (!(e.flags & (16 | 64))) line(polyPoints(e.vertices ?? [], !!(e.flags & 1)), !!(e.flags & 1), e, e.flags & 8 ? m : em, (e.vertices ?? []).some((v: Any) => v.bulge));
           break;
-        case 'ARC': line(arcPoints(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? 2 * Math.PI), false, e, em); break;
-        case 'CIRCLE': { const pts = arcPoints(e.center, e.radius, 0, 2 * Math.PI); pts.pop(); line(pts, true, e, em); break; }
+        case 'ARC': line(arcPoints(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? 2 * Math.PI), false, e, em, true); break;
+        case 'CIRCLE': { const pts = arcPoints(e.center, e.radius, 0, 2 * Math.PI); pts.pop(); line(pts, true, e, em, true); break; }
         case 'SOLID': case 'TRACE': {
           const v = e.points ?? e.vertices ?? []; if (v.length < 3) break;
           line(v.length > 3 ? [v[0], v[1], v[3], v[2]] : v.slice(0, 3), true, e, em); break;
@@ -236,7 +249,7 @@ export function readLayout(text: string): CadLayout {
             let a1 = e.endAngle ?? 2 * Math.PI; while (a1 <= a0) a1 += 2 * Math.PI;
             return Array.from({ length: 33 }, (_, i) => { const t = a0 + (a1 - a0) * i / 32; return { x: c.x + mj.x * Math.cos(t) - mj.y * k * Math.sin(t), y: c.y + mj.y * Math.cos(t) + mj.x * k * Math.sin(t) }; });
           })();
-          line(pts, false, e, m); break;
+          line(pts, false, e, m, true); break;
         }
         case 'TEXT': case 'MTEXT': {
           if (mode !== 'plan' || DIM_LAYER.test(e.layer ?? '')) break;
@@ -278,6 +291,8 @@ export function readLayout(text: string): CadLayout {
     wallShapes.filter(path => path.some(insideBox)));
   return { unit, bounds: { minX, minY, maxX, maxY }, building: keep(building), furniture: keep(furniture),
     texts: texts.filter(insideBox), pieces: found,
+    curveWalls: curveWalls(wallCurves.filter(c => c.pts.some(insideBox)), cmPerUnit),
+    drawn: drawnPieces([...outlines, ...loose].filter(path => path.some(insideBox)), found, cmPerUnit, { minX, minY, maxX, maxY }),
     wallLines: wallLines.filter(l => insideBox(l.a) || insideBox(l.b)),
     columns: layoutColumns(columns, columnOutlines, cmPerUnit).filter(insideBox) };
 }
@@ -331,7 +346,7 @@ export function addDrawingWalls(floor: PlanFloor, layout: CadLayout, toPlan: (p:
   const walls = ((floor.walls ?? []) as unknown as PlanWall[]);
   const height = walls[0]?.height ?? 270, color = walls[0]?.color ?? '#444444';
   floor.doors = ((floor.doors ?? []) as { width: number }[]).filter(d => d.width <= 260) as never;
-  // A new wall is left out where a wall already runs: most of it within half that wall's thickness + 20 cm.
+  // A new wall is left out where a wall already runs: most of it beside one, within half its thickness + 20 cm.
   const covered = (a: XY, b: XY, list: PlanWall[]) => {
     const len = Math.hypot(b.x - a.x, b.y - a.y); if (!len) return true;
     let hits = 0;
@@ -340,14 +355,16 @@ export function addDrawingWalls(floor: PlanFloor, layout: CadLayout, toPlan: (p:
       if (list.some(w => {
         const wx = w.end.x - w.start.x, wy = w.end.y - w.start.y, wl = Math.hypot(wx, wy); if (!wl) return false;
         const cos = Math.abs((wx * (b.x - a.x) + wy * (b.y - a.y)) / (wl * len)); if (cos < 0.97) return false;
-        const t = Math.max(0, Math.min(1, ((p.x - w.start.x) * wx + (p.y - w.start.y) * wy) / (wl * wl)));
+        // Only beside the wall, not past its end: else the pieces of a curve, end to end, each hide the next.
+        const t = ((p.x - w.start.x) * wx + (p.y - w.start.y) * wy) / (wl * wl);
+        if (t < -0.02 || t > 1.02) return false;
         return Math.hypot(p.x - (w.start.x + wx * t), p.y - (w.start.y + wy * t)) <= w.thickness / 2 + 20;
       })) hits++;
     }
     return hits >= 5;
   };
   let n = 0;
-  for (const w of cadWalls(layout.wallLines, unitCm).sort((p, q) => Math.hypot(q.end.x - q.start.x, q.end.y - q.start.y) - Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y))) {
+  for (const w of [...cadWalls(layout.wallLines, unitCm), ...(layout.curveWalls ?? [])].sort((p, q) => Math.hypot(q.end.x - q.start.x, q.end.y - q.start.y) - Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y))) {
     const start = toPlan(w.start), end = toPlan(w.end), thickness = Math.round(Math.max(5, Math.min(45, w.thickness * unitCm)) * 10) / 10;
     if (Math.hypot(end.x - start.x, end.y - start.y) < 30 || covered(start, end, walls)) continue;
     walls.push({ id: `cad-wall-${++n}`, start, end, thickness, height, color: w.glass ? '#b9d3dc' : color });
@@ -442,6 +459,209 @@ function joinedShapes(paths: XY[][], tol: number): XY[][] {
   const shut = (path: XY[]) => path.length > 3 && Math.hypot(path[0].x - path[path.length - 1].x, path[0].y - path[path.length - 1].y) <= tol * 2;
   for (const g of groups.values()) if ((g.length >= 2 || shut(g[0])) && g.length <= 400) { const pts: XY[] = []; for (const path of g) for (const p of path) pts.push(p); out.push(pts); }
   return out;
+}
+
+/** Curved walls: two curves running side by side 4–45 cm apart (the faces of one curved wall) make a wall
+ *  along the middle, in pieces about 50 cm long; on a wall layer a curve with no partner, 1.5 m or longer,
+ *  a 10 cm one. Curves off the wall layers (`alone` false) count only as a pair 3 m or longer. */
+export function curveWalls(curves: { pts: XY[]; glass: boolean; alone: boolean }[], cm: number): { start: XY; end: XY; thickness: number; glass: boolean }[] {
+  const length = (pts: XY[]) => pts.reduce((n, p, i) => i ? n + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0, 0);
+  const along = (pts: XY[], step: number): XY[] => {
+    const out = [pts[0]]; let left = step;
+    for (let i = 1; i < pts.length; i++) {
+      let a = pts[i - 1]; const b = pts[i];
+      let seg = Math.hypot(b.x - a.x, b.y - a.y);
+      while (seg >= left) { const t = left / seg; a = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; out.push(a); seg -= left; left = step; }
+      left -= seg;
+    }
+    const last = pts[pts.length - 1];
+    if (Math.hypot(last.x - out[out.length - 1].x, last.y - out[out.length - 1].y) * cm > 10) out.push(last);
+    return out;
+  };
+  const nearest = (p: XY, pts: XY[]) => {
+    let best = { d: Infinity, q: p };
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)), q = { x: a.x + dx * t, y: a.y + dy * t };
+      const d = Math.hypot(p.x - q.x, p.y - q.y); if (d < best.d) best = { d, q };
+    }
+    return best;
+  };
+  const list = curves.map(c => ({ ...c, len: length(c.pts) * cm, used: false })).filter(c => c.len >= 30).sort((a, b) => b.len - a.len);
+  const out: { start: XY; end: XY; thickness: number; glass: boolean }[] = [];
+  for (const c of list) {
+    if (c.used) continue;
+    c.used = true;
+    const samples = along(c.pts, 50 / cm);
+    let partner: { other: typeof c; near: { d: number; q: XY }[]; gap: number } | null = null;
+    for (const o of list) {
+      if (o.used) continue;
+      const near = samples.map(p => nearest(p, o.pts)), within = near.filter(n => n.d * cm >= 4 && n.d * cm <= 45);
+      if (within.length < Math.max(2, samples.length * 0.5)) continue;
+      const gaps = within.map(n => n.d).sort((a, b) => a - b), gap = gaps[Math.floor(gaps.length / 2)];
+      if (!partner || within.length > partner.near.filter(n => n.d * cm >= 4 && n.d * cm <= 45).length) partner = { other: o, near, gap };
+    }
+    const pair = partner && (c.alone || partner.other.alone || c.len >= 300) ? partner : null;
+    if (pair) {
+      pair.other.used = true;
+      // Where the other face is beside this one (the two faces need not be exactly parallel): the middle, as
+      // thick as the gap there.
+      const mids = samples.map((p, i) => { const n = pair.near[i]; return n.d * cm >= 4 && n.d * cm <= 45 ? { x: (p.x + n.q.x) / 2, y: (p.y + n.q.y) / 2, gap: n.d } : null; });
+      for (let i = 1; i < mids.length; i++) { const a = mids[i - 1], b = mids[i]; if (a && b) out.push({ start: { x: a.x, y: a.y }, end: { x: b.x, y: b.y }, thickness: (a.gap + b.gap) / 2, glass: c.glass || pair.other.glass }); }
+    } else if (c.alone && c.len >= 150) {
+      for (let i = 1; i < samples.length; i++) out.push({ start: samples[i - 1], end: samples[i], thickness: 10 / cm, glass: c.glass });
+    }
+  }
+  return out;
+}
+
+/** The furniture drawn but not read as a chair or table (sofas, lounge chairs, round tables, poufs,
+ *  counters), as footprints: the lines are drawn onto a 2.5 cm grid (thickened a little, so near-meeting
+ *  lines close), each enclosed area of furniture size is filled (a rug or a room-sized outline stays an
+ *  outline), and each solid that is more than a stroke (at least 20 cm through) becomes a piece, its
+ *  outer edge traced and smoothed. Lines on a chair or table, and anything over 9 m, are left out. */
+export function drawnPieces(paths: XY[][], pieces: LayoutPiece[], cm: number, bounds: { minX: number; minY: number; maxX: number; maxY: number }): DrawnShape[] {
+  const step = 2.5 / cm, x0 = bounds.minX - 10 * step, y0 = bounds.minY - 10 * step;
+  const nx = Math.ceil((bounds.maxX - x0) / step) + 10, ny = Math.ceil((bounds.maxY - y0) / step) + 10;
+  if (nx * ny > 40e6) return [];                                         // a vast drawing: leave it out
+  const onPiece = (x: number, y: number) => pieces.some(t => {
+    const a = t.rotation * Math.PI / 180, dx = x - t.x, dy = y - t.y, g = 10 / cm;
+    return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) <= t.w / 2 + g && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) <= t.d / 2 + g;
+  });
+  // 1 line, 2 outside, 3 filled.
+  const grid = new Uint8Array(nx * ny);
+  const mark = (i: number, j: number) => {
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const ii = i + a, jj = j + b;
+      if (ii >= 0 && jj >= 0 && ii < nx && jj < ny) grid[jj * nx + ii] = 1;
+    }
+  };
+  for (const path of paths) {
+    let px0 = Infinity, py0 = Infinity, px1 = -Infinity, py1 = -Infinity;
+    for (const p of path) { px0 = Math.min(px0, p.x); py0 = Math.min(py0, p.y); px1 = Math.max(px1, p.x); py1 = Math.max(py1, p.y); }
+    if (Math.max(px1 - px0, py1 - py0) * cm > 900 || onPiece((px0 + px1) / 2, (py0 + py1) / 2)) continue;
+    for (let k = 0; k + 1 < path.length; k++) {
+      const a = path[k], b = path[k + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step * 2));
+      for (let t = 0; t <= n; t++) mark(Math.floor((a.x + (b.x - a.x) * t / n - x0) / step), Math.floor((a.y + (b.y - a.y) * t / n - y0) / step));
+    }
+  }
+  // The empty areas: the one touching the edge is outside; an enclosed one of furniture size is filled.
+  const queue = new Int32Array(nx * ny), seen = new Uint8Array(nx * ny);
+  const flood = (start: number, test: (k: number) => boolean, visit: (k: number) => void, eight = false) => {
+    let head = 0, tail = 0; queue[tail++] = start; seen[start] = 1;
+    while (head < tail) {
+      const k = queue[head++], i = k % nx, j = (k - i) / nx; visit(k);
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+        if ((!a && !b) || (!eight && a && b)) continue;
+        const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+        const q = jj * nx + ii; if (!seen[q] && test(q)) { seen[q] = 1; queue[tail++] = q; }
+      }
+    }
+    return tail;
+  };
+  flood(0, k => grid[k] === 0, k => { grid[k] = 2; });
+  const MAX_FILL_LONG = 300 / 2.5, MAX_FILL_SHORT = 170 / 2.5;
+  for (let s = 0; s < grid.length; s++) {
+    if (grid[s] !== 0 || seen[s]) continue;
+    let i0 = Infinity, j0 = Infinity, i1 = -Infinity, j1 = -Infinity;
+    const cells: number[] = [];
+    flood(s, k => grid[k] === 0, k => { const i = k % nx, j = (k - i) / nx; i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); cells.push(k); });
+    const long = Math.max(i1 - i0, j1 - j0) + 1, short = Math.min(i1 - i0, j1 - j0) + 1;
+    if (long <= MAX_FILL_LONG && short <= MAX_FILL_SHORT) for (const k of cells) grid[k] = 3;
+  }
+  // How far into the solid each cell is (cells; chamfer), to tell a piece from a stroke.
+  const inner = new Float32Array(nx * ny);
+  for (let k = 0; k < grid.length; k++) inner[k] = grid[k] === 1 || grid[k] === 3 ? 1e6 : 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i; if (!inner[k]) continue;
+    let v = inner[k];
+    if (i > 0) v = Math.min(v, inner[k - 1] + 1); if (j > 0) v = Math.min(v, inner[k - nx] + 1);
+    if (i > 0 && j > 0) v = Math.min(v, inner[k - nx - 1] + 1.41); if (j > 0 && i < nx - 1) v = Math.min(v, inner[k - nx + 1] + 1.41);
+    inner[k] = v;
+  }
+  for (let j = ny - 1; j >= 0; j--) for (let i = nx - 1; i >= 0; i--) {
+    const k = j * nx + i; if (!inner[k]) continue;
+    let v = inner[k];
+    if (i < nx - 1) v = Math.min(v, inner[k + 1] + 1); if (j < ny - 1) v = Math.min(v, inner[k + nx] + 1);
+    if (i < nx - 1 && j < ny - 1) v = Math.min(v, inner[k + nx + 1] + 1.41); if (j < ny - 1 && i > 0) v = Math.min(v, inner[k + nx - 1] + 1.41);
+    inner[k] = v;
+  }
+  const out: DrawnShape[] = [];
+  seen.fill(0);
+  const solid = (k: number) => grid[k] === 1 || grid[k] === 3;
+  for (let s = 0; s < grid.length; s++) {
+    if (!solid(s) || seen[s]) continue;
+    let i0 = Infinity, j0 = Infinity, i1 = -Infinity, j1 = -Infinity, deep = 0;
+    const cells: number[] = [];
+    flood(s, solid, k => { const i = k % nx, j = (k - i) / nx; i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); deep = Math.max(deep, inner[k]); cells.push(k); }, true);
+    const long = (Math.max(i1 - i0, j1 - j0) + 1) * 2.5, short = (Math.min(i1 - i0, j1 - j0) + 1) * 2.5;
+    // At least 20 cm through (a stroke, a rug's edge or a partition line is thinner), 25 cm–9 m long.
+    if (deep < 4 || long < 25 || long > 900 || short < 12) continue;
+    // The grid's steps cut off, the outline straightened where within 3 cm of a line, then its corners
+    // rounded (corner cutting, twice) so the sides come out smooth, and points dropped within half a cm.
+    const cut = (ring: XY[]) => ring.flatMap((p, i) => { const q = ring[(i + 1) % ring.length]; return [{ x: 0.75 * p.x + 0.25 * q.x, y: 0.75 * p.y + 0.25 * q.y }, { x: 0.25 * p.x + 0.75 * q.x, y: 0.25 * p.y + 0.75 * q.y }]; });
+    const smooth = simplifyRing(cut(cut(simplifyRing(cut(traceOutline(cells, nx).map(([i, j]) => ({ x: x0 + i * step, y: y0 + j * step }))), 3 / cm))), 0.5 / cm);
+    if (smooth.length < 3) continue;
+    const cx = x0 + (i0 + i1 + 1) / 2 * step, cy = y0 + (j0 + j1 + 1) / 2 * step;
+    if (onPiece(cx, cy)) continue;
+    out.push({ x: cx, y: cy, w: (i1 - i0 + 1) * step, d: (j1 - j0 + 1) * step, rings: [smooth], lines: [] });
+  }
+  return out;
+}
+
+/** The outer edge of a set of grid cells (row-major in a grid `nx` wide), as cell-corner points: every cell
+ *  side with no cell beyond it, linked into loops; the longest loop. */
+function traceOutline(cells: number[], nx: number): [number, number][] {
+  const set = new Set(cells), W = nx + 1;
+  const next = new Map<number, number[]>();
+  const edge = (a: number, b: number) => { const list = next.get(a); if (list) list.push(b); else next.set(a, [b]); };
+  for (const k of cells) {
+    const i = k % nx, j = (k - i) / nx, v = (x: number, y: number) => y * W + x;
+    // Counter-clockwise round each cell (x right, y up): bottom, right, top, left sides facing out.
+    if (!set.has(k - nx)) edge(v(i, j), v(i + 1, j));
+    if (!set.has(k + 1) || i === nx - 1) edge(v(i + 1, j), v(i + 1, j + 1));
+    if (!set.has(k + nx)) edge(v(i + 1, j + 1), v(i, j + 1));
+    if (!set.has(k - 1) || i === 0) edge(v(i, j + 1), v(i, j));
+  }
+  let best: number[] = [];
+  const used = new Set<string>();
+  for (const [start, ends] of next) for (const first of ends) {
+    if (used.has(`${start}>${first}`)) continue;
+    const loop = [start];
+    let a = start, b = first;
+    for (let guard = 0; guard < 4 * cells.length + 8; guard++) {
+      used.add(`${a}>${b}`); loop.push(b);
+      if (b === start) break;
+      const options = (next.get(b) ?? []).filter(c => !used.has(`${b}>${c}`));
+      if (!options.length) break;
+      // At a corner two cells share, keep to this cell: the sharpest left turn.
+      const dx = b % W - a % W, dy = Math.floor(b / W) - Math.floor(a / W);
+      const turn = (c: number) => { const ex = c % W - b % W, ey = Math.floor(c / W) - Math.floor(b / W); return dx * ey - dy * ex; };
+      const c = options.sort((p, q) => turn(q) - turn(p))[0];
+      a = b; b = c;
+    }
+    if (loop.length > best.length) best = loop;
+  }
+  return best.slice(0, -1).map(v => [v % W, Math.floor(v / W)]);
+}
+
+/** A closed outline with points dropped while it stays within `tol` (Douglas–Peucker, split at its far point). */
+function simplifyRing(ring: XY[], tol: number): XY[] {
+  if (ring.length < 4) return ring;
+  const dp = (pts: XY[]): XY[] => {
+    if (pts.length < 3) return pts;
+    const a = pts[0], b = pts[pts.length - 1], L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    let far = 0, at = 0;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const d = Math.abs((b.x - a.x) * (a.y - pts[i].y) - (a.x - pts[i].x) * (b.y - a.y)) / L;
+      if (d > far) { far = d; at = i; }
+    }
+    return far <= tol ? [a, b] : [...dp(pts.slice(0, at + 1)).slice(0, -1), ...dp(pts.slice(at))];
+  };
+  let far = 0, at = 0;
+  for (let i = 1; i < ring.length; i++) { const d = Math.hypot(ring[i].x - ring[0].x, ring[i].y - ring[0].y); if (d > far) { far = d; at = i; } }
+  const loop = [...ring, ring[0]];
+  return [...dp(loop.slice(0, at + 1)).slice(0, -1), ...dp(loop.slice(at)).slice(0, -1)];
 }
 
 /** The smallest rectangle round a closed outline (its centre, sides and direction), trying every 2° and the
@@ -589,7 +809,7 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
   const floor = project.floors[0] as PlanJson['floors'][number] & Record<string, unknown>;
   for (const key of ['doors', 'windows', 'furniture', 'rooms', 'stairs', 'columns', 'guides', 'measurements', 'annotations', 'textAnnotations', 'groups'])
     floor[key] ??= [];
-  if (data) nameImportedRooms(project, data.labels ?? []);
+  if (data) nameImportedRooms(project, data.labels ?? [], true);
   const [ox, oy] = data?.originPx ?? [frame.margin, frame.margin];
   const toPlan = (p: XY) => { const q = frame.px(p); return { x: Math.round((q.x - ox) / frame.s * 10) / 10, y: Math.round((q.y - oy) / frame.s * 10) / 10 }; };
 
@@ -601,7 +821,16 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
       width: Math.round(w * 10) / 10, depth: Math.round(d * 10) / 10, scale: { x: 1, y: 1, z: 1 } };
   }).filter(f => f.width! > 5 && f.depth! > 5 && f.width! < 1000 && f.depth! < 1000);
   faceTables(spots);
-  floor.furniture = spots;
+  // The rest of the furniture drawn (sofas, lounge chairs, round tables, counters): its footprints, raised in
+  // 3D to seat height (small pieces) or table height; never quoted.
+  const drawn = layout.drawn.map((shape, i): FurnitureItem | null => {
+    const at = toPlan(shape), ring = shape.rings[0].map(p => { const q = toPlan(p); return { x: Math.round((q.x - at.x) * 2) / 2, y: Math.round((q.y - at.y) * 2) / 2 }; });
+    const w = Math.round(shape.w * unitCm), d = Math.round(shape.d * unitCm);
+    if (ring.length < 3 || w < 5 || d < 5) return null;
+    return { id: `cad-drawn-${i + 1}`, catalogId: DRAWN_FURNITURE, position: at, rotation: 0, width: w, depth: d,
+      height: Math.max(w, d) <= 65 ? 45 : 72, scale: { x: 1, y: 1, z: 1 }, outline: ring };
+  }).filter((f): f is FurnitureItem => !!f);
+  floor.furniture = [...spots, ...drawn];
   addDrawingWalls(floor, layout, toPlan, unitCm);
 
   const full = draw(layout, frame, unitCm, true);

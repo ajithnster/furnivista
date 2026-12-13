@@ -63,6 +63,14 @@ const keys: Extract<TranslationKey, `undoAction.${string}`>[] = [
   'undoAction.deleteSelection',
   'undoAction.clearTableSpot',
   'undoAction.clearChairSpot',
+  'undoAction.placeWorkstation',
+  'undoAction.changeWorkstations',
+  'undoAction.changeWorkstation',
+  'undoAction.desksToWorkstation',
+  'undoAction.addChairSpots',
+  'undoAction.placeWorkstations',
+  'undoAction.workstationColours',
+  'undoAction.workstationColour',
 ];
 const messages = new Map(keys.map(key => [translate('en', key), key]));
 

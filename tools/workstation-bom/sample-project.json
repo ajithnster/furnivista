@@ -1,0 +1,15 @@
+{
+  "name": "BOQ sample (Modular Furniture BOQ.xlsx, sheet B1 Count)",
+  "pedestal": { "cushionTop": false },
+  "clusters": [
+    { "sides": "double", "seats": 2, "qty": 1 },
+    { "sides": "double", "seats": 4, "qty": 5 },
+    { "sides": "double", "seats": 6, "qty": 16, "pedestal": false },
+    { "sides": "double", "seats": 8, "qty": 18 },
+    { "sides": "double", "seats": 10, "qty": 1 },
+    { "sides": "single", "seats": 1, "qty": 5 },
+    { "sides": "single", "seats": 2, "qty": 1 },
+    { "sides": "single", "seats": 3, "qty": 6 },
+    { "sides": "single", "seats": 4, "qty": 7 }
+  ]
+}

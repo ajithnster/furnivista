@@ -166,6 +166,15 @@ export function createFurnitureModel(catalogId: string, def: FurnitureDef): THRE
     case 'wall_art':
       createWallArt(group, w, d, h, color);
       break;
+    case 'desk_setup':
+      createDeskSetup(group, w, d, h);
+      break;
+    case 'wall_display':
+      createWallDisplay(group, w, d, h);
+      break;
+    case 'office_picture':
+      createOfficePicture(group, w, d, h, color);
+      break;
     case 'mirror':
       createMirror(group, w, d, h, color);
       break;
@@ -1197,6 +1206,55 @@ function createClock(group: THREE.Group, w: number, d: number, h: number, color:
   const face = new THREE.Mesh(faceGeo, faceMat);
   face.position.set(0, r + 140, d * 0.4);
   group.add(face);
+}
+
+/** A monitor on a stand at the back, a keyboard and a mouse in front (+z, towards the person), on a desk top. */
+function createDeskSetup(group: THREE.Group, w: number, d: number, h: number): void {
+  const dark = createMaterial('#1f2328', 0.45, 0.3), grey = createMaterial('#3a3f45', 0.6, 0.2);
+  const screen = new THREE.MeshStandardMaterial({ color: '#101418', roughness: 0.15, metalness: 0.4, emissive: '#1b2a3a', emissiveIntensity: 0.6 });
+  const back = -d / 2 + 8, screenW = Math.min(w - 4, 56), screenH = Math.min(h - 12, 33);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(22, 1.2, 16), dark);
+  base.position.set(0, 0.6, back + 2);
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(4, 14, 2.5), dark);
+  neck.position.set(0, 8, back - 1);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(screenW, screenH, 2), dark);
+  body.position.set(0, h - screenH / 2, back);
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(screenW - 1.6, screenH - 1.6), screen);
+  glass.position.set(0, h - screenH / 2, back + 1.05);
+  const keyboard = new THREE.Mesh(new THREE.BoxGeometry(Math.min(44, w - 14), 1.6, 14), grey);
+  keyboard.position.set(-5, 0.8, d / 2 - 10);
+  const mouse = new THREE.Mesh(new THREE.BoxGeometry(6, 2.4, 10), grey);
+  mouse.position.set(Math.min(26, w / 2 - 4), 1.2, d / 2 - 10);
+  group.add(base, neck, body, glass, keyboard, mouse);
+}
+
+/** A framed print for office walls, its face towards +z: light oak frame, white mount, a two-tone abstract in
+ *  `color`. Faintly self-lit, as if under the room's lights, so it reads as a picture on a wall out of the sun. */
+function createOfficePicture(group: THREE.Group, w: number, d: number, h: number, color: string): void {
+  const lit = (c: string | THREE.Color, k = 0.35) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0, emissive: c, emissiveIntensity: k });
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lit('#c9a878', 0.25));
+  frame.position.y = h / 2;
+  const mount = new THREE.Mesh(new THREE.PlaneGeometry(w - 6, h - 6), lit('#f4f1ea', 0.3));
+  mount.position.set(0, h / 2, d / 2 + 0.05);
+  const base = new THREE.Color(color), deep = base.clone().multiplyScalar(0.6);
+  const iw = w - 22, ih = h - 22;
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(iw, ih * 0.58), lit(base));
+  top.position.set(0, h / 2 + ih * 0.21, d / 2 + 0.1);
+  const bottom = new THREE.Mesh(new THREE.PlaneGeometry(iw, ih * 0.42), lit(deep));
+  bottom.position.set(0, h / 2 - ih * 0.29, d / 2 + 0.1);
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(Math.min(iw, ih) * 0.16, 24), lit('#f6e7c8', 0.4));
+  sun.position.set(iw * 0.22, h / 2 + ih * 0.22, d / 2 + 0.15);
+  group.add(frame, mount, top, bottom, sun);
+}
+
+/** A slim wall-mounted screen (meeting rooms), its face towards +z. */
+function createWallDisplay(group: THREE.Group, w: number, d: number, h: number): void {
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), createMaterial('#16181b', 0.4, 0.3));
+  body.position.y = h / 2;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w - 3, h - 3),
+    new THREE.MeshStandardMaterial({ color: '#0b0f14', roughness: 0.08, metalness: 0.5, emissive: '#18222e', emissiveIntensity: 0.5 }));
+  face.position.set(0, h / 2, d / 2 + 0.05);
+  group.add(body, face);
 }
 
 // Lighting fixtures

@@ -102,16 +102,20 @@ const priceSource = c => c.priceNote || `Prices from veronahomefurniture.com`;
 let catalog = null, lines = [], confirmed = null;
 
 // Items arrive as #items=<handle or House plan id>:<qty>[:<finish>],…&from=composer|houseplan
-// finish (room composer): c-<hex>-<material> = custom colour and material, l-<look id> = photographed fabric.
+// finish (room composer): c-<hex>-<material> = custom colour and material, l-<look id> = photographed fabric;
+// (Workplace plan) o-<option value> = a real finish, e.g. o-White selects the White colour variant.
 const MATERIAL_NAMES = { plain: 'Smooth', linen: 'Linen', chenille: 'Chenille', boucle: 'Bouclé', velvet: 'Velvet', leather: 'Leather' };
 function parseFinish(tok) {
   let m = /^c-([0-9a-f]{6})-([a-z]+)$/.exec(tok || '');
   if (m && MATERIAL_NAMES[m[2]]) return { colour: '#' + m[1], material: m[2] };
   m = /^l-([a-z0-9-]{1,40})$/.exec(tok || '');
-  return m ? { look: m[1] } : null;
+  if (m) return { look: m[1] };
+  m = /^o-([^:,]{1,60})$/.exec(tok || '');
+  if (!m) return null;
+  try { return { option: decodeURIComponent(m[1]) }; } catch { return null; }
 }
 const lookName = id => id.split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
-const finishText = f => !f ? '' : f.look ? `Fabric: ${lookName(f.look)}` : `Colour ${f.colour.toUpperCase()} · ${MATERIAL_NAMES[f.material]}`;
+const finishText = f => !f ? '' : f.option ? `Finish: ${f.option}` : f.look ? `Fabric: ${lookName(f.look)}` : `Colour ${f.colour.toUpperCase()} · ${MATERIAL_NAMES[f.material]}`;
 const sameFinish = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
 const hash = new URLSearchParams(location.hash.slice(1));
 const source = hash.get('from') || '';
@@ -137,13 +141,14 @@ function newLine(p, qty, finish = null) {
   // matching upholstery (leather → a Leather grade, fabrics → a Fabric grade) if the product has one.
   // A photographed fabric (e.g. "Cozy Ink") selects the upholstery option of the same name.
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const want = finish?.look ? new RegExp(`^${esc(lookName(finish.look))}$`, 'i')
+  const want = finish?.option ? new RegExp(`^${esc(finish.option)}$`, 'i')
+    : finish?.look ? new RegExp(`^${esc(lookName(finish.look))}$`, 'i')
     : finish?.material ? (finish.material === 'leather' ? /leather/i : /fabric/i) : null;
   // Size etc. as pictured in the room (p.pictured, e.g. a 3-seat sofa), then finish, then cheapest.
   let byPrice = [...p.variants].sort((a, b) => a.price - b.price);
   const pictured = byPrice.filter(v2 => Object.entries(p.pictured || {}).every(([name, val]) => {
     const i = p.options.findIndex(o => o.name === name); return i < 0 || v2.options[i] === val; }));
-  if (pictured.length) byPrice = pictured;
+  if (pictured.length && !finish?.option) byPrice = pictured;   // a chosen real finish overrides the photo's
   const v = (want && byPrice.find(v2 => v2.options.some(o => want.test(o || '')))) || byPrice[0];
   return { product: p, qty, choice: [...v.options], finish };
 }

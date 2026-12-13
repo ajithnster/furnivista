@@ -1,0 +1,23 @@
+[Unit]
+Description=Workplace plan realistic walkthrough videos (medharank.com/officein/api/ai-video)
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/officein-aivideo
+ExecStart=/usr/bin/python3 /opt/officein-aivideo/officein_aivideo.py
+# OR_KEY=… (the OpenRouter key), readable by root only
+EnvironmentFile=/etc/officein-aivideo.env
+Environment=PORT=8099
+Environment=AIVIDEO_DIR=/var/lib/officein-aivideo
+Environment=DAILY_LIMIT_USD=10
+Environment=JOBS_PER_IP_HOUR=12
+Environment=KEEP_HOURS=48
+StateDirectory=officein-aivideo
+StateDirectoryMode=0750
+UMask=0027
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -35,6 +35,11 @@
   import { SPIRAL_START_ANGLE, SPIRAL_SWEEP, stairFlights } from '$lib/utils/stairPlanGeometry';
   import { framingContext, shouldFrameScene, type FramingContext } from '$lib/utils/sceneFraming';
   import { WalkthroughMotion } from '$lib/utils/walkthroughMotion';
+  import { ceilingPanels } from '$lib/utils/ceilingLights';
+  import { officeAccessories } from '$lib/utils/officeAccessories';
+  import WalkthroughVideoPanel from './WalkthroughVideoPanel.svelte';
+  import type { TourRenderer } from '$lib/utils/walkthroughVideo';
+  import type { TourPose } from '$lib/utils/walkthroughTour';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
   import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
   import { getCatalogItem, furnitureCatalog, furnitureCategories } from '$lib/utils/furnitureCatalog';
@@ -132,6 +137,13 @@
   let moveSpeed = $state(800);
   let sprintSpeed = $state(1600);
   let eyeHeight = $state(160); // cm
+  /** The walkthrough video panel. */
+  let videoPanelOpen = $state(false);
+  /** Recessed LED panels under room ceilings (seen from inside only). */
+  let ceilingLightsOn = $state(true);
+  const CEILING_GLOW = 0x8a8a86;
+  /** Monitors, plants, pictures, clocks and meeting-room screens the 3D view adds by itself (officeAccessories). */
+  let accessoriesOn = $state(true);
 
   // Lighting controls state
   let lightingPanelOpen = $state(false);
@@ -499,6 +511,28 @@
     link.download = `${projectName}-interior-photo.png`;
     link.href = dataUrl;
     link.click();
+  }
+
+  /** An off-screen renderer for the walkthrough video: a person's eye view from each pose of the tour. */
+  function tourRenderer(width: number, height: number): TourRenderer {
+    const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false });
+    r.setSize(width, height, false);
+    r.setPixelRatio(1);
+    r.shadowMap.enabled = shadowsAllowed(r);
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.0;
+    const cam = new THREE.PerspectiveCamera(68, width / height, 5, 40000);
+    return {
+      canvas: r.domElement,
+      render(p: TourPose) {
+        const eye = 160, c = Math.cos(p.pitch);
+        setFloorCameraPose(cam, activeFloorElevation, { x: p.x, y: eye, z: p.y },
+          { x: p.x + Math.cos(p.yaw) * c * 100, y: eye + Math.sin(p.pitch) * 100, z: p.y + Math.sin(p.yaw) * c * 100 });
+        withInteriorScene(() => r.render(scene, cam), false);
+      },
+      dispose() { releaseRenderer(r); },
+    };
   }
 
   /** Set once this page's viewer lost its context while drawing shadows; its other renderers then skip them too. */
@@ -1833,6 +1867,14 @@
       const model = createPlacedFurnitureModel(fi, markSceneDirty, get(currentProject) ?? undefined, furnitureOffsets[i]);
       if (model) wallGroup.add(model);
     }
+    // Accessories: in the 3D view only, never in the plan or a quote.
+    for (const acc of officeAccessories(floor)) {
+      const model = createPlacedFurnitureModel(acc, markSceneDirty);
+      if (!model) continue;
+      model.userData.accessory = true;
+      model.visible = accessoriesOn;
+      wallGroup.add(model);
+    }
 
     // Room floors with materials + floating labels
     const FALLBACK_ROOM_COLORS = [0xbfdbfe, 0xfde68a, 0xbbf7d0, 0xfecaca, 0xddd6fe, 0xa5f3fc, 0xfed7aa];
@@ -1970,7 +2012,10 @@
         const ceilMat = new THREE.MeshStandardMaterial({
           color: 0xf5f5f0,
           roughness: 0.95,
-          side: THREE.BackSide // visible from below
+          side: THREE.BackSide, // visible from below
+          // Lit by its LED panels: without them it is only in the sky's faint light, a dark grey.
+          emissive: CEILING_GLOW,
+          emissiveIntensity: ceilingLightsOn ? 1 : 0,
         });
         const ceilGeo = new THREE.ShapeGeometry(shape);
         const ceilMesh = new THREE.Mesh(ceilGeo, ceilMat);
@@ -1979,7 +2024,9 @@
         ceilMesh.rotation.x = -Math.PI / 2;
         ceilMesh.position.y = ceilingHeight;
         ceilMesh.receiveShadow = true;
+        ceilMesh.userData.ceilingSurface = true;
         wallGroup.add(ceilMesh);
+        addCeilingLights(ceilingPanels(poly, holes[ri]), ceilingHeight);
       }
     }
 
@@ -1990,6 +2037,43 @@
     buildColumns(floor);
 
     applyWallTransparency();
+  }
+
+  /** A room's LED ceiling panels: a white glowing face in a light frame, just under the ceiling, facing down
+   *  (so, like the ceiling, seen from inside the room only). */
+  function addCeilingLights(panels: ReturnType<typeof ceilingPanels>, ceilingHeight: number) {
+    if (!panels.length) return;
+    const parts = [
+      { size: panels[0].size + 5, y: ceilingHeight - 0.3, material: new THREE.MeshStandardMaterial({ color: 0xdcdcd8, roughness: 0.5, metalness: 0.2 }) },
+      { size: panels[0].size, y: ceilingHeight - 0.6, material: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) },
+    ];
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    for (const part of parts) {
+      const geo = new THREE.PlaneGeometry(part.size, part.size).rotateX(Math.PI / 2);   // facing down
+      const mesh = new THREE.InstancedMesh(geo, part.material, panels.length);
+      panels.forEach((p, i) => mesh.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, part.y, p.y), q.setFromAxisAngle(up, -p.angle), one)));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.userData.renderExclude = true;
+      mesh.userData.xray = true;
+      mesh.userData.ceilingLight = true;
+      mesh.visible = ceilingLightsOn;
+      wallGroup.add(mesh);
+    }
+  }
+
+  function setAccessories(on: boolean) {
+    accessoriesOn = on;
+    wallGroup?.traverse(o => { if (o.userData.accessory) o.visible = on; });
+    markSceneDirty();
+  }
+
+  function setCeilingLights(on: boolean) {
+    ceilingLightsOn = on;
+    wallGroup?.traverse(o => {
+      if (o.userData.ceilingLight) o.visible = on;
+      if (o.userData.ceilingSurface && o instanceof THREE.Mesh) (o.material as THREE.MeshStandardMaterial).emissiveIntensity = on ? 1 : 0;
+    });
+    markSceneDirty();
   }
 
   /** Cuts the openings out of the ground and the site floor, or restores them whole. */
@@ -2620,7 +2704,25 @@
       </svg>
     {/if}
     </button>
+
+    <!-- Walkthrough Video Button -->
+    <button
+      onclick={() => { videoPanelOpen = !videoPanelOpen; if (videoPanelOpen && walkthroughMode) exitWalkthroughMode(); }}
+      class="p-2 rounded-lg transition-colors {videoPanelOpen ? 'bg-blue-600 text-white ring-2 ring-blue-300' : 'bg-black/70 text-white hover:bg-black/80'}"
+      title={$t('walkVideo.tooltip')}
+      aria-label={$t('walkVideo.title')}
+      aria-expanded={videoPanelOpen}
+    >
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="2" y="4" width="20" height="16" rx="2"/>
+        <path d="M10 9l5 3-5 3z" fill="currentColor"/>
+      </svg>
+    </button>
   </div><!-- end 3D toolbar row -->
+
+  {#if videoPanelOpen && currentFloor}
+    <WalkthroughVideoPanel floor={currentFloor} accessories={accessoriesOn} projectName={$currentProject?.name ?? ''} makeRenderer={tourRenderer} onclose={() => { videoPanelOpen = false; }} />
+  {/if}
 
   {#if cameraPlacementMode && !cameraPlaced}
     <div class="absolute top-16 left-1/2 -translate-x-1/2 z-50 bg-black/80 text-white px-4 py-2 rounded-lg text-sm backdrop-blur-sm">
@@ -2994,6 +3096,15 @@
           <span>{$t('viewerLighting.ambient')}</span><span>{Math.round(ambientIntensity * 100)}%</span>
         </div>
         <input type="range" min="0" max="100" value={Math.round(ambientIntensity * 100)} oninput={(e) => { ambientIntensity = parseInt(e.currentTarget.value) / 100; timeOfDay = null; updateAmbientIntensity(); }} class="w-full h-1 accent-blue-400" />
+      </label>
+
+      <label class="flex items-center gap-2 text-white/80">
+        <input type="checkbox" checked={ceilingLightsOn} onchange={(e) => setCeilingLights(e.currentTarget.checked)} class="accent-amber-400" />
+        {$t('viewerLighting.ceilingLights')}
+      </label>
+      <label class="flex items-center gap-2 text-white/80" title={$t('viewerLighting.accessoriesHelp')}>
+        <input type="checkbox" checked={accessoriesOn} onchange={(e) => setAccessories(e.currentTarget.checked)} class="accent-amber-400" />
+        {$t('viewerLighting.accessories')}
       </label>
     </div>
   {/if}

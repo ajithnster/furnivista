@@ -129,7 +129,29 @@ export interface FurnitureItem {
   /** Colours of the model's parts (furnitureParts.ts): `m:<material name>` or `r:<texture region>`
    *  → #rrggbb. They replace the original colour of that part; `color` tints the rest. */
   partColors?: Record<string, string>;
+  /** A finished product's real finish (Workplace plan): the value of its Colour option in the site's
+   *  products.json (e.g. "Black"), quoted as that variant. Omitted: the finish it was photographed in. */
+  finish?: string;
+  /** A B1 linear workstation's build (catalogue 'workstation_b1', Workplace plan): sides, seats and
+   *  options. Its width, depth and height follow from it (workstationItem.ts). */
+  workstation?: WorkstationBuild;
+  /** Furniture taken from an imported drawing as it is drawn (catalogue 'drawn_furniture'): its footprint,
+   *  cm from its centre, unturned (drawnFurniture.ts). */
+  outline?: Point[];
   locked?: boolean;
+}
+
+/** Mirrors WorkstationConfig (workstation/workstationBom.ts), which stays free of imports. */
+export interface WorkstationBuild {
+  /** The finished product's name, once the design is saved as one ("B1 8-seat glass"). */
+  name?: string;
+  sides: 'double' | 'single'; seats: number;
+  pedestal: boolean; privacy: 'glass' | 'fabric'; wireTray: boolean; flipbox: boolean; namePlate: boolean;
+  /** Assembled part by part in the designer: these parts in these slots (workstationBom.ts AssemblyPart). */
+  assembly?: { kind: 'top' | 'endPanel' | 'b1Leg' | 'midLeg' | 'glass' | 'fabric' | 'modesty' | 'wireTray' | 'pedestal' | 'flipbox' | 'namePlate'; slot: string }[];
+  /** Laid out freely in the designer: each part's centre, size (cm) and quarter turn (workstationBom.ts
+   *  FreePart). Then `sides` follows from the tops and `seats` counts them. */
+  parts?: { id: string; kind: NonNullable<WorkstationBuild['assembly']>[number]['kind']; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 | 180 | 270 }[];
 }
 
 export interface ElementGroup {

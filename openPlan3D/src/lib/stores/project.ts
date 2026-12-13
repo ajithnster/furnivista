@@ -15,7 +15,9 @@ import { readProject } from '$lib/utils/projectValidation';
 import { mergeRoomPlanFloors, selectableContentIds, type AddedContent } from '$lib/utils/roomplanMerge';
 import { movePlanSelection } from '$lib/utils/moveToFloor';
 import { doorJoin } from '$lib/utils/scanAlignment';
-import { getCatalogItem } from '$lib/utils/furnitureCatalog';
+import { getCatalogItem, getFurnitureSize } from '$lib/utils/furnitureCatalog';
+import { DEFAULT_WORKSTATION, SINGLE_PLACEMENT, WORKSTATION_ID, chairPlaces, type WorkstationArray, clusterFromDesks, deskClusters, isDeskLike, workstationFields } from '$lib/workstation/workstationItem';
+import type { WorkstationBuild } from '$lib/models/types';
 import { findRoomAt } from '$lib/utils/hitTesting';
 import { getRoomPolygon } from '$lib/utils/roomDetection';
 
@@ -421,7 +423,7 @@ export function swapSeats(targetId: string, catalogId: string, all: boolean, wit
     for (const fi of f.furniture) {
       if (!hits(fi)) continue;
       fi.catalogId = catalogId;
-      for (const k of ['customModelId', 'sourceCategory', 'width', 'depth', 'height', 'color', 'material'] as const) delete fi[k];
+      for (const k of ['customModelId', 'sourceCategory', 'width', 'depth', 'height', 'color', 'material', 'partColors', 'finish'] as const) delete fi[k];
     }
   }, count > 1 ? `Replaced ${count} chairs` : 'Replaced chair');
   return count;
@@ -525,6 +527,42 @@ export function swapTables(targetId: string, catalogId: string, all: boolean, cu
   return count;
 }
 
+/** Replace the table `targetId` by a B1 workstation of `build` (a finished product); with `all`, every
+ *  table of the same kind on this floor (a workstation: every one of the same build), optionally only
+ *  those in `within`. Each keeps its place; its run follows the table's long side, and a single-sided one
+ *  turns its seats towards the chairs that were at the table. One undo step. Returns the count. */
+export function swapTablesForWorkstation(targetId: string, build: WorkstationBuild, partColors: Record<string, string>, all: boolean, within?: ReadonlySet<string>): number {
+  const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
+  if (!floor || !target || !isTableItem(target)) return 0;
+  const sameKind = (fi: FurnitureItem) => target.catalogId === WORKSTATION_ID
+    ? fi.catalogId === WORKSTATION_ID && JSON.stringify(fi.workstation) === JSON.stringify(target.workstation)
+    : kindOf(fi.catalogId) === kindOf(target.catalogId) && fi.customModelId === target.customModelId;
+  // Chosen before anything changes: the target itself is changed in the loop.
+  const chosen = new Set(floor.furniture.filter(fi => all ? sameKind(fi) && (!within || within.has(fi.id)) : fi.id === targetId).map(fi => fi.id));
+  const seats = floor.furniture.filter(fi => isSeat(fi.catalogId));
+  const count = chosen.size;
+  mutate((f) => {
+    for (const fi of f.furniture) {
+      if (!chosen.has(fi.id)) continue;
+      const { w, d } = footprint(fi);
+      let rotation = fi.workstation ? fi.rotation : (fi.rotation + (d > w ? 90 : 0)) % 360;
+      if (build.sides === 'single') {
+        // The nearest chair within 1.5 m: seats face it (front = +y in the piece's own frame).
+        const near = seats.map(s => ({ s, dist: Math.hypot(s.position.x - fi.position.x, s.position.y - fi.position.y) }))
+          .filter(n => n.dist < 150).sort((a, b) => a.dist - b.dist)[0];
+        if (near) {
+          const a = rotation * Math.PI / 180, dx = near.s.position.x - fi.position.x, dy = near.s.position.y - fi.position.y;
+          if (-dx * Math.sin(a) + dy * Math.cos(a) < 0) rotation = (rotation + 180) % 360;
+        }
+      }
+      for (const k of ['customModelId', 'sourceCategory', 'color', 'material', 'finish', 'partColors', 'elevation'] as const) delete fi[k];
+      Object.assign(fi, { catalogId: WORKSTATION_ID, rotation, scale: { x: 1, y: 1, z: 1 }, ...workstationFields(build) });
+      if (Object.keys(partColors).length) fi.partColors = { ...partColors };
+    }
+  }, count > 1 ? `Replaced ${count} tables` : 'Replaced table');
+  return count;
+}
+
 /** The furniture on the active floor standing in the same room as `targetId` (by its centre; the smallest
  *  room holding it), or null when it is in no room. For "fill just this room". */
 export function sameRoomIds(targetId: string): Set<string> | null {
@@ -535,6 +573,89 @@ export function sameRoomIds(targetId: string): Set<string> | null {
   const room = roomOf(target);
   if (!room) return null;
   return new Set(floor.furniture.filter(fi => roomOf(fi) === room).map(fi => fi.id));
+}
+
+/** The workstation builder's design (Workplace plan, Layout stage) and its part colours. */
+export const workstationDraft = writable<WorkstationBuild>({ ...DEFAULT_WORKSTATION });
+export const workstationDraftColors = writable<Record<string, string>>({});
+/** What a click places while placingFurnitureId is 'workstation_b1': a design (or a finished product) and
+ *  its colours, as one piece or a block (rows × clusters). */
+export const workstationToPlace = writable<{ build: WorkstationBuild; partColors: Record<string, string> } | null>(null);
+export const workstationBlock = writable<WorkstationArray>({ ...SINGLE_PLACEMENT });
+
+/** Place B1 workstations of one build at the given positions; several are kept as a group, so they move
+ *  together. One undo step. Returns their ids. */
+export function addWorkstations(build: WorkstationBuild, positions: Point[], rotation = 0, partColors: Record<string, string> = {}): string[] {
+  const ids = positions.map(() => uid());
+  mutate((f) => {
+    positions.forEach((position, i) => f.furniture.push({
+      id: ids[i], catalogId: WORKSTATION_ID, position, rotation, scale: { x: 1, y: 1, z: 1 }, ...workstationFields(build),
+      ...(Object.keys(partColors).length ? { partColors: { ...partColors } } : {}),
+    }));
+    if (ids.length > 1) (f.groups ??= []).push({ id: uid(), elementIds: [...ids] });
+  }, ids.length > 1 ? 'Placed a group of workstations' : 'Placed a workstation');
+  return ids;
+}
+
+/** Place one B1 workstation. Returns its id. */
+export const addWorkstation = (build: WorkstationBuild, position: Point, rotation = 0, partColors: Record<string, string> = {}) =>
+  addWorkstations(build, [position], rotation, partColors)[0];
+
+/** Give workstations a new build (their size follows it). One undo step. */
+export function setWorkstationBuild(ids: string[], build: WorkstationBuild) {
+  const set = new Set(ids);
+  mutate((f) => {
+    for (const fi of f.furniture) if (set.has(fi.id) && fi.catalogId === WORKSTATION_ID) {
+      Object.assign(fi, workstationFields(build));
+      fi.scale = { x: 1, y: 1, z: fi.scale?.z ?? 1 };
+    }
+  }, ids.length > 1 ? 'Changed workstations' : 'Changed workstation');
+}
+
+/** Colour one part (top, screen, panel, frame, pedestal) of workstations; each keeps its other parts'
+ *  colours. One undo step. */
+export function setWorkstationPartColor(ids: string[], part: string, color: string) {
+  const set = new Set(ids);
+  mutate((f) => {
+    for (const fi of f.furniture) if (set.has(fi.id) && fi.workstation) {
+      fi.partColors = { ...fi.partColors, [part]: color };
+      if (part === 'top') delete fi.color;
+    }
+  }, ids.length > 1 ? 'Changed workstation colours' : 'Changed workstation colour', `ws-color:${[...set].sort().join(',')}:${part}`);
+}
+
+/** Replace desks (desks, tables found in a drawing, the editor's workstations) by B1 workstations
+ *  built to fit: one for each row of touching desks (deskClusters). One undo step. Returns the new
+ *  workstations' ids. */
+export function convertToWorkstations(deskIds: string[], options: Partial<WorkstationBuild> = {}): string[] {
+  const floor = get(activeFloor), wanted = new Set(deskIds);
+  const desks = (floor?.furniture ?? []).filter(fi => wanted.has(fi.id) && isDeskLike(fi));
+  const made: { ids: string[]; item: FurnitureItem }[] = [];
+  for (const group of deskClusters(desks, getFurnitureSize)) {
+    const cluster = clusterFromDesks(group, getFurnitureSize, options);
+    if (cluster) made.push({ ids: group.map(d => d.id), item: { id: uid(), catalogId: WORKSTATION_ID, position: cluster.position, rotation: cluster.rotation, scale: { x: 1, y: 1, z: 1 }, ...workstationFields(cluster.config) } });
+  }
+  if (!made.length) return [];
+  const gone = new Set(made.flatMap(m => m.ids));
+  mutate((f) => {
+    f.furniture = f.furniture.filter(fi => !gone.has(fi.id));
+    f.furniture.push(...made.map(m => m.item));
+  }, made.length > 1 ? `Made desks into ${made.length} workstations` : 'Made desks into a workstation');
+  return made.map(m => m.item.id);
+}
+
+/** Put a chair spot at each seat of a workstation that has no seat there yet (within 35 cm), facing
+ *  the top; a chair dropped on a spot then fills every one (Products stage). Returns how many. */
+export function addWorkstationChairSpots(id: string): number {
+  const floor = get(activeFloor), ws = floor?.furniture.find(fi => fi.id === id);
+  if (!floor || !ws?.workstation) return 0;
+  const seats = floor.furniture.filter(fi => isSeat(fi.catalogId));
+  const free = chairPlaces(ws, ws.workstation).filter(p => !seats.some(s => Math.hypot(s.position.x - p.position.x, s.position.y - p.position.y) < 35));
+  if (!free.length) return 0;
+  mutate((f) => {
+    for (const p of free) f.furniture.push({ id: uid(), catalogId: CHAIR_SPOT, position: p.position, rotation: p.rotation, scale: { x: 1, y: 1, z: 1 }, width: 50, depth: 50 });
+  }, 'Added chair spots');
+  return free.length;
 }
 
 /** Placeholder left where a chair was (catalogue 'chair_spot', 2D only). It counts as a seat, so a
@@ -918,8 +1039,9 @@ export function removeRoom(id: string) {
   const room = rooms.find(room => room.id === id);
   if (!room) return;
   const retainedWalls = new Set(rooms.filter(room => room.id !== id).flatMap(room => room.walls));
+  const polygons = new Map(rooms.map(r => [r.id, getRoomPolygon(r, floor.walls)]));   // once, not per piece
   const furnitureInRoom = new Set(floor.furniture
-    .filter(item => findRoomAt(item.position, rooms, floor.walls)?.id === id)
+    .filter(item => findRoomAt(item.position, rooms, floor.walls, polygons)?.id === id)
     .map(item => item.id));
   beginUndoGroup();
   try {
@@ -1132,9 +1254,9 @@ export function matchingFurniture(item: FurnitureItem): FurnitureItem[] {
   return (get(activeFloor)?.furniture ?? []).filter(fi => fi.catalogId === item.catalogId && fi.customModelId === item.customModelId);
 }
 
-type Appearance = Pick<FurnitureItem, 'color' | 'material' | 'partColors'>;
+type Appearance = Pick<FurnitureItem, 'color' | 'material' | 'partColors' | 'finish'>;
 const appearanceOf = (item: FurnitureItem): Appearance =>
-  ({ color: item.color, material: item.material, partColors: item.partColors ? { ...item.partColors } : undefined });
+  ({ color: item.color, material: item.material, partColors: item.partColors ? { ...item.partColors } : undefined, finish: item.finish });
 
 /** Set colour/finish/part colours on several pieces as one Undo step (quick repeats, e.g. dragging
  *  the colour picker, coalesce). Unset fields (undefined) are removed. */
@@ -1863,3 +1985,9 @@ export const canvasMinimumZoom = writable<number>(0.1);
 // Camera position stores for 2D canvas — used to compute viewport center
 export const canvasCamX = writable<number>(0);
 export const canvasCamY = writable<number>(0);
+/** Bumped to ask the 2D canvas to bring the current selection into view (Layers panel: a piece or a
+ *  whole group chosen from the list may lie outside the visible part of a large plan). */
+export const revealSelection = writable<number>(0);
+/** The Layers list beside the plan (every element, furniture by kind): opened from the foot bar, the
+ *  L key, or the status bar's layer switches. */
+export const layersListOpen = writable<boolean>(false);

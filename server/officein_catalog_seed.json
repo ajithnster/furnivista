@@ -1,0 +1,558 @@
+{
+ "materials": [
+  {
+   "id": "board25osl",
+   "name": "25 mm OSL board (E2)",
+   "unit": "sqft",
+   "rate": 55
+  },
+  {
+   "id": "board25bsl",
+   "name": "25 mm BSL board (E2)",
+   "unit": "sqft",
+   "rate": 60
+  },
+  {
+   "id": "board25plain",
+   "name": "25 mm plain board (E2)",
+   "unit": "sqft",
+   "rate": 43
+  },
+  {
+   "id": "board18osl",
+   "name": "18 mm OSL board (E2)",
+   "unit": "sqft",
+   "rate": 45
+  },
+  {
+   "id": "board18bsl",
+   "name": "18 mm BSL board (E2)",
+   "unit": "sqft",
+   "rate": 47
+  },
+  {
+   "id": "board18plain",
+   "name": "18 mm plain board (E2)",
+   "unit": "sqft",
+   "rate": 31
+  },
+  {
+   "id": "board9osl",
+   "name": "9 mm OSL board (E2)",
+   "unit": "sqft",
+   "rate": 32
+  },
+  {
+   "id": "board5osl",
+   "name": "5.5 mm OSL MDF",
+   "unit": "sqft",
+   "rate": 32
+  },
+  {
+   "id": "edgeBand",
+   "name": "Edge banding",
+   "unit": "m",
+   "rate": 38
+  },
+  {
+   "id": "fabric",
+   "name": "Fabric",
+   "unit": "m",
+   "rate": 350
+  },
+  {
+   "id": "aluminium",
+   "name": "Aluminium (B1 leg)",
+   "unit": "kg",
+   "rate": 350
+  },
+  {
+   "id": "ms",
+   "name": "MS, powder coated",
+   "unit": "kg",
+   "rate": 150
+  },
+  {
+   "id": "clamp",
+   "name": "Clamp",
+   "unit": "pcs",
+   "rate": 90
+  },
+  {
+   "id": "leveller",
+   "name": "Leveller",
+   "unit": "pcs",
+   "rate": 15
+  },
+  {
+   "id": "legCap",
+   "name": "Leg cap",
+   "unit": "pcs",
+   "rate": 35
+  },
+  {
+   "id": "flat",
+   "name": "Flat",
+   "unit": "pcs",
+   "rate": 10
+  },
+  {
+   "id": "slide125",
+   "name": "Drawer slide 125 mm (normal)",
+   "unit": "pcs",
+   "rate": 306
+  },
+  {
+   "id": "handle",
+   "name": "Handle",
+   "unit": "pcs",
+   "rate": 40
+  },
+  {
+   "id": "lockPedestal",
+   "name": "Lock (pedestal)",
+   "unit": "pcs",
+   "rate": 165
+  },
+  {
+   "id": "castor",
+   "name": "Castor",
+   "unit": "pcs",
+   "rate": 125
+  },
+  {
+   "id": "cushionTop",
+   "name": "Cushion top",
+   "unit": "pcs",
+   "rate": 850
+  }
+ ],
+ "parts": [
+  {
+   "id": "tabletop",
+   "name": "Tabletop, 25 mm OSL",
+   "size": "1200 × 600",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "board25osl",
+     "qty": 8
+    },
+    {
+     "material": "edgeBand",
+     "qty": 3.6
+    }
+   ],
+   "labour": 150,
+   "priceDouble": 765,
+   "priceSingle": 726.8
+  },
+  {
+   "id": "b1LegDouble",
+   "name": "B1 leg double (2 aluminium legs with levellers)",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "aluminium",
+     "qty": 2.002
+    },
+    {
+     "material": "leveller",
+     "qty": 2
+    }
+   ],
+   "priceDouble": 730.7,
+   "priceSingle": 730.7
+  },
+  {
+   "id": "endPanel1200",
+   "name": "End hanging panel, 18 mm, fabric",
+   "size": "1200 × 750",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "board18plain",
+     "qty": 12
+    },
+    {
+     "material": "fabric",
+     "qty": 1.6
+    },
+    {
+     "material": "clamp",
+     "qty": 2
+    }
+   ],
+   "labour": 120,
+   "priceDouble": 1232,
+   "priceSingle": null
+  },
+  {
+   "id": "endPanel600",
+   "name": "End hanging panel, 18 mm, fabric",
+   "size": "600 × 750",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "board18plain",
+     "qty": 6
+    },
+    {
+     "material": "fabric",
+     "qty": 0.8
+    },
+    {
+     "material": "clamp",
+     "qty": 2
+    }
+   ],
+   "labour": 140,
+   "priceDouble": null,
+   "priceSingle": 786
+  },
+  {
+   "id": "midLegDouble",
+   "name": "25 × 50 MS mid leg with fabric cover (double)",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "ms",
+     "qty": 6.311400000000001
+    },
+    {
+     "material": "legCap",
+     "qty": 2
+    },
+    {
+     "material": "flat",
+     "qty": 8
+    },
+    {
+     "material": "leveller",
+     "qty": 2
+    }
+   ],
+   "priceDouble": 1126.71,
+   "priceSingle": null
+  },
+  {
+   "id": "midLegSingle",
+   "name": "25 × 50 MS mid leg with fabric cover (single)",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "ms",
+     "qty": 4.4274000000000004
+    },
+    {
+     "material": "legCap",
+     "qty": 2
+    },
+    {
+     "material": "flat",
+     "qty": 8
+    },
+    {
+     "material": "leveller",
+     "qty": 2
+    }
+   ],
+   "priceDouble": null,
+   "priceSingle": 752
+  },
+  {
+   "id": "woodSupport",
+   "name": "MS wood support, 18 mm OSL",
+   "size": "1200 × 200",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "board18osl",
+     "qty": 2.6666666666666665
+    },
+    {
+     "material": "edgeBand",
+     "qty": 2.8
+    }
+   ],
+   "labour": 60,
+   "priceDouble": 286,
+   "priceSingle": 286.4
+  },
+  {
+   "id": "accRail",
+   "name": "Accessory rail",
+   "kind": "made",
+   "recipe": [
+    {
+     "material": "ms",
+     "qty": 0.37679999999999997,
+     "rate": 120
+    }
+   ],
+   "other": 100,
+   "priceDouble": 145.216,
+   "priceSingle": null
+  },
+  {
+   "id": "glass350",
+   "name": "8 mm lacquered glass privacy panel",
+   "size": "1050 × 350",
+   "kind": "bought",
+   "priceDouble": 1200,
+   "priceSingle": null
+  },
+  {
+   "id": "glass300",
+   "name": "8 mm lacquered glass privacy panel",
+   "size": "1050 × 300",
+   "kind": "bought",
+   "priceDouble": null,
+   "priceSingle": 1200
+  },
+  {
+   "id": "wireTrayDouble",
+   "name": "MS wire tray, double",
+   "size": "1200",
+   "kind": "bought",
+   "priceDouble": 430,
+   "priceSingle": null
+  },
+  {
+   "id": "wireTraySingle",
+   "name": "MS wire tray, single",
+   "size": "1200",
+   "kind": "bought",
+   "priceDouble": null,
+   "priceSingle": 380
+  },
+  {
+   "id": "modestyDouble",
+   "name": "MS mid modesty, double",
+   "size": "1050 × 350",
+   "kind": "bought",
+   "priceDouble": 420,
+   "priceSingle": null
+  },
+  {
+   "id": "modestySingle",
+   "name": "MS mid modesty, single",
+   "size": "1050 × 450",
+   "kind": "bought",
+   "priceDouble": null,
+   "priceSingle": 520
+  },
+  {
+   "id": "endClamp",
+   "name": "End clamp for wire tray hanging",
+   "kind": "bought",
+   "priceDouble": 95,
+   "priceSingle": 95
+  },
+  {
+   "id": "flipbox",
+   "name": "Flipbox",
+   "kind": "bought",
+   "priceDouble": 810,
+   "priceSingle": 810
+  },
+  {
+   "id": "grommetCap",
+   "name": "Grommet cap",
+   "kind": "bought",
+   "priceDouble": 25,
+   "priceSingle": 25
+  },
+  {
+   "id": "namePlate",
+   "name": "Name plate",
+   "kind": "bought",
+   "priceDouble": 100,
+   "priceSingle": 100
+  },
+  {
+   "id": "hardware",
+   "name": "Hardware (per seat)",
+   "kind": "bought",
+   "priceDouble": 200,
+   "priceSingle": 200
+  },
+  {
+   "id": "mastCover",
+   "name": "MS mast cover",
+   "kind": "uncosted",
+   "priceDouble": null,
+   "priceSingle": null
+  },
+  {
+   "id": "endModesty",
+   "name": "MS end modesty",
+   "kind": "uncosted",
+   "priceDouble": null,
+   "priceSingle": null
+  },
+  {
+   "id": "tieBar",
+   "name": "MS tie bar",
+   "kind": "uncosted",
+   "priceDouble": null,
+   "priceSingle": null
+  },
+  {
+   "id": "scallopCut",
+   "name": "Scallop cutting",
+   "kind": "uncosted",
+   "priceDouble": null,
+   "priceSingle": null
+  },
+  {
+   "id": "glassHolder",
+   "name": "Glass holder",
+   "kind": "uncosted",
+   "priceDouble": null,
+   "priceSingle": null
+  },
+  {
+   "id": "grommetVertebrae",
+   "name": "Grommet / vertebrae",
+   "kind": "uncosted",
+   "priceDouble": null,
+   "priceSingle": null
+  },
+  {
+   "id": "fabricPrivacy",
+   "name": "Fabric privacy panel",
+   "kind": "uncosted",
+   "priceDouble": null,
+   "priceSingle": null
+  }
+ ],
+ "pieces": [
+  {
+   "kind": "top",
+   "part": "tabletop",
+   "w": 120,
+   "d": 60,
+   "h": 2.5
+  },
+  {
+   "kind": "endPanel",
+   "part": "endPanel1200",
+   "w": 2.5,
+   "d": 120,
+   "h": 75
+  },
+  {
+   "kind": "endPanel",
+   "part": "endPanel600",
+   "w": 2.5,
+   "d": 60,
+   "h": 75
+  },
+  {
+   "kind": "b1Leg",
+   "part": "b1LegDouble",
+   "w": 6,
+   "d": 108,
+   "h": 72.5
+  },
+  {
+   "kind": "b1Leg",
+   "part": "b1LegDouble",
+   "w": 6,
+   "d": 48,
+   "h": 72.5
+  },
+  {
+   "kind": "midLeg",
+   "part": "midLegDouble",
+   "w": 6,
+   "d": 110,
+   "h": 72.5
+  },
+  {
+   "kind": "midLeg",
+   "part": "midLegSingle",
+   "w": 6,
+   "d": 50,
+   "h": 72.5
+  },
+  {
+   "kind": "glass",
+   "part": "glass350",
+   "w": 120,
+   "d": 0.8,
+   "h": 35
+  },
+  {
+   "kind": "glass",
+   "part": "glass300",
+   "w": 120,
+   "d": 0.8,
+   "h": 30
+  },
+  {
+   "kind": "fabric",
+   "part": "fabricPrivacy",
+   "w": 120,
+   "d": 2.5,
+   "h": 35
+  },
+  {
+   "kind": "fabric",
+   "part": "fabricPrivacy",
+   "w": 120,
+   "d": 2.5,
+   "h": 30
+  },
+  {
+   "kind": "modesty",
+   "part": "modestyDouble",
+   "w": 112,
+   "d": 1.8,
+   "h": 35
+  },
+  {
+   "kind": "modesty",
+   "part": "modestySingle",
+   "w": 112,
+   "d": 1.8,
+   "h": 45
+  },
+  {
+   "kind": "wireTray",
+   "part": "wireTrayDouble",
+   "w": 112,
+   "d": 24,
+   "h": 6
+  },
+  {
+   "kind": "wireTray",
+   "part": "wireTraySingle",
+   "w": 112,
+   "d": 12,
+   "h": 6
+  },
+  {
+   "kind": "pedestal",
+   "part": "pedestal",
+   "w": 45,
+   "d": 45,
+   "h": 65
+  },
+  {
+   "kind": "flipbox",
+   "part": "flipbox",
+   "w": 25,
+   "d": 10,
+   "h": 1.2
+  },
+  {
+   "kind": "namePlate",
+   "part": "namePlate",
+   "w": 20,
+   "d": 1.5,
+   "h": 6
+  }
+ ]
+}

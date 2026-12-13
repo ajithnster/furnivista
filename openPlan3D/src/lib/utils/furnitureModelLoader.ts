@@ -1,4 +1,5 @@
 /** Lazy GLB furniture with an immediate procedural fallback. */
+import { createDrawnFurnitureModel, isDrawnFurniture } from './drawnFurniture';
 import * as THREE from 'three';
 import { createFurnitureModel } from './furnitureModels3d';
 import { getCatalogItem, type FurnitureDef } from './furnitureCatalog';
@@ -9,6 +10,16 @@ import { furnitureFinishes } from './furnitureFinishes';
 import { disposeModel, isModelDisposed, loadCatalogModel, ownTexture, releaseWithModel } from './furnitureModelResources';
 import type { DepthOffset } from './depthOrder';
 import { bakeRegionColors, regionInfo, regionMaterial } from './furnitureParts';
+import { WORKSTATION_ID, workstationColors } from '$lib/workstation/workstationItem';
+import { createWorkstationModel } from '$lib/workstation/workstationModel3d';
+
+/** A workstation built from its parts, in a container like the catalogue's pieces. */
+function wrapWorkstation(model: THREE.Group): THREE.Group {
+  const container = new THREE.Group();
+  container.name = `furniture_${WORKSTATION_ID}`;
+  container.add(model);
+  return container;
+}
 
 export interface FurnitureAppearance { color?: string; material?: string; partColors?: Record<string, string>; ghost?: boolean; depthOffset?: DepthOffset }
 
@@ -181,7 +192,10 @@ export function createPlacedFurnitureModel(item: FurnitureItem, onLoaded?: (mode
     height: item.height ?? custom?.height ?? catalog?.height ?? 50,
     color: item.color ?? catalog?.color ?? '#888888',
   };
-  const model = item.customModelId ? createProjectFurniture(item, definition, project, onLoaded, depth) : createFurnitureModelWithGLB(item.catalogId, definition, onLoaded, {
+  const model = isDrawnFurniture(item) && !item.customModelId ? createDrawnFurnitureModel(item)
+    : item.workstation && item.catalogId === WORKSTATION_ID && !item.customModelId
+    ? wrapWorkstation(createWorkstationModel(item.workstation, workstationColors(item.workstation, item.partColors, item.color)))
+    : item.customModelId ? createProjectFurniture(item, definition, project, onLoaded, depth) : createFurnitureModelWithGLB(item.catalogId, definition, onLoaded, {
     color: item.color, material: item.material, partColors: item.partColors, depthOffset: depth,
   });
   model.position.set(item.position.x, placedFurnitureY(item), item.position.y);

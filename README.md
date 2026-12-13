@@ -198,14 +198,26 @@ reader's walls, doors, windows and Gemini room names, with the scale given inste
 `originPx` in the answer lines up what else was drawn). Blocks named or layered as chairs / seats
 become **chair spots** and desks / tables / workstations **table spots** (inside a cluster block too), at
 their places and sizes; chairs turn to face the nearest table. Drop a chair or table on a spot to fill
-them all. The whole drawing lies underneath as a locked background at 35 %; if no closed rooms are found
-the plan still opens with the drawing and spots to trace over. Tests: openPlan3D `tests/cad-layout.test.ts`
+them all. The rest of the drawn furniture (sofas, lounge chairs, round tables, poufs, counters) comes in
+as **drawn furniture** (`drawn_furniture`, `src/lib/utils/drawnFurniture.ts`): the furniture lines that
+aren't part of a chair or table are drawn onto a 2.5 cm grid, enclosed areas of furniture size filled,
+and every solid at least 20 cm through (25 cm–9 m long) traced, smoothed and saved as the item's
+`outline`. In 2D it's drawn as that shape; in 3D it's extruded to 45 cm (up to 65 cm across) or 72 cm. It
+is never quoted. Curved walls and partitions (arcs, circles, ellipses, splines, bulged polylines) are
+paired face to face and built as chains of short walls as thick as the gap. Those on a non-wall building
+layer must be at least 3 m long and are made glass. A lone curve on a wall layer becomes a 10 cm wall.
+A drawing wall is left out only where it runs beside one already there (not past that wall's end, so the
+pieces of a curve don't hide each other). Plans imported before this need the DWG imported again to get
+these. The whole drawing lies underneath as a locked background at 35 %; if no closed rooms are found
+the plan still opens with the drawing and spots to trace over. Tests: openPlan3D `tests/cad-layout.test.ts`,
+`tests/cad-drawn.test.ts`
 (fixture `tests/fixtures/cad/office-layout.dxf`, made by `make_office_layout.py` with ezdxf).
 Update the page: rebuild it and copy `out/assets/demo.html` to `/var/www/officein/index.html`.
 
 The page is built per site (`SITES` in `pipeline/demo.py`, chosen with `SHOWROOM_SITE`, default
-`officein`): **officein** shows only Meeting room and **Workplace plan** (the plan editor tab) and
-opens on the Meeting room; **showroomin** keeps the Living room / Bedroom / Dining room tabs and calls
+`officein`): **officein** shows only **Workplace plan** (the plan editor), with no tab bar; its Meeting
+room tab is hidden for now (`"meeting": False`; set it to `True` to bring the tab back, and the page then
+opens on the Meeting room); **showroomin** keeps the Living room / Bedroom / Dining room tabs and calls
 the editor House plan. Build /showroomin's page with `SHOWROOM_SITE=showroomin`.
 
 **Workplace plan templates** (openPlan3D `workplaceTemplates`, shown only on /officein): plans traced
@@ -218,6 +230,94 @@ floor (team areas of 20 and 16 workstations, 2 managers, 2 visitor chairs): run 
 argument → `open-plan-office-40.json`. Rebuild and redeploy the office editor after changes
 (`BASE_PATH=/officein/plan BUILD_DIR=build-officein npm run build`, copy to `/opt/openplan3d-office/build`,
 `systemctl restart openplan3d-office`).
+
+**Workplace plan stages** (openPlan3D `workplaceStage.ts`, office editor only): **1 · Layout** builds the
+floor (Layouts: templates and DWG/DXF/picture import; Draw: walls, columns, doors, windows, notes;
+Furniture: desks, workstations, tables, chair spots, own CAD models; no chairs). **2 · Products** offers
+only finished products (`product: true` in `furnitureCatalog.ts`: the Rockworth chairs); walls, doors,
+windows, columns, rooms, notes and the drawing underneath are locked, furniture can still be moved. A
+product's **Finish** (properties panel, `ProductFinishes.svelte`) offers its real colour variants with
+prices from products.json (`options` / `pictured`), applied to all of that model, that room's or just
+one; the photographed finish is the 3D model as made, another recolours it (shading kept). Get a quote
+sends each finish as `<id>:<qty>:o-<finish>`, which the quote page (`pipeline/web/quote.html`, copied to
+`/var/www/officein/quote/index.html` and `/var/www/showroomin/quote/index.html`) opens on that variant.
+The stage is remembered per project in the browser; a project starts in Layout.
+
+**Workstation bill of materials** (openPlan3D `src/lib/workstation/workstationBom.ts`): the Linear
+workstation with B1 leg from *Modular Furniture BOQ.xlsx* (sheets B1 WS, B1 Count, Pedestal), taken as
+specified: materials with the sheet's rates → parts (made from a recipe + labour, or bought) → finished
+products (a cluster, double-sided 2–16 or single-sided 1–8 seats, 1200 × 600; a mobile pedestal per
+seat where chosen). Options: pedestal, glass or fabric privacy, wire tray, flipbox, name plate. Cost =
+parts at the sheet's listed prices + 3% packing + ₹900 overhead a seat; price = cost × (1 + `MARGIN`,
+a 25% placeholder). `tests/workstation-bom.test.ts` rebuilds the sheet's project and must match its
+counts and totals. Requirements for a project as CSV (products, parts, materials):
+`node tools/workstation-bom/requirements.ts tools/workstation-bom/sample-project.json`.
+
+**Workstations in the plan editor** (Workplace plan, `src/lib/workstation/workstationItem.ts`, `…Plan.ts`,
+`…Model3d.ts`): Layout stage → Furniture → **Build a workstation** (sides, seats, privacy, options, with its
+price and parts) → **Place on plan**. A placed cluster is one item, catalogue `workstation_b1` (hidden,
+`product`), whose `workstation` field holds the build; its size, plan symbol (tops, screen, end panels,
+dashed pedestals, flip boxes, seat marks) and 3D model come from that build, so its handles only turn it.
+Properties change the build (all selected workstations at once), the top laminate, **Add chair spots at
+its seats** (a Rockworth chair dropped on one in the Products stage fills them all) and download the
+plan's **requirements CSV** (finished products, parts, materials). A selected desk, or tables found in an
+imported drawing, gets **Make into a B1 workstation**: touching desks become one workstation per row (a
+row longer than 8 seats along is cut). Not yet in the quote: the quote page prices from products.json.
+**Workstation designer** (`WorkstationDesigner.svelte`, `workstationPreview3d.ts`, loaded on open): Layout →
+Furniture → **Open workstation designer**, or straight from the projects page (**Workstation designer**,
+`/designer`, no plan needed: nothing to place on, saved products are placed from a plan's Products stage),
+builds the product away from the layout, on a plain backdrop:
+3D (orbit) or a plan with overall dimensions in mm.
+**Lay out parts** (designer mode; `parts` on the build: `workstationGeometry.ts`, `workstationLayout.ts`,
+`WorkstationLayout.svelte`, `WorkstationPalette.svelte`): a dashed **placeholder** (W × D in mm, resized
+by its corners or typed; Fit to the parts) on a grid, and every B1 part on the left in its standard sizes
+(tabletop, end panel 1200 / 600, B1 end leg, mid leg double / single, glass and fabric screens 350 / 300,
+modesty, wire tray double / single, pedestal, flip box, name plate) with its price. The list stays usable as the catalogue
+grows: **On this layout** shows only the parts in use; **Search** finds any size of any part by name, size
+in mm or part code (all words must match); the rest is in folding groups (tops; legs and end panels;
+screens and modesty; cable and desk accessories; storage), one row per part with its sizes in a list. Drag one onto the
+layout or click it to add; each row has − / + and a count of that piece on the layout (− takes off the
+chosen one or the last put down; clicking the count picks out the next one, also those under a top such as
+pedestals); drag to move (snaps to the placeholder and to other parts' edges and centres;
+Alt: no snapping); drag the round handles to stretch what stretches (tops in length and depth, panels,
+legs, screens, modesty and trays along their length, flip boxes in length and depth, priced by length from
+the sheet's 250 mm box, an estimate; screens and modesty also in height in the
+inspector); R / Shift+R turn, Ctrl+D duplicates alongside, Delete removes, arrows nudge (Shift: 10 cm),
+Ctrl+Z / Ctrl+Shift+Z undo / redo. The inspector sets X, Y, length, depth and height in mm. Start from
+the standard build or Clear layout. Every build (standard, the older slot assembly, or a layout) is drawn
+from placed parts (`freePartsOf`), so the plan symbol, 3D, seats and size read the same thing. A layout's
+sides follow from its tops (double if some face the others), its seats are its tops, its size is the
+parts' box. Price: each part at the sheet's price of its nearest standard piece, scaled by its size
+(`pieceOf`: a 1500 × 600 top is 1.25 tops; the requirements list it as its own sized part, recipe
+scaled), plus fixings per top (wood supports, tie bars, hardware), glass holders, end clamps, accessory
+rails; overhead per top. The standard build laid out as parts prices as the sheet does (tested).
+**Parts and products database** (`server/officein_catalog.py`, `officein-catalog.service` on 127.0.0.1:8098,
+nginx `/officein/api/catalog/`; editor `PUBLIC_CATALOG_ENDPOINT`, `workstationCatalog.ts`): one SQLite file
+(`/var/lib/officein-catalog/catalog.db`) with materials, parts (prices for double- and single-sided clusters,
+recipes, labour), the sizes each part is laid out at ("pieces") and the finished products. It starts from
+`server/officein_catalog_seed.json` (the cost sheet; regenerate with
+`node tools/workstation-bom/export-seed.ts > server/officein_catalog_seed.json`). The editor loads it over the
+built-in catalogue (`applyCatalog`), so its parts price, search and lay out like the sheet's; without it the
+built-in one is used. Saved products live there (shared by every browser; ones saved only in a browser before
+are added once). Saving a design with stretched sizes the database lacks first lists them (`stretchedParts`):
+each ticked, priced in proportion to its standard size (editable; the other cluster side's price follows in
+the same proportion), and **Add n parts and save** adds them as parts of their own (id e.g.
+`tabletop-1500x600`, recipe scaled, `basedOn` its standard part); the design then prices them as those parts.
+API: `GET /`, `POST /parts`, `POST /products` (same name replaces), `DELETE /products/<id>`, `GET /changes`.
+Every change is recorded with what it was and became. Writes are checked and limited per visitor (120 an
+hour) but not password-protected yet: the plan is to put the whole tool behind a password.
+Tests: `python3 -m unittest tests.test_officein_catalog`.
+**Filling tables with a workstation product** (`swapTablesForWorkstation`, canvas `tryWorkstationSwap`): a
+workstation product clicked onto a table, desk, table spot or another workstation replaces every one of
+that kind on the floor (a workstation: every one of the same build) in place, one undo step; Alt: just
+that one; then **Just this room (n)** / **Just this one**. The run follows the table's long side; a
+single-sided product turns its seats to the nearest chair within 1.5 m.
+**Finished workstation products** (`workstationLibrary.ts`, this browser's localStorage): a design (builder
+or a placed one, Layout stage) is named and **Saved as finished product**; the Products stage lists them as
+cards above the chairs, placed **Single** or as a **Group** (rows × workstations per row, aisles in cm),
+a group being kept as an editor group so it moves together. Part colours (`partColors` keys top, screen,
+panel, frame, pedestal; palettes in `PART_PALETTES`, the screen's by glass or fabric) apply to the
+selected, all of that product, this room's or just one. In the Products stage the build itself is fixed.
 
 **Chair fill in the plan editor** (openPlan3D `swapSeats` / `trySeatSwap`, both editors): dropping or
 click-placing a chair from the catalogue onto a chair in the plan replaces every chair of that kind on
@@ -249,6 +349,52 @@ kind on the floor, each keeping its position, direction and footprint (Alt: only
 within about half a unit of the free spot beside another snaps edge to edge and takes its direction; every
 workstation then gets its row piece (`settleRows`). The Open-Plan Office template's desks face their chairs (rotation = chair + 180°), so a
 filled workstation's open side faces its chair.
+
+**Walkthrough video** (3D view, play-button icon in the top-right toolbar; `WalkthroughVideoPanel.svelte`,
+`walkthroughTour.ts`, `walkthroughVideo.ts`): tick the rooms of the active floor to show; the video, at a person's
+eye height (160 cm), always starts outside the **main entrance** (found automatically: a door with the
+outside on one side; the widest wins, garage doors last), walks in and visits the ticked rooms nearest
+first, stopping in each room's most open spot to look left and right, with the room name shown and fades
+at the ends. The route keeps to aisle middles on a 10 cm grid (walls, columns and furniture grown by half a
+person; door openings free). If furniture closes the way into a room, chairs and then all furniture are
+ignored for that stretch. The preview shows the route on the plan. 720p or 1080p, Relaxed or Normal pace.
+Encoded in the browser: H.264 MP4 through WebCodecs (Chrome, Edge, Safari; muxed by `muxMp4`, no library),
+or a real-time WebM recording elsewhere (Firefox). The plain video is not uploaded. In each chosen room the camera
+stands where all its furniture fits in view (about ±30°), at least about 1 m off the walls where it can, and faces it.
+A big room with furniture spread through it (an open office) gets a stop at each group of furniture (about 9.5 m
+across, up to 8), visited together. A room with no way in on foot (imported drawings often have walls across
+their doorways) is not left out: the video fades out and in again inside it, and the panel names those rooms.
+The room list puts rooms with chairs or tables first and shows their counts (each piece counts in the smallest
+room round it); **With furniture** picks just those; pointing at a room lights it up on the map.
+Imported office drawings name a room holding three or more different labels **Open area** (the open floor round
+other spaces), and a label inside a room drawn within a bigger one names only the smaller room.
+
+**Ceiling lights** (`ceilingLights.ts`, `addCeilingLights` in ThreeViewer): every room with a flat ceiling gets
+600 × 600 mm LED panels on an even grid about 2.4 m apart, lined up with its longest wall, at least 45 cm from the
+walls, none over a room inside it; seen from inside only (like the ceiling), and the ceiling glows as if lit.
+Lighting panel → **Ceiling lights** turns them off. They show in the 3D view, walkthroughs, photos and videos.
+
+**Accessories** (`officeAccessories.ts`; models `desk_setup`, `wall_display`, `office_picture` in
+`furnitureModels3d.ts`, hidden in the catalogue): the 3D view dresses each floor by itself, for the 3D view, photos
+and videos only (never saved in the plan, drawn in 2D or quoted). A monitor, keyboard and mouse at every desk seat
+(each chair at a desk or workstation, and every seat of a built B1 workstation): the monitor at the back of the
+seat's half, facing the person. Tall plants in room corners clear of doors and furniture. Framed prints on free
+stretches of wall (no door, window or furniture in front; up to six a room), a clock in rooms of 25 m² or more, and
+a wall screen at the end of each meeting or conference table. A room inside another counts only as itself. Placement
+follows the plan, so the same plan always looks the same; the walkthrough route goes round the plants. Lighting
+panel → **Accessories** turns them off.
+
+**Realistic version (AI)** (`aiWalkthrough.ts`; server `server/officein_aivideo.py`, port 8099, nginx
+`/officein/api/ai-video/`, unit `officein-aivideo.service`, editor env `PUBLIC_AI_VIDEO_ENDPOINT`): under a finished
+MP4, **Make realistic (AI) · about $X** cuts it at key frames into pieces of at most 15 s (`splitMp4`), sends each
+to the server, which asks Gemini Omni 1.2 Flash on OpenRouter (task `edit`, 720p, fixed prompt: keep the camera,
+rooms and every piece of furniture; real materials and light; office ambience) and hands the result back; the
+pieces are joined in the browser with their sound (`concatMp4`, no ffmpeg). Price: $0.069504 a second at 720p
+(about $1 per 15 s, $2.70 for a 40 s tour), a few minutes. The OpenRouter key is only on the server, in
+`/etc/officein-aivideo.env` (`OR_KEY=…`, root 600). Spending is capped per day (UTC; `DAILY_LIMIT_USD`, default
+$10; pieces under way count at their estimate, finished ones at OpenRouter's reported cost) and per visitor
+(`JOBS_PER_IP_HOUR`, 12 pieces); pieces and results are deleted after 48 h; state in `/var/lib/officein-aivideo`.
+Chairs come out as similar mesh chairs rather than exact Rockworth models.
 
 ## House plan tab (live site)
 

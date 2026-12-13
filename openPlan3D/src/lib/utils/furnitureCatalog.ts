@@ -17,6 +17,9 @@ export interface FurnitureDef {
   recolor?: boolean;
   /** Not offered in the catalogue lists or search (placed by the editor itself). */
   hidden?: boolean;
+  /** A finished product (Workplace plan: the Rockworth chairs). Offered in the Products stage, with its
+   *  real finishes (colour variants from the site's products.json); everything else is layout furniture. */
+  product?: boolean;
 }
 
 /** The office showroom's Workplace plan (PUBLIC_TEMPLATE_SET=workplace) offers office furniture only. */
@@ -27,6 +30,9 @@ export const workplaceCategory = 'Office';
 export function offeredInCatalog(f: FurnitureDef): boolean {
   return !f.hidden && (!isWorkplace() || f.category === workplaceCategory);
 }
+
+/** A finished product (Workplace plan, Products stage), by catalogue id. */
+export const isProduct = (catalogId: string): boolean => !!getCatalogItem(catalogId)?.product;
 
 export const furnitureCatalog: FurnitureDef[] = [
   // Verona showroom pieces (AI-generated 3D models from the product photos: static/models/verona_*.glb)
@@ -60,12 +66,12 @@ export const furnitureCatalog: FurnitureDef[] = [
   // Office
   { id: 'desk', name: 'Desk', category: 'Office', icon: '🖥️', color: '#34d399', width: 140, depth: 70, height: 75 },
   // Office chairs from Rockworth (shop.rockworthindia.com): AI 3D models from the product photos, real sizes.
-  { id: 'rockworth_aurex', name: 'Rockworth Aurex Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 68.5, depth: 58, height: 104.5, recolor: true },
-  { id: 'rockworth_clutch_gt', name: 'Rockworth Clutch GT Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 67, depth: 55, height: 118, recolor: true },
-  { id: 'rockworth_ergion', name: 'Rockworth Ergion Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 66.5, depth: 60, height: 129, recolor: true },
-  { id: 'rockworth_ergion_mid_back', name: 'Rockworth Ergion Mid Back Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 66.5, depth: 60, height: 111, recolor: true },
-  { id: 'rockworth_poise', name: 'Rockworth Poise Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 63, depth: 63, height: 105, recolor: true },
-  { id: 'rockworth_tryst', name: 'Rockworth Tryst Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 67, depth: 56, height: 113, recolor: true },
+  { id: 'rockworth_aurex', name: 'Rockworth Aurex Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 68.5, depth: 58, height: 104.5, recolor: true, product: true },
+  { id: 'rockworth_clutch_gt', name: 'Rockworth Clutch GT Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 67, depth: 55, height: 118, recolor: true, product: true },
+  { id: 'rockworth_ergion', name: 'Rockworth Ergion Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 66.5, depth: 60, height: 129, recolor: true, product: true },
+  { id: 'rockworth_ergion_mid_back', name: 'Rockworth Ergion Mid Back Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 66.5, depth: 60, height: 111, recolor: true, product: true },
+  { id: 'rockworth_poise', name: 'Rockworth Poise Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 63, depth: 63, height: 105, recolor: true, product: true },
+  { id: 'rockworth_tryst', name: 'Rockworth Tryst Chair', category: 'Office', icon: '🪑', color: '#4b5563', width: 67, depth: 56, height: 113, recolor: true, product: true },
   // Workstation: wood desk, green fabric screen with glass top, 3-drawer pedestal. On its own it has green
   // panels both sides; in a row the editor swaps in the row pieces (hidden) so only the two outer ends are
   // green and seats are separated by glass. Seat side = front (+y at rotation 0); place a chair facing it.
@@ -73,8 +79,14 @@ export const furnitureCatalog: FurnitureDef[] = [
   { id: 'workstation_row_start', name: 'Workstation (row start)', category: 'Office', icon: '🖥️', color: '#7fa43c', width: 129, depth: 68, height: 125, hidden: true },
   { id: 'workstation_row_mid', name: 'Workstation (row middle)', category: 'Office', icon: '🖥️', color: '#7fa43c', width: 129, depth: 68, height: 125, hidden: true },
   { id: 'workstation_row_end', name: 'Workstation (row end)', category: 'Office', icon: '🖥️', color: '#7fa43c', width: 129, depth: 68, height: 125, hidden: true },
+  // B1 linear workstation cluster, built from parts (workstation/): its size follows its build. Placed from
+  // the Workplace plan's workstation builder, so hidden from the lists; quoted as a finished product.
+  { id: 'workstation_b1', name: 'Linear workstation B1', category: 'Office', icon: '🗄️', color: '#c9a77c', width: 245, depth: 120, height: 110, hidden: true, product: true },
   // Where a chair was: left by "Remove all chairs"; drop a chair on one to fill every spot. 2D only.
   { id: 'chair_spot', name: 'Chair spot', category: 'Office', icon: '⬚', color: '#2563eb', width: 50, depth: 50, height: 1, symbol: true, hidden: true },
+  // Furniture taken as drawn from an imported layout (sofas, lounge chairs, round tables…): its own outline,
+  // raised in 3D (drawnFurniture.ts). Not a product: never listed or quoted.
+  { id: 'drawn_furniture', name: 'Furniture from the drawing', category: 'Office', icon: '▱', color: '#b9ae9e', width: 100, depth: 100, height: 72, hidden: true },
   { id: 'table_spot', name: 'Table spot', category: 'Office', icon: '⬚', color: '#2563eb', width: 140, depth: 70, height: 1, symbol: true, hidden: true },
   // Meeting tables (generic, walnut): with the Rockworth chairs they lay out a meeting room on the Workplace plan.
   { id: 'meeting_table', name: 'Meeting Table', category: 'Office', icon: '🟫', color: '#6b4a32', width: 240, depth: 110, height: 75 },
@@ -92,6 +104,10 @@ export const furnitureCatalog: FurnitureDef[] = [
   { id: 'sheer_curtain', name: 'Sheer Curtain', category: 'Decor', icon: '🪟', color: '#f5f0e8', width: 120, depth: 10, height: 260 },
   { id: 'wall_art', name: 'Wall Art', category: 'Decor', icon: '🖼️', color: '#f59e0b', width: 80, depth: 5, height: 60 },
   { id: 'mirror', name: 'Mirror', category: 'Decor', icon: '🪞', color: '#94a3b8', width: 60, depth: 5, height: 90 },
+  // Accessories the 3D view adds by itself (officeAccessories.ts): never in the lists, plans or quotes.
+  { id: 'desk_setup', name: 'Monitor and keyboard', category: 'Decor', icon: '🖥️', color: '#1f2328', width: 60, depth: 45, height: 45, hidden: true },
+  { id: 'office_picture', name: 'Framed print', category: 'Decor', icon: '🖼️', color: '#7f9c96', width: 90, depth: 3, height: 60, hidden: true },
+  { id: 'wall_display', name: 'Wall screen', category: 'Decor', icon: '📺', color: '#16181b', width: 150, depth: 6, height: 88, hidden: true },
   { id: 'clock', name: 'Clock', category: 'Decor', icon: '🕐', color: '#1e293b', width: 30, depth: 5, height: 30 },
   // Lighting
   { id: 'ceiling_light', name: 'Ceiling Light', category: 'Lighting', icon: '💡', color: '#fef08a', width: 40, depth: 40, height: 15 },

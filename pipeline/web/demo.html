@@ -16,6 +16,7 @@
   @media (max-width: 880px) { .wrap { grid-template-columns: 1fr; padding: 16px; } }
   .left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tabs[hidden] { display: none; }
   .tab { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 10px; padding: 8px 14px;
          font: inherit; font-weight: 600; cursor: pointer; }
   .tab[aria-pressed=true] { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -929,9 +930,11 @@ function chip(text, pressed, onclick, cls = "chip") {
 }
 function renderUI() {
   const room = R(), s = S();
-  $("#roomTabs").replaceChildren(...(SITE.rooms ? ROOMS : []).map((r, i) => chip(r.name, !planMode && !meetMode && i === roomIdx, () => switchRoom(i), "tab")),
-                                 chip("Meeting room", meetMode, openMeeting, "tab"),
-                                 chip(SITE.planName, planMode, openPlan, "tab"));
+  const tabs = [...(SITE.rooms ? ROOMS : []).map((r, i) => chip(r.name, !planMode && !meetMode && i === roomIdx, () => switchRoom(i), "tab")),
+                ...(SITE.meeting !== false ? [chip("Meeting room", meetMode, openMeeting, "tab")] : []),
+                chip(SITE.planName, planMode, openPlan, "tab")];
+  $("#roomTabs").replaceChildren(...tabs);
+  $("#roomTabs").hidden = tabs.length < 2;           // a lone tab is just a label: leave the bar out
   $("#meetViews").replaceChildren(chip("Floor plan", meetView === "plan", () => setMeetView("plan")),
                                   chip("Room photo", meetView === "photo", () => setMeetView("photo")));
   document.body.classList.toggle("meetphoto", meetMode && meetView === "photo");
@@ -2265,9 +2268,11 @@ if (SITE.brand) {
   $("#brandProduct").textContent = SITE.brand.product;
 }
 for (const el of document.querySelectorAll(".planNameLc")) el.textContent = SITE.planName.toLowerCase();
-// Without the room tabs (office site) the page opens on the Meeting room.
+// Without the room tabs (office site) the page opens on the Meeting room, or on the plan editor
+// when the site has no Meeting room (SITE.meeting false).
 if (SITE.rooms) switchRoom(0);
-else openMeeting();
+else if (SITE.meeting !== false) openMeeting();
+else openPlan();
 </script>
 </body>
 </html>

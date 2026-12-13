@@ -24,18 +24,33 @@ function inside(p: Point, poly: Point[]) {
   return c;
 }
 
-/** Give each detected room the label that lies inside it (name, floor finish, room type). */
-export function nameImportedRooms(project: Pick<PlanJson, 'floors'>, labels: Label[]) {
+/** Give each detected room the label that lies inside it (name, floor finish, room type). A label inside a
+ *  room drawn within a bigger one belongs to the smaller room only. A room holding several different labels
+ *  is, with `openAreas` (office drawings), an open area round other spaces: none of them names it. */
+export function nameImportedRooms(project: Pick<PlanJson, 'floors'>, labels: Label[], openAreas = false) {
   const floor = project.floors[0];
-  floor.rooms = detectRooms(floor.walls).map((room, i) => {
-    const label = labels.find(l => inside(l, getRoomPolygon(room, floor.walls)));
+  const detected = detectRooms(floor.walls).map(room => ({ room, poly: getRoomPolygon(room, floor.walls), area: polygonArea(getRoomPolygon(room, floor.walls)) }));
+  let open = 0;
+  const isOpen = (mine: Label[]) => openAreas && mine.length >= 3 && new Set(mine.map(l => l.name)).size >= 3;
+  const opens = detected.filter(d => isOpen(own(d))).length;
+  function own(d: (typeof detected)[number]) {
+    return labels.filter(l => inside(l, d.poly) && !detected.some(o => o !== d && o.area < d.area && inside(l, o.poly)));
+  }
+  floor.rooms = detected.map(({ room, ...d }, i) => {
+    const mine = own({ room, ...d });
+    const many = isOpen(mine);
+    const label = many ? undefined : mine[0];
     const type = label?.type ?? 'other';
+    const name = many ? (opens > 1 ? `Open area ${++open}` : 'Open area') : label?.name || `Room ${i + 1}`;
     return {
-      id: `r${i + 1}`, name: label?.name || `Room ${i + 1}`, walls: room.walls, area: room.area, roomType: 'indoor',
+      id: `r${i + 1}`, name, walls: room.walls, area: room.area, roomType: 'indoor',
       floorTexture: TEXTURE[type] ?? 'light-oak',
       ...(ROOM_TYPES.has(type) ? { details: { roomType: type } } : {}),
     };
   });
+}
+function polygonArea(poly: Point[]) {
+  return Math.abs(poly.reduce((n, p, i) => { const q = poly[(i + 1) % poly.length]; return n + p.x * q.y - q.x * p.y; }, 0)) / 2;
 }
 
 /** Large photos are scaled down before upload (the server works at ~1000 px anyway). */

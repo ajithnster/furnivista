@@ -136,7 +136,38 @@ export function readProject(value: unknown): Project {
       for (const key of ['x', 'y', 'z']) number(item.scale[key], `${path}.scale.${key}`);
       for (const key of ['width', 'depth', 'height']) if (item[key] !== undefined) positive(item[key], `${path}.${key}`);
       if (item.elevation !== undefined) number(item.elevation, `${path}.elevation`, 0, MAX_FURNITURE_ELEVATION);
-      strings(item, ['color', 'material', 'sourceCategory'], path); booleans(item, ['locked'], path);
+      strings(item, ['color', 'material', 'sourceCategory', 'finish'], path); booleans(item, ['locked'], path);
+      if (item.workstation !== undefined) {
+        const ws = item.workstation, at = `${path}.workstation`;
+        record(ws, at); if (ws.name !== undefined) text(ws.name, `${at}.name`); choice(ws.sides, ['double', 'single'], `${at}.sides`); choice(ws.privacy, ['glass', 'fabric'], `${at}.privacy`);
+        const kinds = ['top', 'endPanel', 'b1Leg', 'midLeg', 'glass', 'fabric', 'modesty', 'wireTray', 'pedestal', 'flipbox', 'namePlate'];
+        const seats = ws.sides === 'double' ? [2, 4, 6, 8, 10, 12, 14, 16] : [1, 2, 3, 4, 5, 6, 7, 8];
+        if (ws.parts !== undefined) {
+          // Laid out freely: any number of parts, seats = its tops.
+          if (!Array.isArray(ws.parts) || ws.parts.length > 400) fail(`${at}.parts`, 'must be a list of at most 400 parts');
+          ws.parts.forEach((part: any, i: number) => {
+            const pp = `${at}.parts.${i}`;
+            record(part, pp); text(part.id, `${pp}.id`, true); choice(part.kind, kinds, `${pp}.kind`);
+            number(part.x, `${pp}.x`, -2000, 2000); number(part.y, `${pp}.y`, -2000, 2000);
+            for (const key of ['w', 'd', 'h']) number(part[key], `${pp}.${key}`, 0.1, 500);
+            if (![0, 90, 180, 270].includes(part.rot)) fail(`${pp}.rot`, 'must be 0, 90, 180 or 270');
+          });
+          if (!Number.isInteger(ws.seats) || ws.seats !== ws.parts.filter((p: any) => p.kind === 'top').length) fail(`${at}.seats`, 'must count the tops');
+        } else if (!seats.includes(ws.seats)) fail(`${at}.seats`, `must be one of ${seats.join(', ')}`);
+        for (const key of ['pedestal', 'wireTray', 'flipbox', 'namePlate']) if (typeof ws[key] !== 'boolean') fail(`${at}.${key}`, 'must be true or false');
+        if (ws.assembly !== undefined) {
+          if (!Array.isArray(ws.assembly)) fail(`${at}.assembly`, 'must be a list');
+          ws.assembly.forEach((part: any, i: number) => {
+            record(part, `${at}.assembly.${i}`);
+            choice(part.kind, kinds, `${at}.assembly.${i}.kind`);
+            if (typeof part.slot !== 'string' || !/^(top:[fb]:\d+|seat:[fb]:\d+|end:[LR]|mid:\d+|spine:\d+)$/.test(part.slot)) fail(`${at}.assembly.${i}.slot`, 'is not a slot');
+          });
+        }
+      }
+      if (item.outline !== undefined) {
+        if (!Array.isArray(item.outline) || item.outline.length < 3 || item.outline.length > 2000) fail(`${path}.outline`, 'must be a list of 3 to 2000 points');
+        item.outline.forEach((p: any, i: number) => { record(p, `${path}.outline.${i}`); number(p.x, `${path}.outline.${i}.x`, -2000, 2000); number(p.y, `${path}.outline.${i}.y`, -2000, 2000); });
+      }
       if (item.partColors !== undefined) {
         record(item.partColors, `${path}.partColors`);
         for (const [key, value] of Object.entries(item.partColors)) text(value, `${path}.partColors.${key}`);

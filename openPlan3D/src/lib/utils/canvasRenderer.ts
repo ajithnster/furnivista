@@ -1,4 +1,7 @@
 import { getEntourageImage } from './entourageImages';
+import { drawDrawnFurniture, isDrawnFurniture } from './drawnFurniture';
+import { WORKSTATION_ID, workstationColors, workstationLabel } from '$lib/workstation/workstationItem';
+import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
 import { roomHoles, traceRoomRings } from './roomNesting';
 import { SPIRAL_START_ANGLE, SPIRAL_SWEEP, stairLocalBounds } from './stairPlanGeometry';
 import { dimensionPlanGeometry } from './dimensionPlanGeometry';
@@ -920,7 +923,9 @@ export function drawFurnitureItem(cs: CanvasState, item: FurnitureItem, selected
   const itemColor = item.color ?? cat?.color ?? '#888888';
   const strokeColor = selected ? '#3b82f6' : itemColor;
   ctx.lineWidth = selected ? 2 : 1;
-  drawFurnitureIcon(ctx, item.catalogId, w, d, itemColor, strokeColor);
+  if (isDrawnFurniture(item)) drawDrawnFurniture(ctx, item.outline, zoom, itemColor, selected ? strokeColor : '#6b6257');
+  else if (item.workstation && item.catalogId === WORKSTATION_ID) drawWorkstationPlan(ctx, item.workstation, w, d, workstationColors(item.workstation, item.partColors, item.color), selected ? strokeColor : '#7c6a55');
+  else drawFurnitureIcon(ctx, item.catalogId, w, d, itemColor, strokeColor);
 
   const fontSize = Math.max(8, Math.min(12, Math.min(w, d) * 0.2));
   // The Workplace plan names a piece only while it is selected, so the layout reads clearly.
@@ -932,7 +937,7 @@ export function drawFurnitureItem(cs: CanvasState, item: FurnitureItem, selected
     ctx.font = `${fontSize * 0.7}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(caption ?? cat?.name ?? 'Unknown furniture', 0, d / 2 + fontSize * 0.8);
+    ctx.fillText(item.workstation ? workstationLabel(item.workstation) : caption ?? cat?.name ?? 'Unknown furniture', 0, d / 2 + fontSize * 0.8);
     ctx.restore();
   }
 

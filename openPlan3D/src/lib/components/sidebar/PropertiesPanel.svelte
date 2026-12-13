@@ -11,16 +11,23 @@
   import { onDestroy } from 'svelte';
   import ItemDetailsPanel from './ItemDetailsPanel.svelte';
   import FurnitureColorDialog from './FurnitureColorDialog.svelte';
+  import ProductFinishes from './ProductFinishes.svelte';
+  import WorkstationProperties from './WorkstationProperties.svelte';
+  import { isDeskLike } from '$lib/workstation/workstationItem';
+  import { currentFinish, productFinishes } from '$lib/utils/productFinishes';
   import type { DetailTarget } from '$lib/models/types';
   import { catalogAssetUrl } from '$lib/utils/catalogAssetUrl';
 
-  import { currentProject, activeFloor, selectedElementId, selectedRoomId, updateWall, resizeWallLength, reverseWall, updateDoor, updateWindow, updateRoom, updateFurniture, detectedRoomsStore, updateStair, updateColumn, updateBackgroundImage, setBackgroundImage, calibrationMode, calibrationPoints, doorJoinMode, updateTextAnnotation, toggleFurnitureLock, matchingFurniture, applyAppearanceToMatching, updateEntourageItem, removeElement, elevationWallId } from '$lib/stores/project';
+  import { currentProject, activeFloor, selectedElementId, selectedRoomId, updateWall, resizeWallLength, reverseWall, updateDoor, updateWindow, updateRoom, updateFurniture, detectedRoomsStore, updateStair, updateColumn, updateBackgroundImage, setBackgroundImage, calibrationMode, calibrationPoints, doorJoinMode, updateTextAnnotation, toggleFurnitureLock, matchingFurniture, applyAppearanceToMatching, updateEntourageItem, removeElement, elevationWallId, selectedElementIds, convertToWorkstations } from '$lib/stores/project';
   import { wallLength as calcWallLength, MIN_WALL_LENGTH, type WallEndpoint } from '$lib/utils/wallEditing';
   import { openingOnWall } from '$lib/utils/wallProfiles';
   import { getEntourageDef } from '$lib/utils/entourageCatalog';
   import { floorMaterials, wallColors } from '$lib/utils/materials';
   import { colorInputValue, doorFrameColor, DOOR_FRAME_PRESETS } from '$lib/utils/doorStyle';
-  import { getCatalogItem, getFurnitureSize } from '$lib/utils/furnitureCatalog';
+  import { getCatalogItem, getFurnitureSize, isProduct } from '$lib/utils/furnitureCatalog';
+  import { isWorkplace } from '$lib/utils/siteMode';
+  import { layoutLocked } from '$lib/stores/workplaceStage';
+  const workplace = isWorkplace();
   import { MAX_FURNITURE_ELEVATION, furnitureElevation, storedFurnitureElevation } from '$lib/utils/furnitureElevation';
   import { projectSettings, formatLength, formatArea, parseLengthInput } from '$lib/stores/settings';
     import type { Floor, Wall, Door, Window as Win, Room, FurnitureItem, Stair, Column, RoomCategory, TextAnnotation } from '$lib/models/types';
@@ -60,7 +67,8 @@
   let selectedColumn = $derived(floor?.columns?.find(c => c.id === selId) ?? null);
   let selectedTextAnnotation = $derived(floor?.textAnnotations?.find(t => t.id === selId) ?? null);
   let selectedEntourage = $derived(floor?.entourage?.find(en => en.id === selId) ?? null);
-  let hasBgImage = $derived(!!floor?.backgroundImage);
+  // The drawing underneath is part of the layout: locked (and not offered here) in the Products stage.
+  let hasBgImage = $derived(!!floor?.backgroundImage && !$layoutLocked);
   let selectedRoom = $derived(floor && selRoomId
     ? resolveRooms(floor, detectedRooms).find(r => r.id === selRoomId) ?? null
     : null);
@@ -199,6 +207,11 @@
   let appliedNote = $state('');
   let sameKind = $derived(selectedFurniture ? matchingFurniture(selectedFurniture) : []);
   let selectedFurnitureId = $derived(selectedFurniture?.id ?? null);
+  /** The selected desks to turn into workstations: every selected desk-like piece, or just this one. */
+  function deskSelection(id: string): string[] {
+    const chosen = (floor?.furniture ?? []).filter(fi => $selectedElementIds.has(fi.id) && isDeskLike(fi)).map(fi => fi.id);
+    return chosen.includes(id) ? chosen : [id];
+  }
   $effect(() => { void selectedFurnitureId; appliedNote = ''; });
   function applyToMatching() {
     if (!selectedFurniture) return;
@@ -724,6 +737,7 @@
 
   {:else if selectedFurniture}
     {@const shop = $shopProducts[selectedFurniture.catalogId]}
+    {@const finishSku = currentFinish(selectedFurniture, productFinishes(shop))?.sku}
     <h3 class="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
       <span class="w-6 h-6 bg-purple-100 rounded flex items-center justify-center text-xs">
         {getCatalogItem(selectedFurniture.catalogId)?.icon ?? '🪑'}
@@ -738,7 +752,7 @@
     {#if shop}
       <!-- Store product: id and price for quotes -->
       <div class="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-        <div class="font-semibold">{$t('quote.product')} · {shop.code}</div>
+        <div class="font-semibold">{$t('quote.product')} · {finishSku ?? shop.code}</div>
         <div class="text-emerald-800">ID {shop.productId} · {$t('quote.from')} {formatPrice(shop.priceFrom)}{shop.priceTo > shop.priceFrom ? ` – ${formatPrice(shop.priceTo)}` : ''}</div>
         <a href={shop.url} target="_blank" rel="noopener" class="underline">{$t('quote.viewInStore')}</a>
       </div>
@@ -749,6 +763,21 @@
       <p class="mb-3 text-xs text-gray-500">{$t('furnitureProperties.stairsHelp')}</p>
     {/if}
     <div class="space-y-3">
+      {#if workplace && !$layoutLocked && isDeskLike(selectedFurniture)}
+        <!-- Desks (or tables found in a drawing) become B1 workstations built from parts: one per row. -->
+        {@const desks = deskSelection(selectedFurniture.id)}
+        <button type="button" onclick={() => { const made = convertToWorkstations(desks); if (made.length) { selectedElementIds.set(made.length > 1 ? new Set(made) : new Set()); selectedElementId.set(made[0]); } }}
+          class="w-full py-2 text-sm font-medium rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors">
+          {desks.length > 1 ? $t('workstation.makeMany', { count: desks.length }) : $t('workstation.makeOne')}</button>
+        <p class="text-xs text-gray-500">{$t('workstation.makeHelp')}</p>
+      {/if}
+      {#if selectedFurniture.workstation}
+        <!-- A B1 workstation: its build from parts sets its size, price and bill of materials. -->
+        <WorkstationProperties item={selectedFurniture} />
+      {:else if workplace && isProduct(selectedFurniture.catalogId)}
+        <!-- A finished product: its real finishes, not free colours, sizes or materials. -->
+        <ProductFinishes item={selectedFurniture} />
+      {:else}
       <!-- Color -->
       <div>
         <div class="flex items-center gap-1 mb-2">
@@ -846,6 +875,7 @@
       </label>
 
       <p class="text-xs text-gray-500">{$t('furnitureProperties.appearanceHelp')}</p>
+      {/if}
       
       <!-- Rotation -->
       <label class="block">

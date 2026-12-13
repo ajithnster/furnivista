@@ -12,7 +12,8 @@
   import { createDefaultProject } from '$lib/stores/project';
   import { houseTemplates, workplaceTemplatesSubtitle } from '$lib/utils/houseTemplates';
   import { isWorkplace } from '$lib/utils/siteMode';
-  import { convertPlanImage, planImportEndpoint } from '$lib/services/planImageImport';
+  import { planImportEndpoint } from '$lib/services/planImageImport';
+  import { convertPlanFile, PLAN_FILE_ACCEPT } from '$lib/services/planFileImport';
   import { modalDialog, reconcileNativeClose } from '$lib/utils/modalDialog';
 
   const openingLifetime = new AbortController();
@@ -90,19 +91,21 @@
   const planUpload = planImportEndpoint() !== '';
   let planInput: HTMLInputElement;
   let planConverting = $state(false);
+  /** Progress of a DWG / DXF drawing (upload, conversion, reading); empty for a picture. */
+  let cadStep = $state('');
   async function onPlanImage(e: Event) {
     const input = e.target as HTMLInputElement, file = input.files?.[0];
     input.value = '';
     if (!file || planConverting) return;
-    importError = null; planConverting = true;
+    importError = null; planConverting = true; cadStep = '';
     try {
-      const project = await openProject(() => convertPlanImage(file, openingLifetime.signal), 'import', openingLifetime.signal);
+      const project = await openProject(() => convertPlanFile(file, openingLifetime.signal, $t, step => cadStep = step), 'import', openingLifetime.signal);
       if (!project) return;
       markSeen();
       goto(`${base}/editor?id=${encodeURIComponent(project.id)}`);
     } catch (error) {
       importError = error instanceof Error ? error.message : $t('welcome.fileFailed');
-    } finally { planConverting = false; }
+    } finally { planConverting = false; cadStep = ''; }
   }
   function startTour() {
     showTour = true;
@@ -134,7 +137,7 @@
   class="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
   <!-- Inside the dialog: everything outside an open modal is inert. -->
   <input type="file" accept=".json" class="hidden" bind:this={fileInput} onchange={onFileSelected} />
-  <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden" bind:this={planInput} onchange={onPlanImage} />
+  <input type="file" accept={PLAN_FILE_ACCEPT} class="hidden" bind:this={planInput} onchange={onPlanImage} />
 
   {#if importError}<ImportError title={$t('welcome.openFailed')} message={importError} onDismiss={() => importError = null} />{/if}
 
@@ -238,7 +241,7 @@
             <span class="text-2xl">🗺️</span>
             <div>
               <div class="font-semibold text-gray-800">{planConverting ? $t('planImport.reading') : $t('planImport.welcomeTitle')}</div>
-              <div class="text-xs text-gray-400">{planConverting ? $t('planImport.welcomeBusy') : $t('planImport.welcomeDesc')}</div>
+              <div class="text-xs text-gray-400">{planConverting ? cadStep || $t('planImport.welcomeBusy') : $t('planImport.welcomeDesc')}</div>
             </div>
           </button>
         {/if}

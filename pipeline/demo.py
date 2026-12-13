@@ -60,12 +60,12 @@ MEETING_SAMPLE = HERE.parent / "rooms" / "meeting-room" / "sample-plan.jpg"
 MEETING_PHOTO = HERE.parent / "rooms" / "meeting-room" / "photo.json"
 
 
-# Sites built from this page. officein (medharank.com/officein): the office showroom, Meeting room
-# and the plan editor only. showroomin: the home showroom with the Living/Bedroom/Dining room tabs.
+# Sites built from this page. officein (medharank.com/officein): the office showroom, the plan editor
+# only for now (meeting: False hides the Meeting room tab; set it True to bring the tab back). showroomin: the home showroom with the Living/Bedroom/Dining room tabs.
 # Choose with SHOWROOM_SITE (default officein).
 SITES = {
     # Office showroom: real office chairs (Rockworth) instead of the home lounge chairs.
-    "officein": {"rooms": False, "planName": "Workplace plan", "hide": ["emma-chair", "wallace-chair"],
+    "officein": {"rooms": False, "planName": "Workplace plan", "meeting": False, "hide": ["emma-chair", "wallace-chair"],
                  "categories": ["chair", "dining-chair", "dining-table"],      # what the Meeting room offers
                  # Header above the plan editor (Workplace plan tab): brand and product name.
                  "brand": {"name": "Rockworth", "product": "Workspace Planner"}},

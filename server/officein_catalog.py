@@ -1,0 +1,371 @@
+"""Parts and products database for the Workplace plan (medharank.com/officein/api/catalog/).
+
+One SQLite file holds the workstation catalogue: materials, parts (with their prices in double- and
+single-sided clusters, recipes and labour), the sizes each part is laid out at in the designer
+("pieces"), and the finished products saved from the designer. Every change is recorded (what it was,
+what it became) so any edit can be looked up and undone.
+
+    GET    /                 {materials, parts, pieces, products}: the whole catalogue
+    POST   /parts            {parts: [{part, piece}]}: add parts (e.g. a stretched size kept as a part of
+                             its own) with the size they are laid out at. An id already there with the same
+                             content is fine; a different one is refused (409). 200 → the catalogue
+    POST   /products         {name, build, partColors}: save a finished product; the same name (any case)
+                             is replaced. 200 → the product
+    DELETE /products/<id>    take a product out of the catalogue
+    GET    /changes          the latest changes (newest first)
+
+The database starts from SEED_FILE (the cost sheet, exported by tools/workstation-bom/export-seed.ts).
+Standard library only. Writes are checked and limited per visitor; no client addresses are stored.
+
+Environment:
+    PORT             default 8098 (bind 127.0.0.1; nginx proxies /officein/api/catalog/ here)
+    CATALOG_DB       default /var/lib/officein-catalog/catalog.db
+    SEED_FILE        default officein_catalog_seed.json next to this file
+    WRITES_PER_IP_HOUR  default 120
+"""
+import contextlib
+import json
+import math
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("PORT", "8098"))
+DB_PATH = os.environ.get("CATALOG_DB", "/var/lib/officein-catalog/catalog.db")
+SEED_FILE = os.environ.get("SEED_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "officein_catalog_seed.json"))
+WRITES_PER_IP_HOUR = int(os.environ.get("WRITES_PER_IP_HOUR", "120"))
+MAX_BODY = 512 * 1024
+
+PART_KINDS = {"top", "endPanel", "b1Leg", "midLeg", "glass", "fabric", "modesty", "wireTray", "pedestal", "flipbox", "namePlate"}
+MAKE = {"made", "bought", "uncosted"}
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS materials (id TEXT PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL, rate REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS parts (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, size TEXT, make TEXT NOT NULL,
+  recipe TEXT, labour REAL, other REAL, price_double REAL, price_single REAL,
+  based_on TEXT, source TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS pieces (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, part TEXT NOT NULL, kind TEXT NOT NULL, w REAL NOT NULL, d REAL NOT NULL, h REAL NOT NULL,
+  UNIQUE (part, kind, w, d, h));
+CREATE TABLE IF NOT EXISTS products (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, build TEXT NOT NULL, part_colors TEXT NOT NULL,
+  created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
+  before TEXT, after TEXT);
+"""
+
+_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def connect():
+    """A connection for one request: committed if all went well, rolled back if not, then closed."""
+    db = sqlite3.connect(DB_PATH, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+        yield db
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def init():
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    with _lock, connect() as db:
+        db.executescript(SCHEMA)
+        if db.execute("SELECT COUNT(*) FROM parts").fetchone()[0] == 0 and os.path.exists(SEED_FILE):
+            with open(SEED_FILE, encoding="utf-8") as f:
+                seed = json.load(f)
+            for m in seed["materials"]:
+                db.execute("INSERT OR REPLACE INTO materials VALUES (?,?,?,?)", (m["id"], m["name"], m["unit"], m["rate"]))
+            for p in seed["parts"]:
+                insert_part(db, check_part(p, known_materials(db)), "sheet")
+            for piece in seed["pieces"]:
+                db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES (?,?,?,?,?)",
+                           (piece["part"], piece["kind"], piece["w"], piece["d"], piece["h"]))
+            record(db, "seed", "catalog", os.path.basename(SEED_FILE), None, {"parts": len(seed["parts"]), "pieces": len(seed["pieces"])})
+
+
+def known_materials(db):
+    return {r[0] for r in db.execute("SELECT id FROM materials")}
+
+
+def record(db, action, entity, entity_id, before, after):
+    db.execute("INSERT INTO changes (at, action, entity, entity_id, before, after) VALUES (?,?,?,?,?,?)",
+               (time.time(), action, entity, entity_id,
+                None if before is None else json.dumps(before), None if after is None else json.dumps(after)))
+
+
+# ---- Checking what is sent ----
+
+def number(v, lo, hi, what):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
+        raise ValueError(f"{what} must be a number from {lo} to {hi}.")
+    return float(v)
+
+
+def text(v, what, most=120, optional=False):
+    if v is None and optional:
+        return None
+    if not isinstance(v, str) or not v.strip() or len(v) > most:
+        raise ValueError(f"{what} must be text of at most {most} characters.")
+    return v.strip()
+
+
+def check_part(p, materials):
+    if not isinstance(p, dict):
+        raise ValueError("A part must be an object.")
+    pid = p.get("id")
+    if not isinstance(pid, str) or not ID.match(pid):
+        raise ValueError("A part id is letters, digits, '.', '_' or '-' (at most 80).")
+    make = p.get("kind")
+    if make not in MAKE:
+        raise ValueError(f"{pid}: kind must be made, bought or uncosted.")
+    recipe = p.get("recipe")
+    if recipe is not None:
+        if not isinstance(recipe, list) or len(recipe) > 40:
+            raise ValueError(f"{pid}: recipe must be a list.")
+        clean = []
+        for line in recipe:
+            if not isinstance(line, dict) or line.get("material") not in materials:
+                raise ValueError(f"{pid}: recipe names an unknown material.")
+            item = {"material": line["material"], "qty": number(line.get("qty"), 0, 100000, f"{pid}: recipe qty")}
+            if line.get("rate") is not None:
+                item["rate"] = number(line["rate"], 0, 1e7, f"{pid}: recipe rate")
+            clean.append(item)
+        recipe = clean
+    out = {"id": pid, "name": text(p.get("name"), f"{pid}: name"), "size": text(p.get("size"), f"{pid}: size", 60, True),
+           "kind": make, "recipe": recipe}
+    for key in ("labour", "other"):
+        out[key] = None if p.get(key) is None else number(p[key], 0, 1e7, f"{pid}: {key}")
+    for key in ("priceDouble", "priceSingle"):
+        out[key] = None if p.get(key) is None else number(p[key], 0, 1e8, f"{pid}: {key}")
+    out["basedOn"] = None if p.get("basedOn") is None else text(p["basedOn"], f"{pid}: basedOn", 80)
+    return out
+
+
+def check_piece(piece, part_id):
+    if not isinstance(piece, dict) or piece.get("kind") not in PART_KINDS or piece.get("part") != part_id:
+        raise ValueError(f"{part_id}: its size must name the part and a part kind.")
+    return {"part": part_id, "kind": piece["kind"], **{k: number(piece.get(k), 0.1, 2000, f"{part_id}: {k}") for k in ("w", "d", "h")}}
+
+
+def insert_part(db, p, source):
+    now = time.time()
+    db.execute("INSERT INTO parts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (p["id"], p["name"], p["size"], p["kind"], None if p["recipe"] is None else json.dumps(p["recipe"]),
+                p["labour"], p["other"], p["priceDouble"], p["priceSingle"], p["basedOn"], source, now, now))
+
+
+def part_row(r):
+    out = {"id": r["id"], "name": r["name"], "kind": r["make"], "priceDouble": r["price_double"], "priceSingle": r["price_single"]}
+    if r["size"] is not None:
+        out["size"] = r["size"]
+    if r["recipe"] is not None:
+        out["recipe"] = json.loads(r["recipe"])
+    for key, col in (("labour", "labour"), ("other", "other"), ("basedOn", "based_on")):
+        if r[col] is not None:
+            out[key] = r[col]
+    out["source"] = r["source"]
+    return out
+
+
+def product_row(r):
+    return {"id": r["id"], "build": {**json.loads(r["build"]), "name": r["name"]}, "partColors": json.loads(r["part_colors"]),
+            "updatedAt": r["updated_at"]}
+
+
+def catalog(db):
+    return {
+        "materials": [dict(r) for r in db.execute("SELECT id, name, unit, rate FROM materials ORDER BY id")],
+        "parts": [part_row(r) for r in db.execute("SELECT * FROM parts ORDER BY created_at, rowid")],
+        "pieces": [{"part": r["part"], "kind": r["kind"], "w": r["w"], "d": r["d"], "h": r["h"]}
+                   for r in db.execute("SELECT * FROM pieces ORDER BY id")],
+        "products": [product_row(r) for r in db.execute("SELECT * FROM products ORDER BY created_at, rowid")],
+    }
+
+
+def add_parts(body):
+    items = body.get("parts") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not 0 < len(items) <= 50:
+        raise ValueError("Send 1 to 50 parts.")
+    with _lock, connect() as db:
+        materials = known_materials(db)
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("Each entry is {part, piece}.")
+            p = check_part(item.get("part"), materials)
+            piece = check_piece(item.get("piece"), p["id"]) if item.get("piece") is not None else None
+            old = db.execute("SELECT * FROM parts WHERE id = ?", (p["id"],)).fetchone()
+            if old:
+                was = part_row(old)
+                same = all(was.get(k) == p.get(k) for k in ("name", "size", "kind", "priceDouble", "priceSingle"))
+                if not same:
+                    raise Conflict(f"A different part {p['id']} is already in the catalogue.")
+            else:
+                insert_part(db, p, "designer")
+                record(db, "add", "part", p["id"], None, p)
+            if piece:
+                cur = db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES (?,?,?,?,?)",
+                                 (piece["part"], piece["kind"], piece["w"], piece["d"], piece["h"]))
+                if cur.rowcount:
+                    record(db, "add", "piece", p["id"], None, piece)
+        return catalog(db)
+
+
+def check_build(build):
+    if not isinstance(build, dict) or build.get("sides") not in ("double", "single") or not isinstance(build.get("seats"), int):
+        raise ValueError("The product's build is not a workstation build.")
+    parts = build.get("parts")
+    if parts is not None and (not isinstance(parts, list) or len(parts) > 400):
+        raise ValueError("A build has at most 400 parts.")
+    if len(json.dumps(build)) > 200 * 1024:
+        raise ValueError("The build is too large.")
+    return {k: v for k, v in build.items() if k != "name"}
+
+
+def save_product(body):
+    if not isinstance(body, dict):
+        raise ValueError("Send {name, build, partColors}.")
+    name = text(body.get("name"), "The product's name", 80)
+    build = check_build(body.get("build"))
+    colors = body.get("partColors") or {}
+    if not isinstance(colors, dict) or len(colors) > 20 or not all(isinstance(k, str) and isinstance(v, str) and len(v) <= 20 for k, v in colors.items()):
+        raise ValueError("Part colours must be names and colours.")
+    now = time.time()
+    with _lock, connect() as db:
+        old = db.execute("SELECT * FROM products WHERE name_key = ?", (name.lower(),)).fetchone()
+        if old:
+            db.execute("UPDATE products SET name = ?, build = ?, part_colors = ?, updated_at = ? WHERE id = ?",
+                       (name, json.dumps(build), json.dumps(colors), now, old["id"]))
+            pid, before = old["id"], product_row(old)
+        else:
+            pid, before = f"wsp-{secrets.token_hex(6)}", None
+            db.execute("INSERT INTO products VALUES (?,?,?,?,?,?,?)", (pid, name, name.lower(), json.dumps(build), json.dumps(colors), now, now))
+        row = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+        record(db, "update" if old else "add", "product", pid, before, product_row(row))
+        return product_row(row)
+
+
+def delete_product(pid):
+    with _lock, connect() as db:
+        old = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+        if not old:
+            raise NotFound("No such product.")
+        db.execute("DELETE FROM products WHERE id = ?", (pid,))
+        record(db, "delete", "product", pid, product_row(old), None)
+
+
+def changes(limit=200):
+    with connect() as db:
+        return [{"at": r["at"], "action": r["action"], "entity": r["entity"], "id": r["entity_id"],
+                 "before": None if r["before"] is None else json.loads(r["before"]),
+                 "after": None if r["after"] is None else json.loads(r["after"])}
+                for r in db.execute("SELECT * FROM changes ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+class Conflict(Exception):
+    pass
+
+
+class NotFound(Exception):
+    pass
+
+
+_writes = {}
+_writes_lock = threading.Lock()
+
+
+def write_slot(ip):
+    now = time.time()
+    with _writes_lock:
+        recent = [t for t in _writes.get(ip, []) if now - t < 3600]
+        if len(recent) >= WRITES_PER_IP_HOUR:
+            _writes[ip] = recent
+            return False
+        recent.append(now)
+        _writes[ip] = recent
+        return True
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def error(self, code, message):
+        self.send(code, {"error": message})
+
+    def do_GET(self):
+        path = self.path.partition("?")[0].rstrip("/")
+        if path == "":
+            with connect() as db:
+                return self.send(200, catalog(db))
+        if path == "/changes":
+            return self.send(200, changes())
+        return self.error(404, "not found")
+
+    def write(self, fn):
+        ip = self.headers.get("X-Real-IP") or self.client_address[0]
+        if not write_slot(ip):
+            return self.error(429, "Too many changes from here; please try again later.")
+        try:
+            return fn()
+        except Conflict as e:
+            return self.error(409, str(e))
+        except NotFound as e:
+            return self.error(404, str(e))
+        except ValueError as e:
+            return self.error(400, str(e))
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= MAX_BODY:
+            raise ValueError("Send a JSON body of at most 512 KB.")
+        try:
+            return json.loads(self.rfile.read(n))
+        except ValueError:
+            raise ValueError("The body is not JSON.") from None
+
+    def do_POST(self):
+        path = self.path.partition("?")[0].rstrip("/")
+        if path == "/parts":
+            return self.write(lambda: self.send(200, add_parts(self.body())))
+        if path == "/products":
+            return self.write(lambda: self.send(200, save_product(self.body())))
+        return self.error(404, "not found")
+
+    def do_DELETE(self):
+        path = self.path.partition("?")[0].rstrip("/")
+        m = re.match(r"^/products/([A-Za-z0-9-]{1,40})$", path)
+        if not m:
+            return self.error(404, "not found")
+        return self.write(lambda: (delete_product(m.group(1)), self.send(200, {"deleted": m.group(1)}))[1])
+
+    def log_message(self, fmt, *args):  # no per-request access log (no client addresses in the journal)
+        pass
+
+    def log_error(self, fmt, *args):
+        import sys
+        print("officein-catalog: " + (fmt % args), file=sys.stderr, flush=True)
+
+
+if __name__ == "__main__":
+    init()
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
