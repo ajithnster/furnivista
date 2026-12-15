@@ -1751,6 +1751,8 @@ export const pt = {
   "cadLayout.downloading": "Recebendo o desenho: {mb} MB…",
   "cadLayout.reading": "Lendo o desenho…",
   "cadLayout.help": "Uma planta de escritório do AutoCAD abre como novo projeto: paredes, portas e janelas são lidas dela, mesas e cadeiras viram marcações para preencher com nossos móveis, e o desenho fica por baixo para conferir.",
+  "cadLayout.helpWorkplace": "Uma planta de escritório do AutoCAD abre como novo projeto: paredes, portas e janelas são lidas dela, e o desenho fica por baixo. Os móveis do desenho não são colocados: o projeto tem só as estações e cadeiras que você colocar.",
+  "cadLayout.foundWorkplace": "{tables} mesas e {chairs} cadeiras no desenho: ficam no desenho por baixo, não são colocadas",
   "cadLayout.size": "Tamanho: {w} × {d} m",
   "cadLayout.units": "Desenhado em",
   "cadLayout.guessed": "(estimado: confira o tamanho)",

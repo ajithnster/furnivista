@@ -1751,6 +1751,8 @@ export const en = {
   "cadLayout.downloading": "Receiving the drawing: {mb} MB…",
   "cadLayout.reading": "Reading the drawing…",
   "cadLayout.help": "An office floor plan from AutoCAD opens as a new plan: walls, doors and windows are read from it, desks and chairs become spots to fill with our furniture, and the drawing lies underneath to check against.",
+  "cadLayout.helpWorkplace": "An office floor plan from AutoCAD opens as a new plan: walls, doors and windows are read from it, and the drawing lies underneath. Its furniture is not placed: the plan holds only the workstations and chairs you put on it.",
+  "cadLayout.foundWorkplace": "{tables} desks / tables and {chairs} chairs in the drawing: they stay in the drawing underneath, not placed",
   "cadLayout.size": "Size: {w} × {d} m",
   "cadLayout.units": "Drawn in",
   "cadLayout.guessed": "(guessed: check the size)",

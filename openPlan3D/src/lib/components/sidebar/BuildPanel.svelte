@@ -798,7 +798,7 @@
             <button type="button" class="w-full rounded-lg border border-gray-800 px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60"
               disabled={cadBusy !== null} onclick={() => layoutInput?.click()}>
               {cadBusy === 'reading' ? cadStep || $t('cadLayout.reading') : $t('cadLayout.import')}</button>
-            <p class="text-xs leading-relaxed text-gray-500">{$t('cadLayout.help')}</p>
+            <p class="text-xs leading-relaxed text-gray-500">{$t(workplace ? 'cadLayout.helpWorkplace' : 'cadLayout.help')}</p>
             {#if cadPlan && cadSize}
               <div class="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700 space-y-2">
                 <div class="font-semibold text-gray-900 break-all">{cadPlan.name}</div>
@@ -809,7 +809,7 @@
                   </select>
                   {#if cadPlan.layout.unit.guessed}<span class="text-gray-400">{$t('cadLayout.guessed')}</span>{/if}
                 </label>
-                <div>{$t('cadLayout.found', { tables: cadSize.tables, chairs: cadSize.chairs })}</div>
+                <div>{$t(workplace ? 'cadLayout.foundWorkplace' : 'cadLayout.found', { tables: cadSize.tables, chairs: cadSize.chairs })}</div>
                 <div class="flex gap-2 pt-1">
                   <button type="button" class="flex-1 rounded-lg bg-gray-900 px-3 py-1.5 font-semibold text-white disabled:opacity-60" disabled={cadBusy !== null} onclick={openCadLayout}>
                     {cadBusy === 'opening' ? $t('cadLayout.opening') : $t('cadLayout.open')}</button>

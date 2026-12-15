@@ -5,6 +5,7 @@
  * images, told the exact scale), which returns walls, doors, windows and room names. Chairs and
  * desks / tables / workstations (blocks named or layered so) become chair and table spots at their
  * places, to fill with catalogue furniture; the whole drawing lies underneath as a locked background. */
+import { isWorkplace } from '$lib/utils/siteMode';
 import * as THREE from 'three';
 import { parseDxf, ocs, arcPoints, polyPoints, UNIT_M, ANNOTATION } from './cadFurniture';
 import { planImportEndpoint, nameImportedRooms, type PlanJson } from './planImageImport';
@@ -790,7 +791,11 @@ const blob = (canvas: HTMLCanvasElement) => new Promise<Blob>((ok, fail) => canv
 
 /** The layout as a new project: walls, doors, windows and rooms read from the drawing; chairs and tables
  *  as spots; the drawing as a locked background. `unitCm` overrides the drawing's unit. */
-export async function layoutToProject(layout: CadLayout, name: string, unitCm = layout.unit.cm, signal?: AbortSignal): Promise<PlanJson> {
+/** `furniture`: also bring the drawing's furniture (table and chair spots, other pieces as drawn). The
+ *  Workplace plan leaves it out: its plan holds only what is placed on it (saved workstations, imported
+ *  furniture, chairs), with the drawing underneath to show where the desks were. */
+export async function layoutToProject(layout: CadLayout, name: string, unitCm = layout.unit.cm, signal?: AbortSignal,
+  furniture = !isWorkplace()): Promise<PlanJson> {
   const frame = layoutFrame(layout, unitCm);
   const image = await blob(draw(layout, frame, unitCm, false));
   let data: { project: PlanJson; labels?: Any[]; originPx?: [number, number] } | null = null, wallsMissing = false;
@@ -830,7 +835,7 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
     return { id: `cad-drawn-${i + 1}`, catalogId: DRAWN_FURNITURE, position: at, rotation: 0, width: w, depth: d,
       height: Math.max(w, d) <= 65 ? 45 : 72, scale: { x: 1, y: 1, z: 1 }, outline: ring };
   }).filter((f): f is FurnitureItem => !!f);
-  floor.furniture = [...spots, ...drawn];
+  floor.furniture = furniture ? [...spots, ...drawn] : [];
   addDrawingWalls(floor, layout, toPlan, unitCm);
 
   const full = draw(layout, frame, unitCm, true);
@@ -846,7 +851,8 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
   project.description = (wallsMissing
     ? 'Imported from an AutoCAD drawing. No closed rooms were found, so the drawing is underneath to trace the walls over.'
     : 'Imported from an AutoCAD drawing; the drawing is underneath. Check walls, doors and windows against it.')
-    + (chairs + tables ? ` ${tables} table and ${chairs} chair spots: drop a table or chair on any spot to fill them all.` : '');
+    + (!furniture ? ' Place your workstations and chairs over it.'
+      : chairs + tables ? ` ${tables} table and ${chairs} chair spots: drop a table or chair on a spot, then All to fill them all.` : '');
   return project;
 }
 
