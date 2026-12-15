@@ -229,6 +229,8 @@ def add_parts(body):
 def check_build(build):
     if not isinstance(build, dict) or build.get("sides") not in ("double", "single") or not isinstance(build.get("seats"), int):
         raise ValueError("The product's build is not a workstation build.")
+    if build.get("privacy") not in ("glass", "fabric") or any(not isinstance(build.get(k), bool) for k in ("pedestal", "wireTray", "flipbox", "namePlate")):
+        raise ValueError("The product's build needs privacy and its pedestal, wireTray, flipbox and namePlate options.")
     parts = build.get("parts")
     if parts is not None and (not isinstance(parts, list) or len(parts) > 400):
         raise ValueError("A build has at most 400 parts.")

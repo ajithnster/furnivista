@@ -154,8 +154,12 @@ export function readProject(value: unknown): Project {
           });
           if (!Number.isInteger(ws.seats) || ws.seats !== ws.parts.filter((p: any) => p.kind === 'top').length) fail(`${at}.seats`, 'must count the tops');
         } else if (!seats.includes(ws.seats)) fail(`${at}.seats`, `must be one of ${seats.join(', ')}`);
-        for (const key of ['pedestal', 'wireTray', 'flipbox', 'namePlate']) if (typeof ws[key] !== 'boolean') fail(`${at}.${key}`, 'must be true or false');
-        if (ws.assembly !== undefined) {
+        // A flag left out (an older or hand-made product) follows from its parts, or is on for a standard build.
+        const list = Array.isArray(ws.parts) ? ws.parts : Array.isArray(ws.assembly) ? ws.assembly : null;
+        for (const key of ['pedestal', 'wireTray', 'flipbox', 'namePlate']) {
+          if (ws[key] === undefined) ws[key] = list ? list.some((p: any) => p?.kind === key) : true;
+          if (typeof ws[key] !== 'boolean') fail(`${at}.${key}`, 'must be true or false');
+        }        if (ws.assembly !== undefined) {
           if (!Array.isArray(ws.assembly)) fail(`${at}.assembly`, 'must be a list');
           ws.assembly.forEach((part: any, i: number) => {
             record(part, `${at}.assembly.${i}`);
