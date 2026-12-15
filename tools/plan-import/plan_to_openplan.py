@@ -124,8 +124,19 @@ def ask_gemini_rest(clean_path, marked_path, model='gemini-2.5-flash'):
         headers={'Content-Type': 'application/json', 'x-goog-api-key': os.environ['GEMINI_API_KEY']})
     with urllib.request.urlopen(req, timeout=90) as r:
         resp = json.load(r)
-    text = ''.join(p.get('text', '') for c in resp.get('candidates', []) for p in c.get('content', {}).get('parts', []))
-    return json.loads(text)
+    # The answer's own parts only (not its thoughts), from the first candidate.
+    parts = (resp.get('candidates') or [{}])[0].get('content', {}).get('parts', [])
+    return first_json(''.join(p.get('text', '') for p in parts if not p.get('thought')))
+
+
+def first_json(text):
+    """The first JSON value in a model's answer. The JSON mode sometimes repeats the answer or adds
+    text after it ("Extra data"), or wraps it in a ``` fence: take the first complete value."""
+    starts = [i for i in (text.find('{'), text.find('[')) if i >= 0]
+    if not starts:
+        raise ValueError(f'No JSON in the answer: {text[:200]!r}')
+    value, _ = json.JSONDecoder().raw_decode(text[min(starts):])
+    return value
 
 
 def ask_gemini(clean_path, marked_path):
@@ -136,7 +147,7 @@ def ask_gemini(clean_path, marked_path):
         model='gemini-2.5-flash',
         contents=[PROMPT, Image.open(clean_path).convert('RGB'), Image.open(marked_path)],
         config=types.GenerateContentConfig(response_mime_type='application/json', temperature=0))
-    return json.loads(resp.text)
+    return first_json(resp.text)
 
 
 def convert(path, out_json, debug_dir=None, ask=None, px_per_cm=None):
