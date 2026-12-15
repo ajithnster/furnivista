@@ -73,7 +73,7 @@
 
     {#if !$layoutLocked}
       <WorkstationSave {build} partColors={item.partColors}
-        onsaved={(name) => setWorkstationBuild(selected, { ...build, name })} />
+        onsaved={(p) => setWorkstationBuild(selected, { ...build, name: p.build.name })} />
     {/if}
 
     <button type="button" class="w-full rounded-md border border-gray-200 py-1.5 text-sm hover:bg-gray-50"

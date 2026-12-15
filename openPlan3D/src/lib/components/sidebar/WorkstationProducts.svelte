@@ -6,6 +6,10 @@
   import { SINGLE_PLACEMENT, WORKSTATION_ID, clusterCosting, formatRupees, workstationColors, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
   import { removeWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
+  import WorkstationDesigner from './WorkstationDesigner.svelte';
+
+  /** A product open in the designer to edit it. */
+  let editing = $state<WorkstationProduct | null>(null);
 
   let chosen = $state<string | null>(null);
   let placing = $derived($placingFurnitureId === WORKSTATION_ID && chosen !== null);
@@ -53,6 +57,9 @@
             <span class="wsp-spec">{workstationSpec(product.build)}</span>
             <span class="wsp-price">{formatRupees(clusterCosting(product.build).price)}</span>
           </button>
+          <button type="button" class="wsp-edit" title={$t('workstation.editProductNamed', { name: product.build.name })}
+            aria-label={$t('workstation.editProductNamed', { name: product.build.name })}
+            onclick={() => { if (chosen === product.id) stop(); editing = product; }}>✎</button>
           <button type="button" class="wsp-remove" title={$t('workstation.removeProduct', { name: product.build.name })}
             aria-label={$t('workstation.removeProduct', { name: product.build.name })}
             onclick={() => { if (chosen === product.id) stop(); removeWorkstationProduct(product.id); }}>×</button>
@@ -83,6 +90,8 @@
   {/if}
 </section>
 
+{#if editing}<WorkstationDesigner editProduct={editing} onclose={() => editing = null} />{/if}
+
 <style>
   .wsp { display: flex; flex-direction: column; gap: 0.625rem; }
   .wsp-title { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--rw-charcoal, #252925); }
@@ -97,6 +106,8 @@
   .wsp-price { font-size: 0.8125rem; font-weight: 500; }
   .wsp-remove { position: absolute; top: 0.25rem; right: 0.375rem; width: 1.5rem; height: 1.5rem; border-radius: 999px; color: var(--rw-muted, #6e6a60); font-size: 1rem; line-height: 1; }
   .wsp-remove:hover { background: #fee2e2; color: #b91c1c; }
+  .wsp-edit { position: absolute; top: 0.25rem; right: 2rem; width: 1.5rem; height: 1.5rem; border-radius: 999px; color: var(--rw-muted, #6e6a60); font-size: 0.8125rem; line-height: 1; }
+  .wsp-edit:hover { background: var(--rw-olive-soft, #eef0e4); color: var(--rw-charcoal, #252925); }
   .wsp-place { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-radius: 12px; background: var(--rw-olive-soft, #eef0e4); }
   .wsp-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 10px; background: #fff; }
   .wsp-seg button { height: 2rem; border-radius: 8px; font-size: 0.8125rem; font-weight: 500; color: var(--rw-muted, #6e6a60); }

@@ -53,6 +53,6 @@ export async function addParts(list: StretchedPart[]): Promise<void> {
   take(await request('/parts', { method: 'POST', body: JSON.stringify({ parts: list.map(s => ({ part: s.part, piece: s.piece })) }) }));
 }
 
-export const saveProductRemote = (p: { name: string; build: WorkstationBuild; partColors: Record<string, string> }): Promise<StoredProduct> =>
+export const saveProductRemote = (p: { id?: string; name: string; build: WorkstationBuild; partColors: Record<string, string> }): Promise<StoredProduct> =>
   request('/products', { method: 'POST', body: JSON.stringify(p) });
 export const deleteProductRemote = (id: string): Promise<unknown> => request(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' });

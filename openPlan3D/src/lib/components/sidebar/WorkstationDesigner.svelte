@@ -3,8 +3,9 @@
    *  layout. Two ways to build it: the sheet's standard build with options, or laid out part by part (a
    *  placeholder outline, every part on the left to drag in, then move, stretch and turn them). The
    *  workstation is shown on the right in 3D (orbit with the mouse) or as a plan. It edits the builder's
-   *  design (workstationDraft and its colours). */
-  import { onDestroy } from 'svelte';
+   *  design (workstationDraft and its colours). A saved finished product can be opened here to edit it
+   *  (editingProduct): saving then updates that product. */
+  import { onDestroy, untrack } from 'svelte';
   import { t } from '$lib/i18n';
   import { modalDialog } from '$lib/utils/modalDialog';
   import { placingFurnitureId, selectedTool, workstationBlock, workstationDraft, workstationDraftColors, workstationToPlace } from '$lib/stores/project';
@@ -14,6 +15,8 @@
   import { assemblyToFree, partsBounds, withParts } from '$lib/workstation/workstationGeometry';
   import { duplicateOf, nextId, placePiece, resizePart, snapMove, snapTargets, turnPart, type Frame } from '$lib/workstation/workstationLayout';
   import { catalogEndpoint, catalogVersion } from '$lib/workstation/workstationCatalog';
+  import { clusterCosting } from '$lib/workstation/workstationItem';
+  import { editingProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import WorkstationBuilder from './WorkstationBuilder.svelte';
   import WorkstationColors from './WorkstationColors.svelte';
   import WorkstationSave from './WorkstationSave.svelte';
@@ -22,14 +25,24 @@
 
   /** standalone: opened on its own page, without a plan (nothing to place it on; saved products are
    *  placed from a plan's Products stage). */
-  let { onclose, standalone = false }: { onclose: () => void; standalone?: boolean } = $props();
+  let { onclose, standalone = false, editProduct: opened }: { onclose: () => void; standalone?: boolean; /** a product to open for editing */ editProduct?: WorkstationProduct } = $props();
+
+  // Opened with a product to edit: it replaces the design before anything is shown.
+  const first = untrack(() => opened);
+  if (first) {
+    workstationDraft.set({ ...first.build, name: undefined } as WorkstationConfig);
+    workstationDraftColors.set({ ...first.partColors });
+    editingProduct.set({ id: first.id, name: first.build.name });
+  }
 
   /** Options: the sheet's standard build with its options. Parts: laid out part by part. */
   const startInParts = !!($workstationDraft.parts || $workstationDraft.assembly);
   let mode = $state<'options' | 'parts'>(startInParts ? 'parts' : 'options');
   let view = $state<'3d' | 'plan'>(startInParts ? 'plan' : '3d');
 
-  const setDraft = (b: WorkstationConfig) => workstationDraft.set({ ...b, name: undefined });
+  /** Changed since it was opened or saved (opening another product asks first). */
+  let dirty = false;
+  const setDraft = (b: WorkstationConfig) => { dirty = true; workstationDraft.set({ ...b, name: undefined }); };
 
   // ---- The layout (parts mode) ----
   /** The parts as laid out (the draft holds them centred); the placeholder; the chosen part. */
@@ -55,6 +68,29 @@
     loadLayout(list);
     if (!$workstationDraft.parts) setDraft(withParts($workstationDraft, list));
   }
+  dirty = false;
+
+  /** Open a saved product to edit it: its design and colours replace the current design. */
+  function openProduct(product: WorkstationProduct) {
+    if ($editingProduct?.id === product.id && !dirty) return;
+    if (dirty && !confirm($t('workstation.editReplaceConfirm', { name: product.build.name }))) return;
+    const build = { ...product.build, name: undefined } as WorkstationConfig;
+    workstationDraftColors.set({ ...product.partColors });
+    review = null; importError = ''; importNote = ''; undoStack = []; redoStack = [];
+    if (build.parts || build.assembly) {
+      const list = build.parts ?? assemblyToFree(build);
+      mode = 'parts'; view = 'plan'; loadLayout(list);
+      workstationDraft.set(build.parts ? build : { ...withParts(build, list), name: undefined });
+    } else {
+      mode = 'options'; view = '3d'; selected = null;
+      workstationDraft.set(build);
+    }
+    editingProduct.set({ id: product.id, name: product.build.name });
+    dirty = false;
+  }
+  /** Keep the design but stop editing the product: saving then makes a new one. */
+  function stopEditing() { editingProduct.set(null); }
+  let editingNow = $derived($editingProduct && $workstationProducts.some(p => p.id === $editingProduct!.id) ? $editingProduct : null);
 
   const snapshot = (): Snapshot => ({ parts: $state.snapshot(parts) as FreePart[], frame: { ...frame } });
   /** Before a change: remember the layout for undo. */
@@ -304,6 +340,30 @@
         <h2 id="wd-title" class="wd-title">{$t('workstation.designer')}</h2>
         <button type="button" class="wd-close" onclick={onclose} aria-label={$t(standalone ? 'workstation.backToProjects' : 'workstation.closeDesigner')} title={$t(standalone ? 'workstation.backToProjects' : 'workstation.closeDesigner')}>×</button>
       </div>
+      {#if editingNow}
+        <div class="wd-editing" role="status">
+          <span>{$t('workstation.editingProduct', { name: editingNow.name })}</span>
+          <button type="button" class="wd-link" onclick={stopEditing}>{$t('workstation.stopEditing')}</button>
+        </div>
+      {/if}
+      {#if $workstationProducts.length}
+        <details class="wd-saved">
+          <summary>{$t('workstation.savedProducts', { count: $workstationProducts.length })}</summary>
+          <ul>
+            {#each $workstationProducts as product (product.id)}
+              <li class:wd-saved-on={editingNow?.id === product.id}>
+                <span class="wd-saved-text">
+                  <span class="wd-saved-name">{product.build.name}</span>
+                  <span class="wd-saved-spec">{workstationSpec(product.build)} · {formatRupees(clusterCosting(product.build).price)}</span>
+                </span>
+                <button type="button" class="wd-small" disabled={editingNow?.id === product.id}
+                  aria-label={$t('workstation.editProductNamed', { name: product.build.name })}
+                  onclick={() => openProduct(product)}>{editingNow?.id === product.id ? $t('workstation.editingShort') : $t('workstation.editProduct')}</button>
+              </li>
+            {/each}
+          </ul>
+        </details>
+      {/if}
       <div class="wd-modes" role="tablist" aria-label={$t('workstation.designMode')}>
         <button type="button" role="tab" aria-selected={mode === 'options'} class:wd-on={mode === 'options'} onclick={toOptions}>{$t('workstation.modeOptions')}</button>
         <button type="button" role="tab" aria-selected={mode === 'parts'} class:wd-on={mode === 'parts'} onclick={toParts}>{$t('workstation.modeParts')}</button>
@@ -378,9 +438,9 @@
       {/if}
       <WorkstationBuilder build={$workstationDraft} onchange={(b) => setDraft(changeBuild($workstationDraft, b))} />
       <WorkstationColors build={$workstationDraft} partColors={$workstationDraftColors}
-        onpick={(part, color) => workstationDraftColors.update(c => ({ ...c, [part]: color }))} />
+        onpick={(part, color) => { dirty = true; workstationDraftColors.update(c => ({ ...c, [part]: color })); }} />
       <WorkstationSave noPlan={standalone} build={$workstationDraft} partColors={$workstationDraftColors}
-        onsaved={(name) => workstationDraft.update(b => ({ ...b, name }))} />
+        onsaved={() => { dirty = false; }} />
       {#if standalone}
         <p class="wd-help">{$t('workstation.standaloneHelp')}</p>
       {:else}
@@ -466,6 +526,16 @@
   .wd-small { height: 2rem; padding: 0 0.625rem; border-radius: 8px; border: 1px solid var(--rw-line, #e2dccf); background: var(--rw-surface, #fbf9f5); font-size: 0.75rem; font-weight: 500; }
   .wd-small:hover:not(:disabled) { border-color: var(--rw-charcoal, #252925); }
   .wd-small:disabled { opacity: 0.45; }
+  .wd-editing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding: 0.5rem 0.625rem; border-radius: 10px; background: var(--rw-olive-soft, #eef0e4); font-size: 0.8125rem; font-weight: 500; }
+  .wd-link { font-size: 0.75rem; font-weight: 500; text-decoration: underline; color: var(--rw-muted, #6e6a60); }
+  .wd-saved { border: 1px solid var(--rw-line, #e2dccf); border-radius: 10px; background: var(--rw-surface, #fbf9f5); }
+  .wd-saved summary { padding: 0.5rem 0.625rem; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+  .wd-saved ul { display: flex; flex-direction: column; max-height: 16rem; overflow-y: auto; padding: 0 0.375rem 0.375rem; }
+  .wd-saved li { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.25rem; border-top: 1px solid var(--rw-line, #e2dccf); }
+  .wd-saved-on { background: var(--rw-olive-soft, #eef0e4); border-radius: 8px; }
+  .wd-saved-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .wd-saved-name { font-size: 0.8125rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wd-saved-spec { font-size: 0.7rem; color: var(--rw-muted, #6e6a60); }
   .wd-error { font-size: 0.75rem; color: #b91c1c; }
   .wd-note { font-size: 0.75rem; color: #166534; }
   .wd-primary { background: var(--rw-olive, #657c3e); border-color: var(--rw-olive, #657c3e); color: #fff; }

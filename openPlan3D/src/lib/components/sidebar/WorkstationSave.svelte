@@ -1,21 +1,33 @@
 <script lang="ts">
   /** Save a workstation design as a finished product: named, it is offered in the Products stage like the
    *  chairs, with its colours. A design with parts stretched to sizes the parts database does not have
-   *  first lists them, priced in proportion to their standard size (editable), to add as parts of their own. */
+   *  first lists them, priced in proportion to their standard size (editable), to add as parts of their own.
+   *  Editing a saved product (editingProduct): saving updates that product, renamed if the name was changed;
+   *  "Save as a new product" keeps it and saves the design under another name. */
   import { t } from '$lib/i18n';
   import type { WorkstationBuild } from '$lib/models/types';
   import { setWorkplaceStage } from '$lib/stores/workplaceStage';
   import { defaultProductName, formatRupees } from '$lib/workstation/workstationItem';
-  import { librarySyncError, saveWorkstationProduct, workstationProducts } from '$lib/workstation/workstationLibrary';
+  import { NameTakenError, editingProduct, librarySyncError, saveWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import { PARTS, stretchedParts, type StretchedPart, type WorkstationConfig } from '$lib/workstation/workstationBom';
   import { addParts, catalogEndpoint, catalogVersion } from '$lib/workstation/workstationCatalog';
 
-  let { build, partColors = {}, onsaved, noPlan = false }: { build: WorkstationBuild; partColors?: Record<string, string>; onsaved?: (name: string) => void; /** no plan open (the designer on its own page) */ noPlan?: boolean } = $props();
+  let { build, partColors = {}, onsaved, noPlan = false }: { build: WorkstationBuild; partColors?: Record<string, string>; onsaved?: (product: WorkstationProduct) => void; /** no plan open (the designer on its own page) */ noPlan?: boolean } = $props();
 
   let name = $state('');
   let saved = $state('');
+  // Editing a product: its name, to keep or change.
+  let editingId = '';
+  $effect(() => {
+    const e = $editingProduct;
+    if ((e?.id ?? '') !== editingId) { editingId = e?.id ?? ''; name = e?.name ?? ''; saved = ''; failed = ''; offers = null; }
+  });
+  /** Save as a new product (while editing one). */
+  let asNew = $state(false);
   // A new design suggests its own name; the field keeps what was typed.
-  let suggested = $derived(build.name || defaultProductName(build));
+  let editing = $derived($editingProduct && $workstationProducts.some(p => p.id === $editingProduct!.id) ? $editingProduct : null);
+  // Editing a product, an empty field keeps its name.
+  let suggested = $derived(editing?.name || build.name || defaultProductName(build));
   let replaces = $derived($workstationProducts.some(p => p.build.name.toLowerCase() === (name.trim() || suggested).toLowerCase()));
 
   /** Stretched sizes not yet parts of their own, to offer before saving. */
@@ -26,8 +38,15 @@
   const sides = () => build.sides;
   const priceFor = (s: StretchedPart) => sides() === 'double' ? s.part.priceDouble ?? s.part.priceSingle : s.part.priceSingle ?? s.part.priceDouble;
 
-  function save() {
-    failed = '';
+  function save(newProduct = false) {
+    failed = ''; asNew = newProduct;
+    const finalName = name.trim() || suggested;
+    if (asNew && $workstationProducts.some(p => p.build.name.toLowerCase() === finalName.toLowerCase())) {
+      failed = $t('workstation.saveAsNewName'); return;
+    }
+    if (!asNew && editing && $workstationProducts.some(p => p.id !== editing!.id && p.build.name.toLowerCase() === finalName.toLowerCase())) {
+      failed = $t('workstation.nameTaken', { name: finalName }); return;
+    }
     const fresh = catalogEndpoint() ? stretchedParts(build as WorkstationConfig).filter(s => !PARTS[s.part.id]) : [];
     if (fresh.length) {
       offers = fresh.map(s => ({ s, add: true, price: priceFor(s), estimate: priceFor(s) }));
@@ -38,9 +57,17 @@
   /** The offer opens below the fold of a long panel: bring it into view. */
   const shown = (el: HTMLElement) => { el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); };
   function finish() {
-    const product = saveWorkstationProduct(build, name.trim() || suggested, partColors);
-    saved = product.build.name; name = ''; offers = null;
-    onsaved?.(product.build.name);
+    let product: WorkstationProduct;
+    try {
+      product = saveWorkstationProduct(build, name.trim() || suggested, partColors, asNew ? undefined : editing?.id);
+    } catch (e) {
+      failed = e instanceof NameTakenError ? $t('workstation.nameTaken', { name: e.taken }) : String(e); return;
+    }
+    saved = product.build.name; offers = null; failed = '';
+    // The saved product is the one being edited from now on (a new design becomes it once saved).
+    editingId = product.id; name = product.build.name;
+    editingProduct.set({ id: product.id, name: product.build.name });
+    onsaved?.(product);
   }
   /** Add the ticked sizes as parts (the price typed for this design's sides; the other sides' price follows
    *  in the same proportion), then save. */
@@ -99,8 +126,10 @@
       </div>
     </div>
   {:else}
-    <button type="button" class="wsave-button" onclick={save}>
-      {replaces ? $t('workstation.updateProduct') : $t('workstation.saveProduct')}</button>
+    <button type="button" class="wsave-button" onclick={() => save()}>
+      {editing ? $t('workstation.updateEdited', { name: editing.name }) : replaces ? $t('workstation.updateProduct') : $t('workstation.saveProduct')}</button>
+    {#if editing}<button type="button" class="wsave-plain" onclick={() => save(true)}>{$t('workstation.saveAsNew')}</button>{/if}
+    {#if failed}<p class="wsave-error" role="alert">{failed}</p>{/if}
   {/if}
   {#if saved}
     <p class="wsave-note" role="status">{$t('workstation.saved', { name: saved })}

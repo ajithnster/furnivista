@@ -9,8 +9,10 @@ what it became) so any edit can be looked up and undone.
     POST   /parts            {parts: [{part, piece}]}: add parts (e.g. a stretched size kept as a part of
                              its own) with the size they are laid out at. An id already there with the same
                              content is fine; a different one is refused (409). 200 → the catalogue
-    POST   /products         {name, build, partColors}: save a finished product; the same name (any case)
-                             is replaced. 200 → the product
+    POST   /products         {name, build, partColors, id?}: save a finished product; the same name (any
+                             case) is replaced. With the id of a product (editing it), that product is
+                             updated, and renamed to name; a name another product has is refused (409).
+                             200 → the product
     DELETE /products/<id>    take a product out of the catalogue
     GET    /changes          the latest changes (newest first)
 
@@ -243,12 +245,20 @@ def save_product(body):
     colors = body.get("partColors") or {}
     if not isinstance(colors, dict) or len(colors) > 20 or not all(isinstance(k, str) and isinstance(v, str) and len(v) <= 20 for k, v in colors.items()):
         raise ValueError("Part colours must be names and colours.")
+    pid_given = body.get("id")
+    if pid_given is not None and not isinstance(pid_given, str):
+        raise ValueError("A product's id is text.")
     now = time.time()
     with _lock, connect() as db:
-        old = db.execute("SELECT * FROM products WHERE name_key = ?", (name.lower(),)).fetchone()
+        named = db.execute("SELECT * FROM products WHERE name_key = ?", (name.lower(),)).fetchone()
+        # Editing a product (its id given): that one is updated, renamed too; a name another product has is refused.
+        by_id = db.execute("SELECT * FROM products WHERE id = ?", (pid_given,)).fetchone() if pid_given else None
+        if by_id and named and named["id"] != by_id["id"]:
+            raise Conflict(f"Another product is already called {named['name']}.")
+        old = by_id or named
         if old:
-            db.execute("UPDATE products SET name = ?, build = ?, part_colors = ?, updated_at = ? WHERE id = ?",
-                       (name, json.dumps(build), json.dumps(colors), now, old["id"]))
+            db.execute("UPDATE products SET name = ?, name_key = ?, build = ?, part_colors = ?, updated_at = ? WHERE id = ?",
+                       (name, name.lower(), json.dumps(build), json.dumps(colors), now, old["id"]))
             pid, before = old["id"], product_row(old)
         else:
             pid, before = f"wsp-{secrets.token_hex(6)}", None

@@ -169,6 +169,27 @@ it('keeps finished workstation products by name', async () => {
   workstationProducts.set([]);
 });
 
+it('edits a finished product in place: renamed under its id, never onto another product', async () => {
+  const { saveWorkstationProduct, removeWorkstationProduct, workstationProducts, editingProduct, NameTakenError } = await import('$lib/workstation/workstationLibrary');
+  workstationProducts.set([]);
+  const a = saveWorkstationProduct(build({ seats: 4 }), 'Pod A');
+  const other = saveWorkstationProduct(build(), 'Pod B');
+  // Edited and renamed: the same product, not a second one.
+  const edited = saveWorkstationProduct(build({ seats: 6 }), 'Pod A wide', { top: '#7a5236' }, a.id);
+  expect(edited.id).toBe(a.id);
+  expect(get(workstationProducts).map(p => [p.id, p.build.name, p.build.seats])).toEqual([[a.id, 'Pod A wide', 6], [other.id, 'Pod B', 4]]);
+  // A name another product has is refused, and nothing changes.
+  expect(() => saveWorkstationProduct(build({ seats: 8 }), 'pod b', {}, a.id)).toThrow(NameTakenError);
+  expect(get(workstationProducts)).toHaveLength(2);
+  // Without an id (save as new) a new name makes a new product.
+  expect(saveWorkstationProduct(build(), 'Pod C').id).not.toBe(a.id);
+  // Removing the product being edited stops the edit.
+  editingProduct.set({ id: a.id, name: 'Pod A wide' });
+  removeWorkstationProduct(a.id);
+  expect(get(editingProduct)).toBeNull();
+  workstationProducts.set([]);
+});
+
 it('saves an assembled workstation and refuses a part in a made-up slot', () => {
   freshPlan();
   addWorkstation(build({ assembly: [{ kind: 'top', slot: 'top:f:0' }, { kind: 'glass', slot: 'spine:1' }] }), { x: 0, y: 0 });

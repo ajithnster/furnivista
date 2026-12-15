@@ -23,6 +23,8 @@ function load(): WorkstationProduct[] {
 
 export const workstationProducts = writable<WorkstationProduct[]>(load());
 workstationProducts.subscribe(list => { try { globalThis.localStorage?.setItem(KEY, JSON.stringify(list)); } catch { /* private mode */ } });
+/** The finished product open in the designer for editing (saving updates it), or null: a new design. */
+export const editingProduct = writable<{ id: string; name: string } | null>(null);
 /** The last failure to keep a change in the database (shown where products are saved). */
 export const librarySyncError = writable<string>('');
 
@@ -42,20 +44,25 @@ if (typeof window !== 'undefined') loadCatalog();
 /** Keep a product in the database; the library then holds it under the database's id. */
 function push(p: WorkstationProduct) {
   if (!catalogEndpoint()) return;
-  saveProductRemote({ name: p.build.name, build: p.build, partColors: p.partColors })
+  saveProductRemote({ id: p.id, name: p.build.name, build: p.build, partColors: p.partColors })
     .then(stored => {
       librarySyncError.set('');
       workstationProducts.update(list => list.map(q => sameName(q.build.name, stored.build.name) ? { id: stored.id, build: stored.build, partColors: stored.partColors } : q));
+      editingProduct.update(e => e && (e.id === p.id || sameName(e.name, stored.build.name)) ? { id: stored.id, name: stored.build.name } : e);
     })
     .catch(e => librarySyncError.set(e instanceof Error ? e.message : String(e)));
 }
 
-/** Save a design as a finished product; a product of the same name is replaced. Returns it. */
-export function saveWorkstationProduct(build: WorkstationBuild, name: string, partColors: Record<string, string> = {}): WorkstationProduct {
+/** Save a design as a finished product; a product of the same name is replaced. Returns it.
+ *  `id`: the product being edited, updated (and renamed) in place; a name another product has is refused. */
+export function saveWorkstationProduct(build: WorkstationBuild, name: string, partColors: Record<string, string> = {}, id?: string): WorkstationProduct {
   const clean = name.trim();
+  const list = get(workstationProducts), editing = id ? list.find(p => p.id === id) : undefined;
+  const named = list.find(p => sameName(p.build.name, clean));
+  if (editing && named && named.id !== editing.id) throw new NameTakenError(named.build.name);
   let saved!: WorkstationProduct;
   workstationProducts.update(list => {
-    const old = list.find(p => sameName(p.build.name, clean));
+    const old = editing ?? list.find(p => sameName(p.build.name, clean));
     saved = { id: old?.id ?? `wsp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, build: { ...build, name: clean }, partColors: { ...partColors } };
     return old ? list.map(p => p.id === old.id ? saved : p) : [...list, saved];
   });
@@ -63,8 +70,14 @@ export function saveWorkstationProduct(build: WorkstationBuild, name: string, pa
   return saved;
 }
 
+/** Editing a product under a name another product already has. */
+export class NameTakenError extends Error {
+  constructor(public taken: string) { super(`Another product is already called ${taken}.`); }
+}
+
 export function removeWorkstationProduct(id: string) {
   workstationProducts.update(list => list.filter(p => p.id !== id));
+  if (get(editingProduct)?.id === id) editingProduct.set(null);
   if (catalogEndpoint()) deleteProductRemote(id).then(() => librarySyncError.set('')).catch(e => {
     // Not in the database (saved before it was reached): nothing more to do.
     if (!/No such product/.test(String(e))) librarySyncError.set(e instanceof Error ? e.message : String(e));
