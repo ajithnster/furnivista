@@ -18,7 +18,9 @@
 
   /** cadOnly: only the DXF / DWG import (and the imported models), as in the Workplace plan's catalogue. */
   /** onLayout: where a drawing that is really a floor layout goes (the Layouts tab's import), with its DXF text. */
-  let { cadOnly = false, onLayout }: { cadOnly?: boolean; onLayout?: (file: File, text: string) => void } = $props();
+  /** onWorkstation: where a drawing of workstations goes (the workstation designer's import), read. */
+  let { cadOnly = false, onLayout, onWorkstation }: { cadOnly?: boolean; onLayout?: (file: File, text: string) => void;
+    onWorkstation?: (file: File, model: import('$lib/services/cadFurniture').CadModel) => void } = $props();
   // Inside {#if !cadOnly}, so declared as state (bound when shown).
   let input = $state<HTMLInputElement>(), photoInput = $state<HTMLInputElement>(), aiInput = $state<HTMLInputElement>();
   let cadInput: HTMLInputElement;
@@ -94,6 +96,15 @@
       const cad = await import('$lib/services/cadFurniture');
       const text = await cad.cadFileText(file, lifetime.signal);
       if (request !== generation) return;
+      if (onWorkstation) {
+        // Workstations (a manufacturer's 3D blocks, or desks drawn in views): read part by part in the designer.
+        const model = cad.dxfToModel(text);
+        if (request !== generation) return;
+        if (await (await import('$lib/workstation/cadProduct')).isWorkstationDrawing(model)) {
+          close(); onWorkstation(file, model); return;
+        }
+        await cadAsFurniture(file, text, model); return;
+      }
       if (onLayout) {
         const found = (await import('$lib/services/cadLayout')).layoutLike(text);
         if (request !== generation) return;
@@ -105,12 +116,12 @@
     }
   }
   /** The drawing as one piece of furniture: 3D at once, 2D through the view / height step. */
-  async function cadAsFurniture(file: File, text: string) {
+  async function cadAsFurniture(file: File, text: string, read?: import('$lib/services/cadFurniture').CadModel) {
     cadLayout = null; busy = true; error = '';
     const request = generation;
     try {
       const cad = await import('$lib/services/cadFurniture');
-      const model = cad.dxfToModel(text), base = file.name.replace(/\.(dxf|dwg)$/i, '');
+      const model = read ?? cad.dxfToModel(text), base = file.name.replace(/\.(dxf|dwg)$/i, '');
       const tr = get(t), notes = [tr(model.unit.guessed ? 'cadModel.unitsGuessed' : 'cadModel.units', { unit: model.unit.name })];
       if (model.solidsSkipped) notes.push(tr('cadModel.solidsSkipped', { count: model.solidsSkipped }));
       if (model.kind === '2d') {

@@ -186,3 +186,13 @@ export function solidProducts(solids: SolidBox[]): SolidProduct[] {
   }
   return products.sort((a, b) => b.boxes.length - a.boxes.length);
 }
+
+/** Is the drawing one of workstations, for the designer to read part by part, rather than one piece of
+ *  furniture? 3D solids that make up a workstation with a tabletop (a manufacturer's blocks), or a drawing
+ *  in views whose parts include a tabletop at desk height (65–80 cm: a chair's seat is lower). */
+export function isWorkstationDrawing(model: { solids: SolidBox[]; kind: '2d' | '3d'; top: number; partBoxes(top: number): PartBox[] | null }): boolean {
+  if (model.solids.length) return solidProducts(model.solids).some(p => p.tops > 0);
+  if (model.kind !== '2d') return false;
+  const boxes = model.partBoxes(model.top);
+  return !!boxes && findParts(boxes).some(f => f.kind === 'top' && f.z1 >= 65 && f.z1 <= 80);
+}

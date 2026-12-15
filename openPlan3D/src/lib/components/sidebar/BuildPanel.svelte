@@ -28,6 +28,7 @@
   import CustomModelPanel from './CustomModelPanel.svelte';
   import WorkstationCard from './WorkstationCard.svelte';
   import WorkstationProducts from './WorkstationProducts.svelte';
+  import WorkstationDesigner from './WorkstationDesigner.svelte';
   import CustomModelThumbnail from './CustomModelThumbnail.svelte';
   import { CUSTOM_PLACING } from '$lib/services/customModelPlacement';
   import { planImportEndpoint } from '$lib/services/planImageImport';
@@ -90,11 +91,8 @@
     input.value = '';
     if (file) await readCadLayout(file);
   }
-  /** A drawing handed over by the furniture import (it was a floor layout): read again from its DXF text. */
-  function layoutFromFurniture(file: File, text: string) {
-    activeTab = 'layouts';
-    void readCadLayout(file, text);
-  }
+  /** A drawing of workstations from the Layout stage's furniture import, open in the designer. */
+  let designerDrawing = $state<{ file: File; model: import('$lib/services/cadFurniture').CadModel } | null>(null);
   async function readCadLayout(file: File, given?: string) {
     if (cadBusy) return;
     layoutError = null; cadPlan = null;
@@ -839,7 +837,10 @@
       <div class="rw-catalogue">
         {#if $workplaceStage === 'layout'}
           <WorkstationCard />
-          <CustomModelPanel cadOnly onLayout={cadLayouts ? layoutFromFurniture : undefined} />
+          <!-- Furniture from drawings: workstations go to the designer's import (pick one, check its parts),
+               anything else becomes a piece of furniture; floor layouts are opened from the Layouts tab. -->
+          <CustomModelPanel cadOnly onWorkstation={(file, model) => designerDrawing = { file, model }} />
+          {#if designerDrawing}<WorkstationDesigner drawing={designerDrawing} onclose={() => designerDrawing = null} />{/if}
           <div class="rw-search">
             <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
             <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />

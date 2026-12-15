@@ -5,7 +5,7 @@
    *  workstation is shown on the right in 3D (orbit with the mouse) or as a plan. It edits the builder's
    *  design (workstationDraft and its colours). A saved finished product can be opened here to edit it
    *  (editingProduct): saving then updates that product. */
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { t } from '$lib/i18n';
   import { modalDialog } from '$lib/utils/modalDialog';
   import { placingFurnitureId, selectedTool, workstationBlock, workstationDraft, workstationDraftColors, workstationToPlace } from '$lib/stores/project';
@@ -25,7 +25,8 @@
 
   /** standalone: opened on its own page, without a plan (nothing to place it on; saved products are
    *  placed from a plan's Products stage). */
-  let { onclose, standalone = false, editProduct: opened }: { onclose: () => void; standalone?: boolean; /** a product to open for editing */ editProduct?: WorkstationProduct } = $props();
+  let { onclose, standalone = false, editProduct: opened, drawing }: { onclose: () => void; standalone?: boolean; /** a product to open for editing */ editProduct?: WorkstationProduct;
+    /** a drawing to import at once (from the plan's furniture import), already read */ drawing?: { file: File; model: import('$lib/services/cadFurniture').CadModel } } = $props();
 
   // Opened with a product to edit: it replaces the design before anything is shown.
   const first = untrack(() => opened);
@@ -69,6 +70,16 @@
     if (!$workstationDraft.parts) setDraft(withParts($workstationDraft, list));
   }
   dirty = false;
+
+  // Opened with a drawing (the plan's furniture import): a new product, laid out part by part from it; the
+  // import starts once the designer is up (its state is declared further down).
+  const given = untrack(() => drawing);
+  if (given) {
+    editingProduct.set(null);
+    mode = 'parts'; view = 'plan'; loadLayout([]);
+    setDraft(withParts(standardOf($workstationDraft), [])); dirty = false;
+  }
+  onMount(() => { if (given) void importDrawing(given.file, given.model); });
 
   /** Open a saved product to edit it: its design and colours replace the current design. */
   function openProduct(product: WorkstationProduct) {
@@ -138,13 +149,13 @@
   let importNote = $state('');
   /** products: a 3D drawing's workstations (a sheet may hold several), `pick` the one under review. */
   let review = $state<{ file: string; found: Found[]; lib: CadProduct; products?: import('$lib/workstation/cadProduct').SolidProduct[]; pick: number } | null>(null);
-  async function importDrawing(file: File | undefined) {
+  async function importDrawing(file: File | undefined, read?: import('$lib/services/cadFurniture').CadModel) {
     if (!file) return;
     importBusy = true; importError = ''; importNote = ''; review = null;
     try {
       // Loaded on use: the DXF reader is browser-only and stays out of the page's first load.
       const [cad, lib] = await Promise.all([import('$lib/services/cadFurniture'), import('$lib/workstation/cadProduct')]);
-      const model = cad.dxfToModel(await cad.cadFileText(file));
+      const model = read ?? cad.dxfToModel(await cad.cadFileText(file));
       if (model.solids.length) {
         // A 3D model of solids (a DWG of the manufacturer's blocks): its parts are read straight from them.
         const products = lib.solidProducts(model.solids);

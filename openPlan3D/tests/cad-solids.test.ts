@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dxfToModel } from '$lib/services/cadFurniture';
-import { findParts, kindFromName, solidProducts, topSizeFromName } from '$lib/workstation/cadProduct';
+import { findParts, isWorkstationDrawing, kindFromName, solidProducts, topSizeFromName } from '$lib/workstation/cadProduct';
 
 /** A DXF as the server's DWG converter writes it: 3D solids with their outline as extended data. */
 const g = (...pairs: (string | number)[]) => pairs.join('\n');
@@ -35,6 +35,14 @@ describe('workstations from a DWG of 3D solids', () => {
     expect(model.unit.guessed).toBe(true);
     expect(Math.round(solidProducts(model.solids)[0].width * 1000)).toBe(1500);
     expect(dxfToModel(dxf).unit).toMatchObject({ name: 'millimetres', guessed: false });
+  });
+
+  it('tells a drawing of workstations (for the designer) from one piece of furniture', () => {
+    expect(isWorkstationDrawing(dxfToModel(dxf))).toBe(true);
+    // The same legs and beam with no tabletop: not a workstation.
+    const noTops = dxf.replace(/0\nINSERT\n2\nTop S-750D1500W 01\n10\n[^\n]*\n20\n[^\n]*\n30\n0\n50\n0\n/g, '');
+    expect(noTops).not.toContain('INSERT\n2\nTop S');
+    expect(isWorkstationDrawing(dxfToModel(noTops))).toBe(false);
   });
 
   it('names parts by their block and gives each workstation apart', () => {
