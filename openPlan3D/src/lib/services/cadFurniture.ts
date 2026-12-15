@@ -6,8 +6,11 @@
  *   material per drawing colour.
  * - 2D drawings (a top-view symbol, the most common furniture block): the outline is raised to a
  *   height the user gives, with the drawing itself printed on top.
- * AutoCAD 3D solids (3DSOLID, REGION, SURFACE…) are stored as ACIS data that can't be read here; a
- * drawing with only those is refused with what to do in AutoCAD (CONVTOMESH).
+ * AutoCAD 3D solids (3DSOLID, REGION, SURFACE…) are stored as ACIS data that can't be read here. A DWG
+ * converted on the server carries each solid's outline (the box round its wireframe, as extended data
+ * 1001 OFFICEIN / 1000 "BOX x0 y0 z0 x1 y1 z1", or "PT x y z" for one without a wireframe): those become
+ * boxes, and `solids` lists them with the block they belong to (for the workstation designer). Other
+ * solids are refused with what to do in AutoCAD (CONVTOMESH).
  * Blocks (INSERT, with arrays), layer colours, ByBlock colours and off/frozen layers are followed;
  * paper space, text, dimensions and hatches are ignored. Units: $INSUNITS, else a guess from the size. */
 import * as THREE from 'three';
@@ -146,11 +149,26 @@ const skipper = (name: string) => class {
   ForEntityName = name as any;
   parseEntity(scanner: Scanner, curr: { code: number; value: any }) {
     const e: Any = { type: name };
+    let app = '';
     curr = scanner.next();
-    while (!scanner.isEOF() && curr.code !== 0) { common(e, curr.code, curr.value); curr = scanner.next(); }
+    while (!scanner.isEOF() && curr.code !== 0) {
+      if (curr.code === 1001) app = String(curr.value);
+      else if (curr.code === 1000 && app === 'OFFICEIN') e.outline = outlineOf(String(curr.value));
+      else common(e, curr.code, curr.value);
+      curr = scanner.next();
+    }
     return e;
   }
 };
+/** The server's outline of a solid: its box, or the one point known of it. */
+type Outline = { box: [number, number, number, number, number, number] } | { point: [number, number, number] };
+function outlineOf(text: string): Outline | undefined {
+  const [kind, ...rest] = text.trim().split(/\s+/), v = rest.map(Number);
+  if (v.some(n => !Number.isFinite(n))) return undefined;
+  if (kind === 'BOX' && v.length === 6) return { box: v as [number, number, number, number, number, number] };
+  if (kind === 'PT' && v.length === 3) return { point: v as [number, number, number] };
+  return undefined;
+}
 
 // ---------- colours ----------
 const ACI_BASE: Record<number, number> = { 1: 0xff0000, 2: 0xffff00, 3: 0x00ff00, 4: 0x00ffff, 5: 0x0000ff, 6: 0xff00ff, 7: 0xffffff,
@@ -183,7 +201,12 @@ interface Collected {
   /** Words written on the drawing (TEXT, MTEXT): view names such as "TOP VIEW", "FRONT ELEVATION". */
   texts: { text: string; at: THREE.Vector3 }[];
   solids: number;
+  /** Solids with an outline from the server, in drawing units. */
+  outlined: Outlined[];
 }
+/** A solid placed in the drawing: its box (or, without a wireframe, its one point and which way its block's
+ *  X axis runs), and the outermost named block it is part of (`group` tells its copies apart). */
+type Outlined = { group: string; name: string; box: THREE.Box3 | null; point: THREE.Vector3 | null; axis: THREE.Vector3 };
 type Path2D = { pts: THREE.Vector3[]; closed: boolean };
 /** Layers of dimensions, notes and frames: drawn on the paper, not part of the piece. */
 export const ANNOTATION = /dim|anno|note|text|title|border|frame|hatch|defpoints|viewport/i;
@@ -227,7 +250,8 @@ export function polyPoints(vs: Any[], closed: boolean, z = 0): P3[] {
 function collect(dxf: Any): Collected {
   const layers: Record<string, Any> = dxf.tables?.layer?.layers ?? {};
   const blocks: Record<string, Any> = dxf.blocks ?? {};
-  const out: Collected = { tris: new Map(), paths: [], texts: [], solids: 0 };
+  const out: Collected = { tris: new Map(), paths: [], texts: [], solids: 0, outlined: [] };
+  let inserts = 0;
   const tri = (colour: number, m: THREE.Matrix4, ...ps: P3[]) => {
     const list = out.tris.get(colour) ?? []; out.tris.set(colour, list);
     const v = ps.map(p => new THREE.Vector3(p.x, p.y, p.z ?? 0).applyMatrix4(m));
@@ -251,7 +275,8 @@ function collect(dxf: Any): Collected {
     out.paths.push({ pts: pts.map(p => new THREE.Vector3(p.x, p.y, p.z ?? 0).applyMatrix4(m)), closed });
   };
 
-  const walk = (entities: Any[], m: THREE.Matrix4, byBlock: number, depth: number) => {
+  type Owner = { group: string; name: string } | null;
+  const walk = (entities: Any[], m: THREE.Matrix4, byBlock: number, depth: number, owner: Owner = null) => {
     for (const e of entities ?? []) {
       if (e.inPaperSpace) continue;
       const layer = layers[e.layer];
@@ -269,6 +294,8 @@ function collect(dxf: Any): Collected {
         case 'INSERT': {
           const blk = blocks[e.name]; if (!blk || depth > 12) break;
           const base = blk.position ?? { x: 0, y: 0, z: 0 };
+          // Anonymous blocks (*U, *D…) name nothing: the solids keep the block around them, or none.
+          const own: Owner = owner ?? (String(e.name).startsWith('*') ? null : { group: `i${++inserts}`, name: String(e.name) });
           const cols = Math.max(1, e.columnCount ?? 1), rows = Math.max(1, e.rowCount ?? 1);
           for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
             const p = e.position ?? { x: 0, y: 0, z: 0 };
@@ -278,7 +305,7 @@ function collect(dxf: Any): Collected {
               .multiply(new THREE.Matrix4().makeTranslation(c * (e.columnSpacing ?? 0), r * (e.rowSpacing ?? 0), 0))
               .multiply(new THREE.Matrix4().makeScale(e.xScale ?? 1, e.yScale ?? 1, e.zScale ?? 1))
               .multiply(new THREE.Matrix4().makeTranslation(-base.x, -base.y, -(base.z ?? 0)));
-            walk(blk.entities, im, colour, depth + 1);
+            walk(blk.entities, im, colour, depth + 1, own);
           }
           break;
         }
@@ -359,7 +386,22 @@ function collect(dxf: Any): Collected {
           break;
         }
         default:
-          if (SOLID_TYPES.includes(e.type)) out.solids++;
+          if (!SOLID_TYPES.includes(e.type)) break;
+          if (!e.outline) { out.solids++; break; }
+          {
+            const o = e.outline as Outline, group = owner?.group ?? `s${out.outlined.length}`, name = owner?.name ?? '';
+            const axis = new THREE.Vector3(1, 0, 0).transformDirection(m);
+            if ('box' in o) {
+              const [x0, y0, z0, x1, y1, z1] = o.box;
+              const box = new THREE.Box3().setFromPoints([x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].map(z => new THREE.Vector3(x, y, z).applyMatrix4(m)))));
+              out.outlined.push({ group, name, box, point: null, axis });
+              const c = [box.min, box.max], at = (i: number, j: number, k: number) => ({ x: c[i].x, y: c[j].y, z: c[k].z });
+              const I = new THREE.Matrix4();
+              quad(colour, I, at(0, 0, 0), at(1, 0, 0), at(1, 1, 0), at(0, 1, 0)); quad(colour, I, at(0, 0, 1), at(1, 0, 1), at(1, 1, 1), at(0, 1, 1));
+              quad(colour, I, at(0, 0, 0), at(1, 0, 0), at(1, 0, 1), at(0, 0, 1)); quad(colour, I, at(0, 1, 0), at(1, 1, 0), at(1, 1, 1), at(0, 1, 1));
+              quad(colour, I, at(0, 0, 0), at(0, 1, 0), at(0, 1, 1), at(0, 0, 1)); quad(colour, I, at(1, 0, 0), at(1, 1, 0), at(1, 1, 1), at(1, 0, 1));
+            } else out.outlined.push({ group, name, box: null, point: new THREE.Vector3(...o.point).applyMatrix4(m), axis });
+          }
       }
     }
   };
@@ -383,6 +425,8 @@ export interface CadModel {
   /** 3D: the model's size. 2D: the guessed top view's footprint (height 0). Metres. */
   size: { width: number; depth: number; height: number };
   solidsSkipped: number;
+  /** The 3D solids read from their outlines (a converted DWG), in metres; empty for other drawings. */
+  solids: SolidBox[];
   /** 2D: the separate views on the sheet (one for a plain top-view symbol) and which is the top view. */
   views: CadView[];
   top: number;
@@ -396,8 +440,22 @@ export interface CadModel {
   build(height?: number, top?: number): THREE.Group;
 }
 
-function unitOf(dxf: Any, extent: number): CadModel['unit'] {
+/** The drawing's unit. `parts`: the longest side of each solid (drawing units). A drawing's stated unit can be
+ *  wrong (a millimetre drawing made from an inch template looks right in AutoCAD, which never scales it): where
+ *  its big parts' size in it is not a furniture part's (~10 cm to 4 m), the unit that makes it one is taken. */
+function unitOf(dxf: Any, extent: number, parts: number[] = []): CadModel['unit'] {
   const u = UNIT_M[dxf.header?.$INSUNITS as number];
+  if (u && parts.length >= 5) {
+    // The big parts (tops, beams, panels: the 90th percentile; the many small fittings would mislead a median).
+    const typical = [...parts].sort((a, b) => a - b)[Math.floor(parts.length * 0.9)];
+    const fits = (metres: number) => typical * metres >= 0.1 && typical * metres <= 4;
+    if (!fits(u[0])) {
+      // The unit putting a big part nearest 1 m (in proportion): millimetres, centimetres, metres or inches.
+      const pick = [4, 5, 6, 1].map(n => UNIT_M[n]).filter(([m]) => fits(m))
+        .sort((a, b) => Math.abs(Math.log(typical * a[0])) - Math.abs(Math.log(typical * b[0])))[0];
+      if (pick) return { metres: pick[0], name: pick[1], guessed: true };
+    }
+  }
   if (u) return { metres: u[0], name: u[1], guessed: false };
   // Not stated: furniture is ~0.3–4 m, so its size says which unit it was drawn in.
   const [metres, name] = extent >= 300 ? UNIT_M[4] : extent >= 30 ? UNIT_M[5] : extent >= 5 ? UNIT_M[1] : UNIT_M[6];
@@ -430,14 +488,14 @@ export function dxfToModel(text: string): CadModel {
   if (triCount) {
     const box = new THREE.Box3();
     for (const list of got.tris.values()) for (let i = 0; i < list.length; i += 3) box.expandByPoint(new THREE.Vector3(list[i], list[i + 1], list[i + 2]));
-    const ext = box.getSize(new THREE.Vector3()), unit = unitOf(dxf, Math.max(ext.x, ext.y, ext.z)), k = unit.metres;
-    return { kind: '3d', unit, solidsSkipped: got.solids, size: { width: ext.x * k, depth: ext.y * k, height: ext.z * k },
+    const ext = box.getSize(new THREE.Vector3()), unit = unitOf(dxf, Math.max(ext.x, ext.y, ext.z), solidSides(got)), k = unit.metres;
+    return { kind: '3d', unit, solidsSkipped: got.solids, solids: solidBoxes(got, k), size: { width: ext.x * k, depth: ext.y * k, height: ext.z * k },
       views: [], top: 0, heightFrom: () => null, assembled: () => null, partBoxes: () => null, build: () => build3d(got, k) };
   }
   const views = splitViews(got.paths, got.texts), top = guessTop(views);
-  const tsize = views[top].box.getSize(new THREE.Vector2()), unit = unitOf(dxf, Math.max(tsize.x, tsize.y)), k = unit.metres;
+  const tsize = views[top].box.getSize(new THREE.Vector2()), unit = unitOf(dxf, Math.max(tsize.x, tsize.y), solidSides(got)), k = unit.metres;
   return {
-    kind: '2d', unit, solidsSkipped: got.solids, size: { width: tsize.x * k, depth: tsize.y * k, height: 0 },
+    kind: '2d', unit, solidsSkipped: got.solids, solids: solidBoxes(got, k), size: { width: tsize.x * k, depth: tsize.y * k, height: 0 },
     views: views.map(v => ({ label: v.label, size: { width: v.box.max.x * k - v.box.min.x * k, depth: v.box.max.y * k - v.box.min.y * k },
       thumb: () => viewThumb(v) })),
     top,
@@ -613,6 +671,19 @@ function rects(paths: Path2D[], tol: number): Rect[] {
   return out;
 }
 export type PartBox = { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number };
+/** A 3D solid of the drawing in metres (x, y on the plan, z up): its box, or only a point for one whose
+ *  shape wasn't kept (`axis`: the plan direction its block's X runs), with the outermost named block it
+ *  is in (`name`, '' for none) and which copy of it (`group`). */
+export type SolidBox = { group: string; name: string; box: PartBox | null; point: { x: number; y: number; z: number } | null; axis: { x: number; y: number } };
+/** Each outlined solid's longest side (drawing units). */
+const solidSides = (got: Collected) => got.outlined.flatMap(o => o.box ? [Math.max(o.box.max.x - o.box.min.x, o.box.max.y - o.box.min.y, o.box.max.z - o.box.min.z)] : []);
+function solidBoxes(got: Collected, k: number): SolidBox[] {
+  return got.outlined.map(o => ({
+    group: o.group, name: o.name, axis: { x: o.axis.x, y: o.axis.y },
+    box: o.box ? { x0: o.box.min.x * k, x1: o.box.max.x * k, y0: o.box.min.y * k, y1: o.box.max.y * k, z0: o.box.min.z * k, z1: o.box.max.z * k } : null,
+    point: o.point ? { x: o.point.x * k, y: o.point.y * k, z: o.point.z * k } : null,
+  }));
+}
 /** The piece from its front and side views: every rectangle of the front view (across × up) meets the
  * rectangles of the side view (deep × up) at the same height; where both show a part, that part is a box
  * (a top over its legs, each leg, a modesty panel). Kept where the top view has the piece. Rectangles

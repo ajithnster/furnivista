@@ -100,7 +100,8 @@
   let importBusy = $state(false);
   let importError = $state('');
   let importNote = $state('');
-  let review = $state<{ file: string; found: Found[]; lib: CadProduct } | null>(null);
+  /** products: a 3D drawing's workstations (a sheet may hold several), `pick` the one under review. */
+  let review = $state<{ file: string; found: Found[]; lib: CadProduct; products?: import('$lib/workstation/cadProduct').SolidProduct[]; pick: number } | null>(null);
   async function importDrawing(file: File | undefined) {
     if (!file) return;
     importBusy = true; importError = ''; importNote = ''; review = null;
@@ -108,18 +109,39 @@
       // Loaded on use: the DXF reader is browser-only and stays out of the page's first load.
       const [cad, lib] = await Promise.all([import('$lib/services/cadFurniture'), import('$lib/workstation/cadProduct')]);
       const model = cad.dxfToModel(await cad.cadFileText(file));
+      if (model.solids.length) {
+        // A 3D model of solids (a DWG of the manufacturer's blocks): its parts are read straight from them.
+        const products = lib.solidProducts(model.solids);
+        if (!products.length) throw new Error($t('workstation.importNoSolids'));
+        outOfScale(products[0].boxes, model.unit.name);
+        review = { file: file.name, found: foundOf(lib, products[0].boxes), lib, products, pick: 0 };
+        return;
+      }
       if (model.kind === '3d') throw new Error($t('workstation.importNo3d'));
       const boxes = model.partBoxes(model.top);
-      if (!boxes) throw new Error($t('workstation.importNoViews'));
-      const mmR = (v: number) => Math.round(v * 10);
-      const found = lib.findParts(boxes).map(f => ({ ...f, group: `${f.kind}|${mmR(f.sx)}|${mmR(f.sy)}|${mmR(f.z1 - f.z0)}|${f.unsure}` }));
-      review = { file: file.name, found, lib };
+      if (!boxes) throw new Error(model.solidsSkipped ? $t('workstation.importSolidsUnread', { count: model.solidsSkipped }) : $t('workstation.importNoViews'));
+      outOfScale(boxes, model.unit.name);
+      review = { file: file.name, found: foundOf(lib, boxes), lib, pick: 0 };
     } catch (e) {
       importError = e instanceof Error ? e.message : String(e);
     } finally {
       importBusy = false;
       if (importInput) importInput.value = '';
     }
+  }
+  /** No workstation part is over 4 m: a drawing that reads so is in another unit than it says. */
+  function outOfScale(boxes: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }[], unit: string) {
+    const longest = Math.max(...boxes.map(b => Math.max(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0)));
+    if (longest > 4) throw new Error($t('workstation.importOutOfScale', { size: longest.toFixed(1), unit }));
+  }
+  function foundOf(lib: CadProduct, boxes: Parameters<CadProduct['findParts']>[0]): Found[] {
+    const mmR = (v: number) => Math.round(v * 2) * 5;        // to 5 mm: a drawing's 95.5 and 96 mm are one size
+    return lib.findParts(boxes).map(f => ({ ...f, group: `${f.kind}|${mmR(f.sx)}|${mmR(f.sy)}|${mmR(f.z1 - f.z0)}|${f.unsure}` }));
+  }
+  /** Another workstation of the drawing to review. */
+  function pickProduct(i: number) {
+    if (!review?.products?.[i]) return;
+    review.found = foundOf(review.lib, review.products[i].boxes); review.pick = i;
   }
   /** The review list: one row per kind and size, with how many and whether the inventory has it. */
   let reviewRows = $derived.by(() => {
@@ -313,6 +335,16 @@
         {#if review}
           <div class="wd-import" role="group" aria-labelledby="wd-import-title">
             <p id="wd-import-title" class="wd-import-title">{$t('workstation.importFoundTitle', { count: review.found.length, file: review.file })}</p>
+            {#if review.products && review.products.length > 1}
+              <label class="wd-import-pick">
+                <span>{$t('workstation.importPick', { count: review.products.length })}</span>
+                <select value={review.pick} onchange={(e) => pickProduct(+(e.target as HTMLSelectElement).value)}>
+                  {#each review.products as p, i}
+                    <option value={i}>{$t('workstation.importPickOption', { n: i + 1, size: `${Math.round(p.width * 1000)} × ${Math.round(p.depth * 1000)} mm`, tops: p.tops })}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
             <p class="wd-help">{$t('workstation.importFoundHelp')}</p>
             <ul>
               {#each reviewRows as row (row.group)}
@@ -440,6 +472,8 @@
   .wd-primary:hover:not(:disabled) { background: var(--rw-olive-deep, #52662f); }
   .wd-import { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-radius: 12px; border: 1px solid #e5c07b; background: #fdf8ec; }
   .wd-import-title { font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
+  .wd-import-pick { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; font-weight: 600; }
+  .wd-import-pick select { font: inherit; font-weight: 400; padding: 0.3rem 0.4rem; border-radius: 8px; border: 1px solid #d6c9a8; background: white; }
   .wd-import ul { display: flex; flex-direction: column; gap: 0.5rem; }
   .wd-import li { display: grid; grid-template-columns: auto 1fr auto; gap: 0.125rem 0.375rem; align-items: center; font-size: 0.75rem; }
   .wd-import select { min-width: 0; height: 1.875rem; padding: 0 0.25rem; border-radius: 7px; border: 1px solid var(--rw-line, #e2dccf); background: #fff; font-size: 0.75rem; }

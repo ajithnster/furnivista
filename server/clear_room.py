@@ -53,6 +53,7 @@ Environment:
 import base64
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -364,7 +365,74 @@ def dwg_to_dxf(data: bytes) -> bytes:
         if os.path.getsize(out) > CAD_MAX_DXF:
             raise OverflowError
         with open(out, "rb") as f:
-            return f.read()
+            dxf = f.read()
+        if SOLID_ENTITY.search(dxf):
+            try:
+                dxf = add_solid_boxes(dxf, solid_outlines(src, work))
+            except Exception as e:                      # the drawing still goes out, as dwg2dxf wrote it
+                print("cad-convert: solid outlines skipped:", repr(e)[:200], flush=True)
+        return dxf
+
+
+DWGREAD = os.environ.get("DWGREAD", "dwgread")
+SOLID_ENTITY = re.compile(rb"\n\s*0\r?\n(3DSOLID|REGION|BODY)\r?\n")
+CAD_MAX_JSON = 600 * 1024 * 1024
+
+
+def solid_outlines(src: str, work: str) -> dict:
+    """AutoCAD 2013+ keeps a 3D solid's shape as binary ACIS, which dwg2dxf leaves out; but the DWG also holds
+    each solid's wireframe (its edges as points), which dwgread decodes. Per solid handle: the box round those
+    points in the block's own coordinates, or, for a solid without a wireframe, the one point AutoCAD keeps
+    (near its middle). The editor places them through the blocks, as it does lines."""
+    import subprocess
+    out = os.path.join(work, "solids.json")
+    subprocess.run([DWGREAD, "-O", "JSON", "-o", out, src], capture_output=True, timeout=120, cwd=work)
+    if not os.path.exists(out) or os.path.getsize(out) > CAD_MAX_JSON:
+        return {}
+    with open(out, "rb") as f:
+        objs = json.loads(f.read().decode("utf-8", errors="replace")).get("OBJECTS", [])
+    found = {}
+    for o in objs:
+        if o.get("entity") not in ("3DSOLID", "REGION", "BODY"):
+            continue
+        handle = o.get("handle")
+        if not isinstance(handle, list) or not handle:
+            continue
+        pts = [p for w in o.get("wires") or [] if not w.get("transform_present")
+               for p in w.get("points") or [] if isinstance(p, list) and len(p) == 3]
+        if pts:
+            lo = [min(p[i] for p in pts) for i in range(3)]
+            hi = [max(p[i] for p in pts) for i in range(3)]
+            found[handle[-1]] = "BOX " + " ".join(f"{v:.6g}" for v in lo + hi)
+        elif isinstance(o.get("point"), list) and len(o["point"]) == 3:
+            found[handle[-1]] = "PT " + " ".join(f"{v:.6g}" for v in o["point"])
+    return found
+
+
+def add_solid_boxes(dxf: bytes, outlines: dict) -> bytes:
+    """Each 3D solid in the DXF gets its outline as extended data (1001 OFFICEIN / 1000 BOX x0 y0 z0 x1 y1 z1,
+    or 1000 PT x y z), matched by its handle."""
+    if not outlines:
+        return dxf
+    nl = b"\r\n" if b"\r\n" in dxf[:200] else b"\n"
+    lines = dxf.split(nl)
+    out, pending, solid, i = [], None, False, 0
+    while i + 1 < len(lines):
+        code, value = lines[i].strip(), lines[i + 1]
+        if code == b"0":
+            if pending:
+                out += [b"1001", b"OFFICEIN", b"1000", pending.encode()]
+            pending = None
+            solid = value.strip() in (b"3DSOLID", b"REGION", b"BODY")
+        elif code == b"5" and solid and pending is None:
+            try:
+                pending = outlines.get(int(value.strip(), 16))
+            except ValueError:
+                pending = None
+        out += [lines[i], value]
+        i += 2
+    out += lines[i:]
+    return nl.join(out)
 
 
 def quote_slot(ip: str) -> bool:

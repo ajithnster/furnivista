@@ -15,7 +15,8 @@
   import { createDrawScheduler } from '$lib/utils/drawScheduler';
   import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, sameRoomIds, removeAllSeats, removeAllTables, clearSeatSpots, clearTableSpots, TABLE_SPOT, deleteElements, updateFurniture } from '$lib/stores/project';
   import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors, revealSelection, layersListOpen, workstationDraft, workstationDraftColors, workstationToPlace, workstationBlock, addWorkstations, swapTablesForWorkstation } from '$lib/stores/project';
-  import { WORKSTATION_ID, workstationSize, workstationColors, arrayPositions, workstationLabel } from '$lib/workstation/workstationItem';
+  import { WORKSTATION_ID, SINGLE_PLACEMENT, isWorkstation, workstationSize, workstationColors, arrayPositions, workstationLabel, type WorkstationArray } from '$lib/workstation/workstationItem';
+  import { seatSides, snapWorkstation, type WorkstationSnap } from '$lib/workstation/workstationSnap';
   import type { WorkstationBuild } from '$lib/models/types';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
   import type { Point, Wall, Door, Window as Win, FurnitureItem, Stair, Column, GuideLine, Measurement, Annotation, TextAnnotation, CustomEntourageDef } from '$lib/models/types';
@@ -667,6 +668,39 @@
 
   // Track wall snap during placement preview
   let placementWallSnap: { position: Point; rotation: number; wallId: string } | null = $state(null);
+  /** Where the workstation being placed or dragged snapped (drawn as a guide), and whether Alt is held
+   *  (no snapping, as in the designer). */
+  let wsSnap: WorkstationSnap | null = null;
+  let altHeld = false;
+  /** Where a workstation (or a block of them) at `pos` snaps: beside another in its row, across a walkway
+   *  from one, or at a wall; null when nothing is in reach, Snap is off or Alt is held. */
+  function workstationSnapAt(pos: Point, rotation: number, build: WorkstationBuild, block: WorkstationArray, exclude?: string): WorkstationSnap | null {
+    if (!currentFloor || !currentSnapEnabled || altHeld) return null;
+    const { width, depth } = workstationSize(build);
+    const me = { position: pos, rotation, width: block.cols * width + (block.cols - 1) * block.gapAlong,
+      depth: block.rows * depth + (block.rows - 1) * block.gapAcross };
+    const others = currentFloor.furniture.filter(f => f.id !== exclude && isWorkstation(f))
+      .map(f => { const sz = getFurnitureSize(f); return { position: f.position, rotation: f.rotation, width: sz.width, depth: sz.depth }; });
+    return snapWorkstation(me, seatSides(build), others, currentFloor.walls);
+  }
+  /** The snapped workstation's guide: what it lined up with, and the walkway or chair space kept. */
+  function drawWorkstationSnapGuide() {
+    if (!wsSnap) return;
+    const a = worldToScreen(wsSnap.guide[0].x, wsSnap.guide[0].y), b = worldToScreen(wsSnap.guide[1].x, wsSnap.guide[1].y);
+    ctx.save();
+    ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 2; ctx.setLineDash([6, 3]);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
+    const label = wsSnap.kind === 'row' ? 'In the row'
+      : wsSnap.kind === 'aisle' ? `${wsSnap.gap! * 10} mm walkway`
+      : wsSnap.gap ? `Against the wall · ${wsSnap.gap * 10} mm for chairs` : 'Against the wall';
+    const m = worldToScreen(wsSnap.position.x, wsSnap.position.y);
+    ctx.font = '600 12px system-ui, sans-serif';
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(22, 163, 74, 0.92)';
+    ctx.beginPath(); ctx.roundRect(m.x - tw / 2 - 7, m.y - 11, tw + 14, 22, 11); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, m.x, m.y);
+    ctx.restore();
+  }
 
   /** The workstation (design or finished product) a click places. */
   function workstationPlacing() {
@@ -685,9 +719,10 @@
 
     const wallSnap = draft ? null : snapFurnitureToWall(mousePos, cat);
     placementWallSnap = wallSnap;
+    wsSnap = draft ? workstationSnapAt(mousePos, currentPlacingRotation, draft, get(workstationBlock)) : null;
 
-    const pos = wallSnap ? wallSnap.position : mousePos;
-    const rot = wallSnap ? wallSnap.rotation : currentPlacingRotation;
+    const pos = wallSnap ? wallSnap.position : wsSnap ? wsSnap.position : mousePos;
+    const rot = wallSnap ? wallSnap.rotation : wsSnap ? wsSnap.rotation : currentPlacingRotation;
 
     const s = worldToScreen(pos.x, pos.y);
     const w = cat.width * zoom;
@@ -719,6 +754,7 @@
         drawWorkstationPlan(ctx, placing.build, w, d, colors, '#7c6a55');
         ctx.restore();
       }
+      drawWorkstationSnapGuide();
       return;
     }
     ctx.save();
@@ -1612,6 +1648,7 @@
 
     // Furniture placement preview
     if (currentPlacingId && currentTool === 'furniture') drawFurniturePreview();
+    else if (draggingFurnitureId && wsSnap) drawWorkstationSnapGuide();
 
     // Door/window placement preview
     if (placementPreview) drawPlacementPreview();
@@ -2603,7 +2640,11 @@
       }
       if (currentPlacingId === WORKSTATION_ID) {
         const { build, partColors } = workstationPlacing();
-        const ids = addWorkstations(build, arrayPositions(build, get(workstationBlock), { x: snap(wp.x), y: snap(wp.y) }, currentPlacingRotation), currentPlacingRotation, partColors);
+        altHeld = e.altKey;
+        const block = get(workstationBlock), at = workstationSnapAt(wp, currentPlacingRotation, build, block);
+        const rot = at ? at.rotation : currentPlacingRotation;
+        wsSnap = null;
+        const ids = addWorkstations(build, arrayPositions(build, block, at ? at.position : { x: snap(wp.x), y: snap(wp.y) }, rot), rot, partColors);
         selectedElementIds.set(ids.length > 1 ? new Set(ids) : new Set());
         selectedElementId.set(ids[0]);
         return;
@@ -2967,6 +3008,7 @@
     markDirty();
     const rect = canvas.getBoundingClientRect();
     mousePos = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    altHeld = e.altKey;
 
     if ((draggingFurnitureId || draggingHandle) && !furnitureGestureStarted) {
       // Treat small pointer movement during a click as selection, not a snapped move.
@@ -3185,10 +3227,17 @@
       const basePos = { x: mousePos.x - dragOffset.x, y: mousePos.y - dragOffset.y };
       const fi = currentFloor?.furniture.find(f => f.id === draggingFurnitureId);
       if (fi) {
-        // Workstations beside another one join the row first; otherwise the usual wall snap.
-        const besideRow = rowSnap(fi, basePos);
-        const wallSnap = besideRow ? null : snapFurnitureToWall(basePos, fi);
-        if (wallSnap) {
+        // A designed workstation snaps as one (row, walkway, wall: workstationSnap). Row pieces beside
+        // another one join the row first; otherwise the usual wall snap.
+        const ws = isWorkstation(fi) && fi.workstation ? workstationSnapAt(basePos, dragStartRotation, fi.workstation, SINGLE_PLACEMENT, fi.id) : null;
+        wsSnap = ws;
+        const besideRow = ws ? null : rowSnap(fi, basePos);
+        const wallSnap = ws || besideRow || (isWorkstation(fi) && fi.workstation) ? null : snapFurnitureToWall(basePos, fi);
+        if (ws) {
+          transformFurnitureDuringDrag(draggingFurnitureId, { position: ws.position, rotation: ws.rotation });
+          dragWasWallSnapped = true;                    // let go of the snap: its own turn again
+          wallSnapInfo = null;
+        } else if (wallSnap) {
           transformFurnitureDuringDrag(draggingFurnitureId, { position: wallSnap.position, rotation: wallSnap.rotation });
           if (ROW_PIECES.has(fi.catalogId)) settleRows();
           dragWasWallSnapped = true;
@@ -3327,6 +3376,7 @@
     draggingWallParallel = null;
     draggingCurveHandle = null;
     draggingFurnitureId = null;
+    wsSnap = null;
     draggingEntourageId = null;
     resizingEntourageId = null;
     draggingStairId = null;
@@ -4645,7 +4695,7 @@
   {/if}
   {#if currentPlacingId && currentTool === 'furniture'}
     <div class="absolute top-2 left-1/2 -translate-x-1/2 bg-purple-600 text-white px-3 py-1 rounded-full text-xs shadow">
-      {$t('canvasHints.furniture', { angle: currentPlacingRotation })}
+      {$t(currentPlacingId === WORKSTATION_ID ? 'canvasHints.workstation' : 'canvasHints.furniture', { angle: currentPlacingRotation })}
     </div>
   {/if}
   {#if measuring}
