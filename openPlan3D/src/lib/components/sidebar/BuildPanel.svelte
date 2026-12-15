@@ -3,6 +3,8 @@
   import { t, locale } from '$lib/i18n';
   import { entourageLabels } from '$lib/i18n/entourageLabels';
   import { catalogCategoryLabels, normalizeCatalogSearch } from '$lib/i18n/catalogCategories';
+  import { workstationProducts } from '$lib/workstation/workstationLibrary';
+  import { workstationSpec } from '$lib/workstation/workstationItem';
   import { roomPresetLabels, roomTemplateLabels } from '$lib/i18n/roomLabels';
   import { modalDialog } from '$lib/utils/modalDialog';
   import { openProject } from '$lib/services/projectOpening';
@@ -217,6 +219,11 @@
 
   // Imported models (DXF / DWG, GLB) as cards: in the Workplace plan's Layout stage (with what the designer
   // saved, all its furniture); the search finds them by name.
+  /** Saved workstations the search finds (listed by WorkstationProducts), counted with the catalogue's. */
+  let productMatches = $derived.by(() => {
+    const q = normalizeCatalogSearch(search);
+    return q ? $workstationProducts.filter(p => [p.build.name, workstationSpec(p.build)].some(v => normalizeCatalogSearch(v).includes(q))).length : 0;
+  });
   let myModels = $derived((workplace ? $workplaceStage === 'products' : selectedCategory === 'Favorites') ? [] : ($currentProject?.customModels ?? [])
     .filter(model => !search || normalizeCatalogSearch(model.name).includes(normalizeCatalogSearch(search))));
   /** An imported model's card works like a catalogue card: it arms placing, and a click on a table in
@@ -917,7 +924,8 @@
           </div>
         {/if}
         {#if search}
-          <p class="rw-note">{$t(filtered.length === 1 ? 'objectControls.result' : 'objectControls.results', { count: filtered.length, query: search })}</p>
+          {@const found = filtered.length + productMatches}
+          <p class="rw-note">{$t(found === 1 ? 'objectControls.result' : 'objectControls.results', { count: found, query: search })}</p>
         {/if}
 
         <WorkstationProducts {search} />
