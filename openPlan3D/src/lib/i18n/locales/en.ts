@@ -1797,7 +1797,7 @@ export const en = {
   "customModel.placed": "Placed at the view center. Move or resize the selected item, then save.",
   "customModel.removed": "Unused model removed. Save to keep this change.",
   "customModel.source": "Source URL (optional)",
-  "customModel.cardHint": "Click it, then click the plan to place it, or click a table to put it in every table of that kind (Alt-click: just that one). You can also drag it onto the plan.",
+  "customModel.cardHint": "Click it, then click the plan to place it, or click a table to put it there, then All to fill every table of that kind (Alt-click: all at once). You can also drag it onto the plan.",
   "customModel.place": "Place at view center",
   "customModel.remove": "Remove model",
   "customModel.loading": "Checking model and preparing preview…",

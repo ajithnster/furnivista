@@ -221,7 +221,7 @@
   let myModels = $derived(selectedCategory === 'Favorites' || (workplace && $workplaceStage === 'products') ? [] : ($currentProject?.customModels ?? [])
     .filter(model => !search || normalizeCatalogSearch(model.name).includes(normalizeCatalogSearch(search))));
   /** An imported model's card works like a catalogue card: it arms placing, and a click on a table in
-   *  the plan fills every table of that kind (Alt-click: just that one). */
+   *  the plan replaces that table, then All fills every table of that kind (Alt-click: all at once). */
   function placeMine(id: string) {
     selectedTool.set('furniture');
     placingFurnitureId.set(CUSTOM_PLACING + id);

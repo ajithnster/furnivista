@@ -98,3 +98,19 @@ it('fills only the chairs and tables in one room when asked (the room the droppe
   expect(swapTables('t', 'desk', true, undefined, room)).toBe(1);
   expect(sameRoomIds('s4')).toEqual(new Set(['s3', 's4']));
 });
+
+it('counts the pieces "All" would change before one is swapped, and All changes just those', async () => {
+  const { seatsOfKind, tablesOfKind, swapSeats } = await import('$lib/stores/project');
+  setup();
+  // A drop changes one table; the others of its kind are what "All" offers.
+  expect([...tablesOfKind('d1')].sort()).toEqual(['d0', 'd1', 'd2']);
+  expect(swapTables('d1', '', false, 'm1')).toBe(1);
+  expect(furniture().filter(f => f.customModelId).map(f => f.id)).toEqual(['d1']);
+  // All: undo the single swap, then every one of the kind.
+  undo();
+  expect(tablesOfKind('d1').size).toBe(3);
+  expect(swapTables('d1', '', true, 'm1')).toBe(3);
+  expect(furniture().filter(f => f.customModelId)).toHaveLength(3);
+  expect([...seatsOfKind('c')]).toEqual(['c']);                     // the only chair: nothing more to offer
+  expect(swapSeats('c', 'rockworth_aurex', false)).toBe(1);
+});

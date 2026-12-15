@@ -14,7 +14,7 @@
   import { connectedWallEndpoints } from '$lib/utils/wallEditing';
   import { createDrawScheduler } from '$lib/utils/drawScheduler';
   import { undo, isSeat, isChair, isTable, isTableItem, isTableModel, CHAIR_SPOT, ROW_PIECES, settleRows, swapSeats, swapTables, sameRoomIds, removeAllSeats, removeAllTables, clearSeatSpots, clearTableSpots, TABLE_SPOT, deleteElements, updateFurniture } from '$lib/stores/project';
-  import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors, revealSelection, layersListOpen, workstationDraft, workstationDraftColors, workstationToPlace, workstationBlock, addWorkstations, swapTablesForWorkstation } from '$lib/stores/project';
+  import { activeFloor, selectedTool, selectedElementId, selectedElementIds, selectedRoomId, addWall, addDoor, addWindow, updateWall, moveWallEndpoint, moveWallGeometryDuringDrag, updateDoor, updateWindow, addFurniture, moveFurniture, transformFurnitureDuringDrag, rotateFurniture, rotateSelection, setFurnitureRotation, scaleFurniture, removeElement, placingFurnitureId, placingRotation, placingDoorType, placingWindowType, detectedRoomsStore, duplicateDoor, duplicateWindow, duplicateFurniture, duplicateSelection, pasteSelection, moveWallParallel, splitWall, wallSplitIntersectsOpening, snapEnabled, placingStair, addStair, moveStair, updateStair, placingColumn, placingColumnShape, addColumn, moveColumn, updateColumn, calibrationMode, calibrationPoints, updateBackgroundImage, setBackgroundImage, canvasZoom, canvasMinimumZoom, canvasCamX, canvasCamY, panMode, showFurnitureStore, addGuide, moveGuide, removeGuide, beginUndoGroup, endUndoGroup, layerVisibility, updateRoom, addMeasurement, updateMeasurement, removeMeasurement, addAnnotation, removeAnnotation, updateAnnotation, addTextAnnotation, removeTextAnnotation, updateTextAnnotation, moveTextAnnotation, toggleFurnitureLock, toggleSelectionLock, createGroup, ungroupElements, findGroupForElement, placingEntourageId, addEntourageItem, moveEntourage, resizeEntourage, currentProject, elevationWallId, elevationPickMode, doorJoinMode, joinScanDoors, revealSelection, layersListOpen, workstationDraft, workstationDraftColors, workstationToPlace, workstationBlock, addWorkstations, swapTablesForWorkstation, seatsOfKind, tablesOfKind, tablesForWorkstation } from '$lib/stores/project';
   import { WORKSTATION_ID, SINGLE_PLACEMENT, isWorkstation, workstationSize, workstationColors, arrayPositions, workstationLabel, type WorkstationArray } from '$lib/workstation/workstationItem';
   import { seatSides, snapWorkstation, type WorkstationSnap } from '$lib/workstation/workstationSnap';
   import type { WorkstationBuild } from '$lib/models/types';
@@ -387,7 +387,7 @@
   }
   function removeAllOfKind(k: { chairs: boolean; spot: boolean }) {
     const n = k.spot ? (k.chairs ? clearSeatSpots() : clearTableSpots()) : k.chairs ? removeAllSeats() : removeAllTables();
-    notice(!k.spot ? `Removed ${n} ${k.chairs ? 'chairs' : 'tables'}: drop a ${k.chairs ? 'chair' : 'table'} on any dashed spot to fill them all`
+    notice(!k.spot ? `Removed ${n} ${k.chairs ? 'chairs' : 'tables'}: drop a ${k.chairs ? 'chair' : 'table'} on a dashed spot, then All to fill them all`
       : `Removed ${n} ${k.chairs ? 'chair' : 'table'} spots (undo to bring them back)`, 6000);
   }
   /** "Remove this one" on a table: its place stays as a table spot (removing the spot deletes it). */
@@ -2630,8 +2630,8 @@
     // Column and stair placement moved earlier (before select-mode handlers)
 
     if (tool === 'furniture' && currentPlacingId) {
-      if (currentPlacingId === WORKSTATION_ID && tryWorkstationSwap(wp, !e.altKey)) return;
-      if (currentPlacingId !== WORKSTATION_ID && trySeatSwap(currentPlacingId, wp, !e.altKey)) return;
+      if (currentPlacingId === WORKSTATION_ID && tryWorkstationSwap(wp, e.altKey)) return;
+      if (currentPlacingId !== WORKSTATION_ID && trySeatSwap(currentPlacingId, wp, e.altKey)) return;
       const placingModel = customPlacingId(currentPlacingId);
       if (placingModel) {
         try { placeCustomModelAt(placingModel, { x: snap(wp.x), y: snap(wp.y) }, currentPlacingRotation, true); }
@@ -3834,12 +3834,13 @@
     dragPreview = null;
   }
 
-  // A chair dropped (or click-placed) on a chair in the plan replaces every chair of that kind on this
-  // floor, keeping their spots and directions (Alt: just that one). Returns true when it swapped.
+  // A chair dropped (or click-placed) on a chair in the plan replaces that chair, keeping its spot and
+  // direction; "All" then changes every chair of that kind on this floor (Alt: all at once). Returns true
+  // when it swapped.
   let seatSwapNotice = $state<string | null>(null);
   let seatSwapTimer: ReturnType<typeof setTimeout> | undefined;
   // Top right of the plan: "Remove all chairs" turns every chair into a chair spot (drop a chair on any
-  // spot to fill them all); with only spots left, "Clear chair spots" deletes them. One undo step each.
+  // spot, then All, to fill them all); with only spots left, "Clear chair spots" deletes them. One undo step each.
   const seatCount = $derived(($activeFloor?.furniture ?? []).filter(fi => isChair(fi.catalogId)).length);
   const spotCount = $derived(($activeFloor?.furniture ?? []).filter(fi => fi.catalogId === CHAIR_SPOT).length);
   const tableCount = $derived(($activeFloor?.furniture ?? []).filter(isTableItem).length);
@@ -3871,16 +3872,38 @@
     const count = (currentFloor?.furniture ?? []).filter(f => ids.has(f.id) && before.get(f.id) !== sig(f)).length;
     return count > 1 && count < n ? { ids, count } : undefined;
   }
+  /** After a drop that changed just the piece dropped on: the others of its kind, offered as All (n) and
+   *  This room (n). */
+  type MoreOffer = { targetId: string; catalogId: string; tables: boolean; workstation?: { build: WorkstationBuild; partColors: Record<string, string> };
+    count: number; room?: { ids: Set<string>; count: number } };
+  let more = $state<MoreOffer | null>(null);
+  /** Before changing one piece: what "All" and "This room" would change (null when it is the only one). */
+  function moreOf(targetId: string, kind: (id: string, within?: ReadonlySet<string>) => Set<string>, rest: Omit<MoreOffer, 'targetId' | 'count' | 'room'>): MoreOffer | null {
+    const count = kind(targetId).size;
+    if (count < 2) return null;
+    const ids = sameRoomIds(targetId), inRoom = ids ? kind(targetId, ids).size : 0;
+    return { targetId, count, room: ids && inRoom > 1 && inRoom < count ? { ids, count: inRoom } : undefined, ...rest };
+  }
+  /** Change the others too: every piece of the kind (or those in the room), as one step after the first. */
+  function changeMore(roomOnly: boolean) {
+    const j = more; if (!j) return;
+    more = null;
+    undo();
+    const within = roomOnly ? j.room?.ids : undefined;
+    const n = j.workstation ? swapTablesForWorkstation(j.targetId, j.workstation.build, j.workstation.partColors, true, within)
+      : j.tables ? swapTables(j.targetId, j.catalogId, true, customPlacingId(j.catalogId) ?? undefined, within) : swapSeats(j.targetId, j.catalogId, true, within);
+    notice(n ? (roomOnly ? `Changed the ${n} in this room` : `Changed all ${n}`) : null, 4000);
+  }
   function notice(text: string | null, ms = 5000) {
-    if (text !== seatSwapNotice) justOne = null;
+    if (text !== seatSwapNotice) { justOne = null; more = null; }
     seatSwapNotice = text;
     clearTimeout(seatSwapTimer);
-    seatSwapTimer = setTimeout(() => { seatSwapNotice = null; justOne = null; }, ms);
+    seatSwapTimer = setTimeout(() => { seatSwapNotice = null; justOne = null; more = null; }, ms);
     markDirty();
   }
   function clearSeats() {
     const n = removeAllSeats();
-    notice(n ? `Removed ${n} chair${n === 1 ? '' : 's'}: drop a chair on any dashed spot to fill them all` : null, 7000);
+    notice(n ? `Removed ${n} chair${n === 1 ? '' : 's'}: drop a chair on a dashed spot, then All to fill them all` : null, 7000);
   }
   function clearSpots() {
     const n = clearSeatSpots();
@@ -3915,8 +3938,8 @@
     settleRows();
   }
 
-  /** A workstation product clicked onto a table (desk, table spot, another workstation…): every table of
-   *  that kind becomes the product in place (Alt: just that one), with Just this one / this room after. */
+  /** A workstation product clicked onto a table (desk, table spot, another workstation…): that table becomes
+   *  the product in place, with All / This room after (Alt: every table of that kind, with Just this one). */
   function tryWorkstationSwap(wp: Point, all: boolean): boolean {
     if (!currentFloor) return false;
     const hit = _findFurnitureAt(wp, currentFloor.furniture.filter(isTableItem));
@@ -3924,12 +3947,14 @@
     const { build, partColors } = workstationPlacing();
     const before = new Map(currentFloor.furniture.map(f => [f.id, JSON.stringify([f.catalogId, f.customModelId, f.workstation])]));
     const from = hit.catalogId === TABLE_SPOT ? null : customModelName(hit, get(currentProject)) ?? (hit.workstation ? workstationLabel(hit.workstation) : getCatalogItem(hit.catalogId)?.name ?? 'table');
+    const offer = all ? null : moreOf(hit.id, tablesForWorkstation, { catalogId: WORKSTATION_ID, tables: true, workstation: { build, partColors } });
     const n = swapTablesForWorkstation(hit.id, build, partColors, all);
     if (!n) return false;
     selectedElementId.set(hit.id); selectedTool.set('select'); placingFurnitureId.set(null);
     const to = workstationLabel(build);
     notice(from === null ? `Filled ${n > 1 ? `all ${n} table spots` : 'the table spot'} with ${to}`
-      : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
+      : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 || offer ? 10000 : 4000);
+    more = offer;
     if (n > 1) {
       const ids = sameRoomIds(hit.id);
       const changed = (f: FurnitureItem) => before.get(f.id) !== JSON.stringify([f.catalogId, f.customModelId, f.workstation]);
@@ -3947,31 +3972,35 @@
     const model = modelId ? project?.customModels?.find(m => m.id === modelId) : undefined;
     const from = customModelName(hit, project) ?? getCatalogItem(hit.catalogId)?.name ?? 'chair';
     const to = model?.name ?? getCatalogItem(catalogId)?.name ?? 'chair';
-    // An imported table (DXF / DWG / GLB card) dropped on a table fills every table of that kind, in place.
+    // An imported table (DXF / DWG / GLB card) dropped on a table replaces it in place (All: every table of that kind).
     if (modelId) {
       if (!isTableModel(model) || !isTableItem(hit) || hit.customModelId === modelId) return false;
     } else if (hit.catalogId === catalogId && !hit.customModelId || ROW_PIECES.has(hit.catalogId) && ROW_PIECES.has(catalogId) && !hit.customModelId) return false;
-    // Tables: a table or workstation dropped on a table fills every table of that kind, in place.
+    // Tables: a table or workstation dropped on a table replaces it in place (All: every table of that kind).
     if (modelId || isTable(catalogId) && !isSeat(catalogId) && isTableItem(hit)) {
       const before = new Map((currentFloor?.furniture ?? []).map(f => [f.id, `${f.catalogId}|${f.customModelId ?? ''}`]));
+      const offer = all ? null : moreOf(hit.id, tablesOfKind, { catalogId, tables: true });
       const n = swapTables(hit.id, catalogId, all, modelId ?? undefined);
       if (!n) return false;
       selectedElementId.set(null); selectedTool.set('select'); placingFurnitureId.set(null);
       notice(hit.catalogId === TABLE_SPOT ? `Filled ${n > 1 ? `all ${n} table spots` : 'the table spot'} with ${to}`
-        : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
+        : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 || offer ? 10000 : 4000);
+      more = offer;
       if (n > 1) justOne = { targetId: hit.id, catalogId, tables: true, room: roomOffer(hit.id, before, n) };
       return true;
     }
     if (!isSeat(catalogId) || !isSeat(hit.catalogId)) return false;
     const before = new Map((currentFloor?.furniture ?? []).map(f => [f.id, `${f.catalogId}|${f.customModelId ?? ''}`]));
+    const offer = all ? null : moreOf(hit.id, seatsOfKind, { catalogId, tables: false });
     const n = swapSeats(hit.id, catalogId, all);
     if (!n) return false;
     selectedElementId.set(null);
     selectedTool.set('select');
     placingFurnitureId.set(null);
     const spots = hit.catalogId === CHAIR_SPOT;
-    notice(spots ? `Filled all ${n} chair spot${n === 1 ? '' : 's'} with ${to}`
-      : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 ? 10000 : 4000);
+    notice(spots ? (n > 1 ? `Filled all ${n} chair spots with ${to}` : `Filled the chair spot with ${to}`)
+      : n > 1 ? `Replaced all ${n} × ${from} with ${to}` : `Replaced ${from} with ${to}`, n > 1 || offer ? 10000 : 4000);
+    more = offer;
     if (n > 1) justOne = { targetId: hit.id, catalogId, tables: false, room: roomOffer(hit.id, before, n) };
     return true;
   }
@@ -3990,7 +4019,7 @@
     const pos = { x: snap(wp.x), y: snap(wp.y) };
 
     if (itemType === 'furniture') {
-      if (trySeatSwap(itemId, wp, !e.altKey)) return;
+      if (trySeatSwap(itemId, wp, e.altKey)) return;
       beginUndoGroup();
       let id: string;
       try { id = addFurniture(itemId, pos); settlePlacedPiece(id); } finally { endUndoGroup('Placed furniture'); }
@@ -3998,7 +4027,7 @@
       selectedTool.set('select');
       placingFurnitureId.set(null);
     } else if (itemType === 'custom-model') {      // an imported model's card (Workplace catalogue)
-      if (trySeatSwap(CUSTOM_PLACING + itemId, wp, !e.altKey)) return;
+      if (trySeatSwap(CUSTOM_PLACING + itemId, wp, e.altKey)) return;
       try { placeCustomModelAt(itemId, pos); } catch { /* the model or floor is gone: nothing to place */ }
     } else if (itemType === 'door' || itemType === 'window') {
       const target = openingDropTarget(wp, currentFloor?.walls ?? []);
@@ -4346,8 +4375,14 @@
   <!-- Move / remove one or all chairs or tables: the bar above the clicked piece. -->
   <!-- Seat swap confirmation ("Replaced 56 Office Chairs with …") -->
   {#if seatSwapNotice}
-    <div role="status" class="absolute bottom-16 left-1/2 -translate-x-1/2 z-30 bg-slate-800/90 text-white text-xs font-medium pl-3.5 {justOne ? 'pr-1' : 'pr-3.5'} py-1 rounded-full shadow-lg flex items-center gap-2 {justOne ? '' : 'pointer-events-none'}">
+    <div role="status" class="absolute bottom-16 left-1/2 -translate-x-1/2 z-30 bg-slate-800/90 text-white text-xs font-medium pl-3.5 {justOne || more ? 'pr-1' : 'pr-3.5'} py-1 rounded-full shadow-lg flex items-center gap-2 {justOne || more ? '' : 'pointer-events-none'}">
       <span>{seatSwapNotice}</span>
+      {#if more}
+        {#if more.room}
+          <button type="button" onclick={() => changeMore(true)} class="bg-white text-slate-800 font-semibold px-2.5 py-1 rounded-full hover:bg-slate-100">This room ({more.room.count})</button>
+        {/if}
+        <button type="button" onclick={() => changeMore(false)} class="bg-white text-slate-800 font-semibold px-2.5 py-1 rounded-full hover:bg-slate-100">All {more.count}</button>
+      {/if}
       {#if justOne}
         {#if justOne.room}
           <button type="button" onclick={onlyThisRoom} class="bg-white text-slate-800 font-semibold px-2.5 py-1 rounded-full hover:bg-slate-100">Just this room ({justOne.room.count})</button>

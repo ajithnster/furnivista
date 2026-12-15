@@ -412,13 +412,19 @@ export function isSeat(catalogId: string): boolean {
 /** Swap the seat `targetId` for catalogue item `catalogId`; with `all`, every seat of the same kind on
  *  this floor (same catalogue id and custom model). Position and direction stay; size, colour and
  *  material overrides belonged to the old model and are dropped. One undo step. Returns the count. */
+/** The seats a fill-all from seat `targetId` changes: every one of its kind on this floor (in `within`). */
+export function seatsOfKind(targetId: string, within?: ReadonlySet<string>): Set<string> {
+  const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
+  if (!floor || !target) return new Set();
+  return new Set(floor.furniture.filter(fi => fi.catalogId === target.catalogId && fi.customModelId === target.customModelId && (!within || within.has(fi.id))).map(fi => fi.id));
+}
 export function swapSeats(targetId: string, catalogId: string, all: boolean, within?: ReadonlySet<string>): number {
   const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
   if (!floor || !target) return 0;
-  // Compare with the kind as it was: the target itself changes during the loop.
-  const fromId = target.catalogId, fromModel = target.customModelId;
-  const hits = (fi: FurnitureItem) => all ? fi.catalogId === fromId && fi.customModelId === fromModel && (!within || within.has(fi.id)) : fi.id === targetId;
-  const count = floor.furniture.filter(hits).length;
+  // Chosen before anything changes: the target itself changes during the loop.
+  const chosen = all ? seatsOfKind(targetId, within) : new Set([targetId]);
+  const hits = (fi: FurnitureItem) => chosen.has(fi.id);
+  const count = chosen.size;
   mutate((f) => {
     for (const fi of f.furniture) {
       if (!hits(fi)) continue;
@@ -503,6 +509,13 @@ export function rowNeighbours(fi: FurnitureItem, items: FurnitureItem[]): { left
  *  this floor. Each keeps its position, direction and footprint (so a filled layout stays as drawn);
  *  colour and material overrides are dropped. Workstations then get their row pieces (see ROW_PIECES).
  *  One undo step. Returns the count. */
+/** The tables a fill-all from table `targetId` changes: every one of its kind on this floor (in `within`). */
+export function tablesOfKind(targetId: string, within?: ReadonlySet<string>): Set<string> {
+  const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
+  if (!floor || !target) return new Set();
+  const fromKind = kindOf(target.catalogId), fromModel = target.customModelId;
+  return new Set(floor.furniture.filter(fi => kindOf(fi.catalogId) === fromKind && fi.customModelId === fromModel && (!within || within.has(fi.id))).map(fi => fi.id));
+}
 export function swapTables(targetId: string, catalogId: string, all: boolean, customModelId?: string, within?: ReadonlySet<string>): number {
   const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
   if (!floor || !target) return 0;
@@ -510,9 +523,9 @@ export function swapTables(targetId: string, catalogId: string, all: boolean, cu
   const model = customModelId ? get(currentProject)?.customModels?.find(m => m.id === customModelId) : undefined;
   if (customModelId && !model) return 0;
   if (model) catalogId = model.catalogId ?? 'custom-model';
-  const fromKind = kindOf(target.catalogId), fromModel = target.customModelId;
-  const hits = (fi: FurnitureItem) => all ? kindOf(fi.catalogId) === fromKind && fi.customModelId === fromModel && (!within || within.has(fi.id)) : fi.id === targetId;
-  const count = floor.furniture.filter(hits).length;
+  const chosen = all ? tablesOfKind(targetId, within) : new Set([targetId]);
+  const hits = (fi: FurnitureItem) => chosen.has(fi.id);
+  const count = chosen.size;
   mutate((f) => {
     for (const fi of f.furniture) {
       if (!hits(fi)) continue;
@@ -531,14 +544,21 @@ export function swapTables(targetId: string, catalogId: string, all: boolean, cu
  *  table of the same kind on this floor (a workstation: every one of the same build), optionally only
  *  those in `within`. Each keeps its place; its run follows the table's long side, and a single-sided one
  *  turns its seats towards the chairs that were at the table. One undo step. Returns the count. */
-export function swapTablesForWorkstation(targetId: string, build: WorkstationBuild, partColors: Record<string, string>, all: boolean, within?: ReadonlySet<string>): number {
+/** The tables a workstation product fills from table `targetId` with "all": every table of its kind on this
+ *  floor (a workstation: every one of the same build), in `within` if given. */
+export function tablesForWorkstation(targetId: string, within?: ReadonlySet<string>): Set<string> {
   const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
-  if (!floor || !target || !isTableItem(target)) return 0;
+  if (!floor || !target) return new Set();
   const sameKind = (fi: FurnitureItem) => target.catalogId === WORKSTATION_ID
     ? fi.catalogId === WORKSTATION_ID && JSON.stringify(fi.workstation) === JSON.stringify(target.workstation)
     : kindOf(fi.catalogId) === kindOf(target.catalogId) && fi.customModelId === target.customModelId;
+  return new Set(floor.furniture.filter(fi => sameKind(fi) && (!within || within.has(fi.id))).map(fi => fi.id));
+}
+export function swapTablesForWorkstation(targetId: string, build: WorkstationBuild, partColors: Record<string, string>, all: boolean, within?: ReadonlySet<string>): number {
+  const floor = get(activeFloor), target = floor?.furniture.find(f => f.id === targetId);
+  if (!floor || !target || !isTableItem(target)) return 0;
   // Chosen before anything changes: the target itself is changed in the loop.
-  const chosen = new Set(floor.furniture.filter(fi => all ? sameKind(fi) && (!within || within.has(fi.id)) : fi.id === targetId).map(fi => fi.id));
+  const chosen = all ? tablesForWorkstation(targetId, within) : new Set([targetId]);
   const seats = floor.furniture.filter(fi => isSeat(fi.catalogId));
   const count = chosen.size;
   mutate((f) => {
