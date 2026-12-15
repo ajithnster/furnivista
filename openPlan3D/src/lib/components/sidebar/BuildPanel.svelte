@@ -217,8 +217,9 @@
     (favoriteIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog).filter(inStage)
   );
 
-  // Imported models (DXF / DWG, GLB) as cards at the head of the Workplace catalogue; the search finds them by name.
-  let myModels = $derived(selectedCategory === 'Favorites' || (workplace && $workplaceStage === 'products') ? [] : ($currentProject?.customModels ?? [])
+  // Imported models (DXF / DWG, GLB) as cards: in the Workplace plan's Layout stage (with what the designer
+  // saved, all its furniture); the search finds them by name.
+  let myModels = $derived((workplace ? $workplaceStage === 'products' : selectedCategory === 'Favorites') ? [] : ($currentProject?.customModels ?? [])
     .filter(model => !search || normalizeCatalogSearch(model.name).includes(normalizeCatalogSearch(search))));
   /** An imported model's card works like a catalogue card: it arms placing, and a click on a table in
    *  the plan replaces that table, then All fills every table of that kind (Alt-click: all at once). */
@@ -826,16 +827,49 @@
       </div>
 
     {:else if activeTab === 'objects' && workplace}
-      <!-- Workplace catalogue: product cards in the Rockworth look. Same search, favourites, recent list,
-           click-to-place and drag-and-drop as the House plan catalogue below. -->
+      <!-- Workplace catalogue in the Rockworth look. 1 Layout: only the visitor's own furniture, what the
+           workstation designer saved and what was imported from drawings (no built-in pieces). 2 Products:
+           the finished products, saved workstations first; the search covers both. -->
       <div class="rw-catalogue">
-        <!-- Own furniture from AutoCAD drawings (DXF / DWG) only: the office sidebar stays a catalogue. -->
         {#if $workplaceStage === 'layout'}
           <WorkstationCard />
           <CustomModelPanel cadOnly onLayout={cadLayouts ? layoutFromFurniture : undefined} />
+          <div class="rw-search">
+            <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+            <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
+            {#if search}
+              <button class="rw-search-button" onclick={() => search = ''} title={$t('objectControls.clear')} aria-label={$t('objectControls.clear')}>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            {/if}
+          </div>
+          <WorkstationProducts {search} />
+          {#if myModels.length || search}
+            <section class="flex flex-col gap-2.5">
+              <h3 class="rw-label">{$t('customModel.imported')}</h3>
+              {#if myModels.length}
+                <div class="grid grid-cols-2 gap-3">
+                  {#each myModels as model (model.id)}
+                    <div class="relative">
+                      <button class="rw-card" class:rw-placing={currentPlacing === CUSTOM_PLACING + model.id} onclick={() => placeMine(model.id)} draggable="true" title={$t('customModel.cardHint')}
+                        ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'custom-model'); e.dataTransfer?.setData('application/o3d-id', model.id); }}>
+                        <span class="rw-card-image"><CustomModelThumbnail modelId={model.id} sha256={model.sha256} name={model.name} /></span>
+                        <span class="rw-card-text">
+                          <span class="rw-card-name">{model.name}</span>
+                          <span class="rw-card-size">{Math.round(model.width * 10) / 10} × {Math.round(model.depth * 10) / 10} cm</span>
+                        </span>
+                      </button>
+                      <span class="rw-mine">{$t('customModel.mine')}</span>
+                    </div>
+                  {/each}
+                </div>
+              {:else}
+                <p class="rw-note">{$t('customModel.noneMatch', { query: search })}</p>
+              {/if}
+            </section>
+          {/if}
+          <button class="rw-next" onclick={() => setWorkplaceStage('products')}>{$t('stage.next')} →</button>
         {:else}
-          <WorkstationProducts />
-        {/if}
         <div class="rw-search">
           <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
           <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
@@ -861,6 +895,7 @@
           <p class="rw-note">{$t(filtered.length === 1 ? 'objectControls.result' : 'objectControls.results', { count: filtered.length, query: search })}</p>
         {/if}
 
+        <WorkstationProducts {search} />
         <!-- Recent: one compact row of the last four pieces placed -->
         {#if !search && selectedCategory !== 'Favorites' && recentItems.length > 0}
           <section class="rw-recent">
@@ -880,21 +915,8 @@
           </section>
         {/if}
 
-        <!-- Products: two columns of equal cards; the visitor's own imported models first -->
+        <!-- Products: two columns of equal cards -->
         <div class="grid grid-cols-2 gap-3">
-          {#each myModels as model (model.id)}
-            <div class="relative">
-              <button class="rw-card" class:rw-placing={currentPlacing === CUSTOM_PLACING + model.id} onclick={() => placeMine(model.id)} draggable="true" title={$t('customModel.cardHint')}
-                ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'custom-model'); e.dataTransfer?.setData('application/o3d-id', model.id); }}>
-                <span class="rw-card-image"><CustomModelThumbnail modelId={model.id} sha256={model.sha256} name={model.name} /></span>
-                <span class="rw-card-text">
-                  <span class="rw-card-name">{model.name}</span>
-                  <span class="rw-card-size">{Math.round(model.width * 10) / 10} × {Math.round(model.depth * 10) / 10} cm</span>
-                </span>
-              </button>
-              <span class="rw-mine">{$t('customModel.mine')}</span>
-            </div>
-          {/each}
           {#each filtered as item (item.id)}
             {@const name = furnitureName(item.id, $locale)}
             <div class="relative">
@@ -921,8 +943,6 @@
         {#if selectedCategory === 'Favorites' && filtered.length === 0}
           <p class="rw-note text-center py-6">{$t('buildTools.noFavorites')}</p>
         {/if}
-        {#if $workplaceStage === 'layout'}
-          <button class="rw-next" onclick={() => setWorkplaceStage('products')}>{$t('stage.next')} →</button>
         {/if}
       </div>
 

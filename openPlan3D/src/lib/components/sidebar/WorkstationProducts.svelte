@@ -1,7 +1,9 @@
 <script lang="ts">
-  /** Workplace plan, Products stage: the finished workstation products (saved from the builder), placed
-   *  like the chairs: one at a time, or as a group of rows × workstations. */
+  /** Workplace plan: the finished workstation products (saved from the designer), placed like the chairs:
+   *  one at a time, or as a group of rows × workstations. Shown in both stages; `search` narrows them
+   *  (by name and specification), as it does the catalogue below. */
   import { t } from '$lib/i18n';
+  import { normalizeCatalogSearch } from '$lib/i18n/catalogCategories';
   import { placingFurnitureId, selectedTool, workstationBlock, workstationToPlace } from '$lib/stores/project';
   import { SINGLE_PLACEMENT, WORKSTATION_ID, clusterCosting, formatRupees, workstationColors, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
@@ -11,7 +13,12 @@
   /** A product open in the designer to edit it. */
   let editing = $state<WorkstationProduct | null>(null);
 
+  let { search = '' }: { search?: string } = $props();
   let chosen = $state<string | null>(null);
+  let shown = $derived.by(() => {
+    const q = normalizeCatalogSearch(search);
+    return q ? $workstationProducts.filter(p => [p.build.name, workstationSpec(p.build)].some(v => normalizeCatalogSearch(v).includes(q))) : $workstationProducts;
+  });
   let placing = $derived($placingFurnitureId === WORKSTATION_ID && chosen !== null);
   let group = $derived($workstationBlock.rows * $workstationBlock.cols > 1);
 
@@ -46,9 +53,11 @@
   <h3 id="wsp-title" class="wsp-title">{$t('workstation.products')}</h3>
   {#if !$workstationProducts.length}
     <p class="wsp-note">{$t('workstation.noProducts')}</p>
+  {:else if !shown.length}
+    <p class="wsp-note">{$t('workstation.noProductsMatch', { query: search })}</p>
   {:else}
     <div class="grid grid-cols-2 gap-3">
-      {#each $workstationProducts as product (product.id)}
+      {#each shown as product (product.id)}
         <div class="relative">
           <button type="button" class="wsp-card" class:wsp-on={placing && chosen === product.id} onclick={() => pick(product)}
             aria-pressed={placing && chosen === product.id} title={$t('workstation.placeProduct')}>
