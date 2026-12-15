@@ -73,6 +73,29 @@ SITES = {
 }
 
 
+def _plan_only_start(html: str, site: dict) -> str:
+    """A site that is only the plan editor (no room tabs, no Meeting room) opens on it as written: the
+    page's script, at the end of a page of several MB, would otherwise show the room composer until it
+    runs. Plan mode, the brand header and its texts are set in the markup, and the editor's frame starts
+    loading at once."""
+    if site.get("rooms") or site.get("meeting") is not False:
+        return html
+    from html import escape
+    brand = site.get("brand")
+    html = html.replace("<body>", f'<body class="plan{" brand" if brand else ""}">', 1)
+    html = html.replace('<iframe id="planFrame" ', '<iframe id="planFrame" src="plan/" ', 1)
+    # No tab bars (a lone tab is left out): hidden from the start, so the header does not shift up later.
+    html = html.replace('<div class="tabs" id="roomTabs"></div>', '<div class="tabs" id="roomTabs" hidden></div>', 1)
+    html = html.replace('<div class="tabs meetviews" id="meetViews"></div>', '<div class="tabs meetviews" id="meetViews" hidden></div>', 1)
+    html = html.replace('<span class="planNameLc">house plan</span>', f'<span class="planNameLc">{escape(site["planName"].lower())}</span>')
+    if brand:
+        html = html.replace('<span id="brandName"></span>', f'<span id="brandName">{escape(brand["name"])}</span>', 1)
+        html = html.replace('<span class="planhead-title" id="brandProduct"></span>',
+                            f'<span class="planhead-title" id="brandProduct">{escape(brand["product"])}</span>', 1)
+        html = html.replace("<title>Room Composer</title>", f"<title>{escape(brand['name'])} {escape(brand['product'])}</title>", 1)
+    return html
+
+
 def _site() -> dict:
     name = os.environ.get("SHOWROOM_SITE", "officein")
     if name not in SITES:
@@ -154,6 +177,7 @@ def write(assets_dir: Path) -> Path:
     html = html.replace("\"__ROOMS__\"", json.dumps(_rooms(assets_dir.parent)))
     html = html.replace("\"__MEETING__\"", json.dumps(_meeting()))
     html = html.replace("\"__SITE__\"", json.dumps(_site()))
+    html = _plan_only_start(html, _site())
     out = assets_dir / "demo.html"
     out.write_text(html)
     return out
