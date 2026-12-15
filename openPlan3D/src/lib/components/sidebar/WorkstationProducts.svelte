@@ -1,11 +1,12 @@
 <script lang="ts">
   /** Workplace plan: the finished workstation products (saved from the designer), placed like the chairs:
-   *  one at a time, or as a group of rows × workstations. Shown in both stages; `search` narrows them
-   *  (by name and specification), as it does the catalogue below. */
+   *  one at a time, or as a group of rows × workstations. `search` narrows them (by name and specification),
+   *  as it does the catalogue below. `inLayout` (Layout stage): only the workstations on this plan, one card
+   *  per kind, to place more of; the whole library is in the Products stage. */
   import { t } from '$lib/i18n';
   import { normalizeCatalogSearch } from '$lib/i18n/catalogCategories';
-  import { placingFurnitureId, selectedTool, workstationBlock, workstationToPlace } from '$lib/stores/project';
-  import { SINGLE_PLACEMENT, WORKSTATION_ID, clusterCosting, formatRupees, workstationColors, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
+  import { currentProject, placingFurnitureId, selectedTool, workstationBlock, workstationToPlace } from '$lib/stores/project';
+  import { SINGLE_PLACEMENT, WORKSTATION_ID, clusterCosting, formatRupees, workstationColors, workstationLabel, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
   import { removeWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import WorkstationDesigner from './WorkstationDesigner.svelte';
@@ -13,12 +14,28 @@
   /** A product open in the designer to edit it. */
   let editing = $state<WorkstationProduct | null>(null);
 
-  let { search = '' }: { search?: string } = $props();
+  let { search = '', inLayout = false }: { search?: string; inLayout?: boolean } = $props();
   let chosen = $state<string | null>(null);
+  const key = (build: unknown, colors: unknown) => JSON.stringify([build, colors ?? {}]);
+  /** The workstations on this plan (every floor), one per build and colours: the library's product where
+   *  it is one (to edit it too), else the build as placed. */
+  let placed = $derived.by(() => {
+    const seen = new Map<string, WorkstationProduct>();
+    for (const floor of $currentProject?.floors ?? []) for (const fi of floor.furniture) {
+      if (fi.catalogId !== WORKSTATION_ID || !fi.workstation) continue;
+      const k = key(fi.workstation, fi.partColors);
+      if (seen.has(k)) continue;
+      const own = $workstationProducts.find(p => key(p.build, p.partColors) === k) ?? $workstationProducts.find(p => JSON.stringify(p.build) === JSON.stringify(fi.workstation));
+      seen.set(k, { id: own?.id ?? `placed-${seen.size}`, build: { ...fi.workstation, name: fi.workstation.name || workstationLabel(fi.workstation) }, partColors: { ...(fi.partColors ?? own?.partColors ?? {}) } });
+    }
+    return [...seen.values()];
+  });
+  let listed = $derived(inLayout ? placed : $workstationProducts);
   let shown = $derived.by(() => {
     const q = normalizeCatalogSearch(search);
-    return q ? $workstationProducts.filter(p => [p.build.name, workstationSpec(p.build)].some(v => normalizeCatalogSearch(v).includes(q))) : $workstationProducts;
+    return q ? listed.filter(p => [p.build.name, workstationSpec(p.build)].some(v => normalizeCatalogSearch(v).includes(q))) : listed;
   });
+  const inLibrary = (p: WorkstationProduct) => $workstationProducts.some(q => q.id === p.id);
   let placing = $derived($placingFurnitureId === WORKSTATION_ID && chosen !== null);
   let group = $derived($workstationBlock.rows * $workstationBlock.cols > 1);
 
@@ -50,8 +67,10 @@
 </script>
 
 <section class="wsp" aria-labelledby="wsp-title">
-  <h3 id="wsp-title" class="wsp-title">{$t('workstation.products')}</h3>
-  {#if !$workstationProducts.length}
+  <h3 id="wsp-title" class="wsp-title">{$t(inLayout ? 'workstation.inLayout' : 'workstation.products')}</h3>
+  {#if inLayout && !placed.length}
+    <p class="wsp-note">{$t('workstation.noneInLayout')}</p>
+  {:else if !inLayout && !$workstationProducts.length}
     <p class="wsp-note">{$t('workstation.noProducts')}</p>
   {:else if !shown.length}
     <p class="wsp-note">{$t('workstation.noProductsMatch', { query: search })}</p>
@@ -66,12 +85,14 @@
             <span class="wsp-spec">{workstationSpec(product.build)}</span>
             <span class="wsp-price">{formatRupees(clusterCosting(product.build).price)}</span>
           </button>
-          <button type="button" class="wsp-edit" title={$t('workstation.editProductNamed', { name: product.build.name })}
-            aria-label={$t('workstation.editProductNamed', { name: product.build.name })}
-            onclick={() => { if (chosen === product.id) stop(); editing = product; }}>✎</button>
-          <button type="button" class="wsp-remove" title={$t('workstation.removeProduct', { name: product.build.name })}
+          {#if inLibrary(product)}
+            <button type="button" class="wsp-edit" class:wsp-edit-alone={inLayout} title={$t('workstation.editProductNamed', { name: product.build.name })}
+              aria-label={$t('workstation.editProductNamed', { name: product.build.name })}
+              onclick={() => { if (chosen === product.id) stop(); editing = product; }}>✎</button>
+          {/if}
+          {#if !inLayout}<button type="button" class="wsp-remove" title={$t('workstation.removeProduct', { name: product.build.name })}
             aria-label={$t('workstation.removeProduct', { name: product.build.name })}
-            onclick={() => { if (chosen === product.id) stop(); removeWorkstationProduct(product.id); }}>×</button>
+            onclick={() => { if (chosen === product.id) stop(); removeWorkstationProduct(product.id); }}>×</button>{/if}
         </div>
       {/each}
     </div>
@@ -116,6 +137,7 @@
   .wsp-remove { position: absolute; top: 0.25rem; right: 0.375rem; width: 1.5rem; height: 1.5rem; border-radius: 999px; color: var(--rw-muted, #6e6a60); font-size: 1rem; line-height: 1; }
   .wsp-remove:hover { background: #fee2e2; color: #b91c1c; }
   .wsp-edit { position: absolute; top: 0.25rem; right: 2rem; width: 1.5rem; height: 1.5rem; border-radius: 999px; color: var(--rw-muted, #6e6a60); font-size: 0.8125rem; line-height: 1; }
+  .wsp-edit-alone { right: 0.375rem; }
   .wsp-edit:hover { background: var(--rw-olive-soft, #eef0e4); color: var(--rw-charcoal, #252925); }
   .wsp-place { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-radius: 12px; background: var(--rw-olive-soft, #eef0e4); }
   .wsp-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 10px; background: #fff; }

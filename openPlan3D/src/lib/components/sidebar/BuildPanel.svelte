@@ -227,6 +227,12 @@
     selectedTool.set('furniture');
     placingFurnitureId.set(CUSTOM_PLACING + id);
   }
+  /** Layout stage: the chairs on this plan (every floor), to place more of; the search narrows them. */
+  let layoutSeats = $derived.by(() => {
+    const ids = new Set(($currentProject?.floors ?? []).flatMap(f => f.furniture).filter(fi => !fi.customModelId && isSeat(fi.catalogId) && fi.catalogId !== 'chair_spot').map(fi => fi.catalogId));
+    const s = normalizeCatalogSearch(search);
+    return furnitureCatalog.filter(f => ids.has(f.id) && (!s || [f.name, furnitureName(f.id, $locale)].some(v => normalizeCatalogSearch(v).includes(s))));
+  });
   let filtered = $derived(
     (() => {
       const s = normalizeCatalogSearch(search);
@@ -827,9 +833,9 @@
       </div>
 
     {:else if activeTab === 'objects' && workplace}
-      <!-- Workplace catalogue in the Rockworth look. 1 Layout: only the visitor's own furniture, what the
-           workstation designer saved and what was imported from drawings (no built-in pieces). 2 Products:
-           the finished products, saved workstations first; the search covers both. -->
+      <!-- Workplace catalogue in the Rockworth look. 1 Layout: only what is in this layout: the workstations
+           and chairs on the plan, and the furniture imported into it (no built-in pieces, no library). 2 Products:
+           everything to bring in, saved workstations first; the search covers both. -->
       <div class="rw-catalogue">
         {#if $workplaceStage === 'layout'}
           <WorkstationCard />
@@ -843,7 +849,25 @@
               </button>
             {/if}
           </div>
-          <WorkstationProducts {search} />
+          <WorkstationProducts {search} inLayout />
+          {#if layoutSeats.length}
+            <section class="flex flex-col gap-2.5">
+              <h3 class="rw-label">{$t('stage.chairsInLayout')}</h3>
+              <div class="grid grid-cols-2 gap-3">
+                {#each layoutSeats as item (item.id)}
+                  {@const name = furnitureName(item.id, $locale)}
+                  <button class="rw-card" class:rw-placing={currentPlacing === item.id} onclick={() => onFurnitureClick(item)} draggable="true"
+                    ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}>
+                    <span class="rw-card-image"><FurnitureThumbnail catalogId={item.id} {name} color={item.color} /></span>
+                    <span class="rw-card-text">
+                      <span class="rw-card-name">{name}</span>
+                      <span class="rw-card-size">{item.width} × {item.depth} cm</span>
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </section>
+          {/if}
           {#if myModels.length || search}
             <section class="flex flex-col gap-2.5">
               <h3 class="rw-label">{$t('customModel.imported')}</h3>
