@@ -8,6 +8,7 @@
  * central screen; a single-sided one has its screen along the back. Seat side = front (+y at rotation 0).
  */
 import type { FurnitureItem, Floor, Point, Project } from '$lib/models/types';
+import { translate, type TranslationKey } from '$lib/i18n';
 import { SEAT_D, SEAT_W, END_PANEL, TOP_H, freePartsOf, freeSize, screenHeight, seatsAlong, seatsOf } from './workstationGeometry';
 import {
   DEFAULT_OPTIONS, SEAT_CHOICES, clusterCosting, clusterName, clusterParts, requirements, PARTS, assemblyFlags, resizeAssembly,
@@ -161,15 +162,48 @@ export type WorkstationColors = Record<WorkstationPart, string>;
 const DEFAULT_COLORS: Omit<WorkstationColors, 'screen'> = { top: '#c9a77c', panel: '#e6e1d8', frame: '#b8bcc2', pedestal: '#e6e1d8' };
 export const GLASS_COLOR = '#cfe6f2', FABRIC_COLOR = '#5f7f8f';
 
-/** Colours offered for each part: [colour, translation key of its name]. */
-export const PART_PALETTES: Record<WorkstationPart | 'fabric', [string, string][]> = {
-  top: [['#c9a77c', 'workstation.oak'], ['#7a5236', 'workstation.walnut'], ['#d9c39a', 'workstation.maple'], ['#ecebe6', 'workstation.white'], ['#8d8f8f', 'workstation.grey'], ['#3a3a3a', 'workstation.black']],
-  screen: [['#cfe6f2', 'workstation.clear'], ['#e9eef0', 'workstation.frosted'], ['#9aa5ab', 'workstation.tinted'], ['#b9d4b0', 'workstation.greenTint']],
-  fabric: [['#5f7f8f', 'workstation.blueGrey'], ['#3d4247', 'workstation.charcoal'], ['#7fa43c', 'workstation.green'], ['#a8423a', 'workstation.red'], ['#c8b79a', 'workstation.beige'], ['#2f4f7f', 'workstation.blue']],
-  panel: [['#e6e1d8', 'workstation.white'], ['#8d8f8f', 'workstation.grey'], ['#c9a77c', 'workstation.oak'], ['#7a5236', 'workstation.walnut'], ['#2f3236', 'workstation.black']],
-  frame: [['#b8bcc2', 'workstation.silver'], ['#2f3236', 'workstation.black'], ['#f0f0ee', 'workstation.white']],
-  pedestal: [['#e6e1d8', 'workstation.white'], ['#8d8f8f', 'workstation.grey'], ['#c9a77c', 'workstation.oak'], ['#7a5236', 'workstation.walnut'], ['#2f3236', 'workstation.black']],
+/** How a finish looks and is made: wood-grain laminate, a plain laminate or paint, powder-coated metal,
+ *  chrome, glass or fabric. */
+export type FinishGroup = 'wood' | 'solid' | 'metal' | 'chrome' | 'glass' | 'fabric';
+/** Finishes offered for each part: [colour, translation key of its name, kind]. The colour is what a
+ *  product stores (partColors), so each finish of a part has its own. */
+export const PART_PALETTES: Record<WorkstationPart | 'fabric', [string, TranslationKey, FinishGroup][]> = {
+  top: [['#c9a77c', 'workstation.oak', 'wood'], ['#d9c39a', 'workstation.maple', 'wood'], ['#a0703f', 'workstation.teak', 'wood'], ['#7a5236', 'workstation.walnut', 'wood'],
+    ['#4b3527', 'workstation.wenge', 'wood'], ['#a39a8e', 'workstation.ashGrey', 'wood'],
+    ['#ecebe6', 'workstation.white', 'solid'], ['#8d8f8f', 'workstation.grey', 'solid'], ['#3a3a3a', 'workstation.black', 'solid']],
+  screen: [['#cfe6f2', 'workstation.clear', 'glass'], ['#e9eef0', 'workstation.frosted', 'glass'], ['#9aa5ab', 'workstation.tinted', 'glass'], ['#b9d4b0', 'workstation.greenTint', 'glass']],
+  fabric: [['#5f7f8f', 'workstation.blueGrey', 'fabric'], ['#3d4247', 'workstation.charcoal', 'fabric'], ['#7fa43c', 'workstation.green', 'fabric'], ['#a8423a', 'workstation.red', 'fabric'], ['#c8b79a', 'workstation.beige', 'fabric'], ['#2f4f7f', 'workstation.blue', 'fabric']],
+  panel: [['#c9a77c', 'workstation.oak', 'wood'], ['#d9c39a', 'workstation.maple', 'wood'], ['#a0703f', 'workstation.teak', 'wood'], ['#7a5236', 'workstation.walnut', 'wood'], ['#4b3527', 'workstation.wenge', 'wood'],
+    ['#e6e1d8', 'workstation.white', 'solid'], ['#8d8f8f', 'workstation.grey', 'solid'], ['#2f3236', 'workstation.black', 'solid']],
+  frame: [['#b8bcc2', 'workstation.silver', 'metal'], ['#55595e', 'workstation.graphite', 'metal'], ['#2f3236', 'workstation.black', 'metal'], ['#f0f0ee', 'workstation.white', 'metal'], ['#d6dade', 'workstation.chrome', 'chrome']],
+  pedestal: [['#c9a77c', 'workstation.oak', 'wood'], ['#a0703f', 'workstation.teak', 'wood'], ['#7a5236', 'workstation.walnut', 'wood'], ['#4b3527', 'workstation.wenge', 'wood'],
+    ['#e6e1d8', 'workstation.white', 'solid'], ['#8d8f8f', 'workstation.grey', 'solid'], ['#2f3236', 'workstation.black', 'solid'],
+    ['#b8bcc2', 'workstation.silver', 'metal'], ['#55595e', 'workstation.graphite', 'metal']],
 };
+/** What a part's colour is as a finish: wood, metal… (a colour not in the palette: the part's usual kind). */
+export function finishGroup(part: WorkstationPart, color: string): FinishGroup {
+  const hit = [...PART_PALETTES[part], ...(part === 'screen' ? PART_PALETTES.fabric : [])].find(([v]) => v.toLowerCase() === color.toLowerCase());
+  return hit?.[2] ?? (part === 'frame' ? 'metal' : 'solid');
+}
+/** The finish's name key, if the colour is one offered for the part. */
+export const finishName = (part: WorkstationPart, color: string): TranslationKey | undefined =>
+  [...PART_PALETTES[part], ...(part === 'screen' ? PART_PALETTES.fabric : [])].find(([v]) => v.toLowerCase() === color.toLowerCase())?.[1];
+/** A workstation's top and frame finishes in short: "Walnut top, chrome frame". */
+export function finishShort(c: Pick<WorkstationConfig, 'privacy'>, partColors: Record<string, string> | undefined, say: (key: TranslationKey) => string, color?: string): string {
+  const colors = workstationColors(c, partColors, color);
+  const top = finishName('top', colors.top), frame = finishName('frame', colors.frame);
+  return [top && `${say(top)} ${say('workstation.partTop').toLowerCase()}`, frame && `${say(frame).toLowerCase()} ${say('workstation.frame')}`].filter(Boolean).join(', ');
+}
+/** The finishes a workstation is in, part by part, in words: "Top: Walnut · Legs and rails: Chrome · …". */
+export function finishSummary(c: Pick<WorkstationConfig, 'privacy' | 'pedestal'>, partColors: Record<string, string> | undefined,
+  say: (key: TranslationKey) => string, color?: string): string {
+  const colors = workstationColors(c, partColors, color);
+  const label: Record<WorkstationPart, TranslationKey> = { top: 'workstation.partTop', screen: 'workstation.partScreen', panel: 'workstation.partPanel', frame: 'workstation.partFrame', pedestal: 'workstation.partPedestal' };
+  return WORKSTATION_PARTS.filter(p => p !== 'pedestal' || c.pedestal).map(p => {
+    const name = finishName(p, colors[p]);
+    return `${say(label[p])}: ${name ? say(name) : colors[p]}`;
+  }).join(' · ');
+}
 export const partPalette = (part: WorkstationPart, c: Pick<WorkstationConfig, 'privacy'>) =>
   part === 'screen' && c.privacy === 'fabric' ? PART_PALETTES.fabric : PART_PALETTES[part];
 
@@ -233,7 +267,7 @@ export function workstationOrders(project: Project | null, floors?: Floor[]): Cl
 
 /** Save the plan's requirements as a CSV file (browser). */
 export function downloadRequirements(project: Project) {
-  const csv = requirementsCsv(projectRequirements(project), project.name || 'plan');
+  const csv = requirementsCsv(projectRequirements(project), project.name || 'plan') + finishesCsv(project);
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url; a.download = `${(project.name || 'plan').replace(/[^\w\- ]+/g, '').trim() || 'plan'} - requirements.csv`;
@@ -248,6 +282,23 @@ const csvCell = (v: unknown) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 const csvRows = (rows: unknown[][]) => rows.map(r => r.map(csvCell).join(',')).join('\n');
+
+/** The plan's workstations by finish: which product, in which finishes, how many (for ordering laminates and coatings). */
+export function finishOrders(project: Project | null): { name: string; finishes: string; qty: number }[] {
+  const out = new Map<string, { name: string; finishes: string; qty: number }>();
+  const say = (key: TranslationKey) => translate('en', key);
+  for (const floor of project?.floors ?? []) for (const item of floor.furniture ?? []) {
+    if (!isWorkstation(item)) continue;
+    const name = workstationLabel(item.workstation!), finishes = finishSummary(item.workstation!, item.partColors, say, item.color), k = `${name}\n${finishes}`;
+    const row = out.get(k) ?? { name, finishes, qty: 0 };
+    row.qty++; out.set(k, row);
+  }
+  return [...out.values()];
+}
+export function finishesCsv(project: Project | null): string {
+  const rows = finishOrders(project);
+  return rows.length ? '\n' + csvRows([['Finishes'], ['Workstation', 'Finishes', 'Qty'], ...rows.map(r => [r.name, r.finishes, r.qty])]) + '\n' : '';
+}
 
 /** One CSV with the three lists (finished products, parts, materials), for ordering and planning. */
 export function requirementsCsv(req: Requirements, title: string): string {

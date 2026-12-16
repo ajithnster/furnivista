@@ -6,7 +6,7 @@
   import { t } from '$lib/i18n';
   import { normalizeCatalogSearch } from '$lib/i18n/catalogCategories';
   import { currentProject, placingFurnitureId, selectedTool, workstationBlock, workstationToPlace } from '$lib/stores/project';
-  import { SINGLE_PLACEMENT, WORKSTATION_ID, clusterCosting, formatRupees, workstationColors, workstationLabel, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
+  import { SINGLE_PLACEMENT, WORKSTATION_ID, clusterCosting, finishShort, formatRupees, workstationColors, workstationLabel, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
   import { removeWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import WorkstationDesigner from './WorkstationDesigner.svelte';
@@ -83,6 +83,7 @@
             <canvas class="wsp-thumb" use:thumbnail={product} aria-hidden="true"></canvas>
             <span class="wsp-name">{product.build.name}</span>
             <span class="wsp-spec">{workstationSpec(product.build)}</span>
+            {#if finishShort(product.build, product.partColors, $t)}<span class="wsp-spec">{finishShort(product.build, product.partColors, $t)}</span>{/if}
             <span class="wsp-price">{formatRupees(clusterCosting(product.build).price)}</span>
           </button>
           {#if inLibrary(product)}
