@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import * as THREE from 'three';
-import { addDrawingDoors, checkedUnit, doorSwings, findStairs, lineDesks, roomName, wallPairs } from '$lib/services/cadLayout';
+import { addDrawingDoors, checkedUnit, doorSwings, findStairs, lineDesks, repeatedChairs, roomName, wallPairs } from '$lib/services/cadLayout';
 
 // Drawings in millimetres: 0.1 cm per unit.
 const MM = 0.1;
@@ -81,4 +81,20 @@ it('trusts the drawing’s dimensions over a header left at inches', () => {
   expect(checkedUnit([0.0254, 'inches'], dims([36, 120, 96, 48, 30, 144]))?.[1]).toBe('inches');
   // Too few dimensions to tell: the header stands.
   expect(checkedUnit([0.0254, 'inches'], dims([900, 2500]))?.[1]).toBe('inches');
+});
+
+it('finds chairs drawn as loose lines by their repeats', () => {
+  // A 55 × 55 cm chair in mm: seat square, back bar, two arms; copied four times 1 m apart.
+  const chair = (ox: number) => [
+    [{ x: ox, y: 0 }, { x: ox + 550, y: 0 }, { x: ox + 550, y: 500 }, { x: ox, y: 500 }, { x: ox, y: 0 }],
+    [{ x: ox, y: 500 }, { x: ox + 550, y: 550 }],
+    [{ x: ox, y: 0 }, { x: ox, y: 450 }],
+    [{ x: ox + 550, y: 0 }, { x: ox + 550, y: 450 }],
+  ];
+  const paths = [0, 1000, 2000, 3000].flatMap(chair);
+  const found = repeatedChairs(paths, MM);
+  expect(found).toHaveLength(4);
+  expect(found.every(c => c.kind === 'chair' && Math.round(c.w * MM) === 55)).toBe(true);
+  // Drawn once only: nothing repeats, no chair.
+  expect(repeatedChairs(chair(0), MM)).toHaveLength(0);
 });

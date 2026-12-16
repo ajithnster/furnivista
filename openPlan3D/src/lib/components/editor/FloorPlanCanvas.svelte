@@ -3988,6 +3988,7 @@
   }
 
   function trySeatSwap(catalogId: string, wp: Point, all: boolean): boolean {
+    if (catalogId === CHAIR_SPOT || catalogId === TABLE_SPOT) return false;      // a spot placed by hand never replaces anything
     // A chair looks for a seat under it first, a table for a table: chair spots round a table often lie
     // within the table's own spot, and the one drawn on top would be found instead.
     const own = !currentFloor || customPlacingId(catalogId) ? null

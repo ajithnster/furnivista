@@ -858,6 +858,20 @@
             {/if}
           </div>
           <WorkstationProducts {search} inLayout />
+          <!-- Spots by hand, where the drawing's chairs or desks were not found: a chair or workstation
+               dropped on one then fills every spot of its kind, as on imported spots. -->
+          <section class="flex flex-col gap-2" aria-labelledby="spots-title">
+            <h3 id="spots-title" class="rw-label">{$t('spots.title')}</h3>
+            <p class="text-xs text-[color:var(--rw-muted,#6e6a60)]">{$t('spots.help')}</p>
+            <div class="grid grid-cols-2 gap-2">
+              {#each [['chair_spot', 'spots.chair'], ['table_spot', 'spots.desk']] as const as [id, key] (id)}
+                <button type="button" class="rw-spot" class:rw-placing={currentPlacing === id} aria-pressed={currentPlacing === id}
+                  onclick={() => { selectedTool.set('furniture'); placingFurnitureId.set(id); }}>
+                  <span class="rw-spot-mark rw-spot-{id}" aria-hidden="true"></span>{$t(key)}
+                </button>
+              {/each}
+            </div>
+          </section>
           {#if layoutSeats.length}
             <section class="flex flex-col gap-2.5">
               <h3 class="rw-label">{$t('stage.chairsInLayout')}</h3>
@@ -1311,4 +1325,10 @@
     flex: none; display: flex; align-items: center; gap: 0.25rem; height: 3.5rem; padding: 0 1rem;
     border-top: 1px solid var(--rw-line, #e2dccf); background: var(--rw-surface, #fbf9f5);
   }
+  .rw-spot { display: flex; align-items: center; gap: 0.5rem; height: 2.4rem; padding: 0 0.75rem; border-radius: 10px; border: 1px solid var(--rw-line, #e2dccf); background: #fff; font-size: 0.8125rem; font-weight: 500; color: var(--rw-charcoal, #252925); }
+  .rw-spot:hover { border-color: var(--rw-olive, #657c3e); }
+  .rw-spot.rw-placing { border-color: var(--rw-olive, #657c3e); box-shadow: 0 0 0 2px rgb(101 124 62 / 0.25); }
+  .rw-spot-mark { flex: none; border: 1.6px dashed #2563eb; background: rgb(37 99 235 / 0.18); }
+  .rw-spot-chair_spot { width: 14px; height: 14px; border-radius: 3px; }
+  .rw-spot-table_spot { width: 22px; height: 12px; border-radius: 2px; }
 </style>

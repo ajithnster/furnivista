@@ -111,6 +111,8 @@ export function readLayout(text: string): CadLayout {
   const straight: { a: XY; b: XY; path: XY[] }[] = [], arcs: { c: XY; a: XY; b: XY; mid: XY }[] = [];
   // Straight lines on dimension and note layers: some drawings put walls there (a wall is a pair of them).
   const noteSegs: { a: XY; b: XY }[] = [];
+  // Paths on wall layers (their walls are read from them already).
+  const wallLayerPaths = new Set<XY[]>();
   // Tables known by their block's name or layer: kept even with no chair beside them.
   const namedTables = new Set<LayoutPiece>();
 
@@ -207,6 +209,7 @@ export function readLayout(text: string): CadLayout {
         building.push(out); (closed ? wallOutlines : wallLoose).push(out);
         if (!curve) for (let i = 0; i + 1 < out.length; i++) straight.push({ a: out[i], b: out[i + 1], path: out });
         if (WALL_LAYER.test(ln) && !NOT_WALL_LAYER.test(ln)) {
+          wallLayerPaths.add(out);
           if (curve) wallCurves.push({ pts: out, glass: GLASS.test(ln), alone: true });
           else for (let i = 0; i + 1 < out.length; i++) wallLines.push({ a: out[i], b: out[i + 1], glass: GLASS.test(ln) });
         }
@@ -348,14 +351,22 @@ export function readLayout(text: string): CadLayout {
     for (const path of treadPaths) furniture.push(path);
   }
   const doorArcs = doorSwings(arcs.filter(a => insideBox(a.c)), straight, cmPerUnit);
+  // Walls on any other building layer (a stairs, column or "0" layer): two long parallel lines a wall's
+  // thickness apart, the stair treads left out.
+  for (const pair of wallPairs(straight.filter(l => !wallLayerPaths.has(l.path) && !treadPaths.has(l.path) && insideBox(l.a) && insideBox(l.b)), cmPerUnit))
+    wallLines.push({ a: pair[0], b: pair[1], glass: false });
 
   const extent = Math.max(maxX - minX, maxY - minY);
   const unit = statedUnit ? { cm: statedUnit[0] * 100, name: statedUnit[1], guessed: statedUnit !== UNIT_M[dxf.header?.$INSUNITS as number] } : guessUnit(extent);
   const shapes = [...outlines, ...joinedShapes(loose, 0.5 / cmPerUnit)];
   // A table drawn on a wall layer: from those shapes, only one with three chairs or more round it.
   const wallShapes = [...wallOutlines.filter(p => p.length >= 4), ...joinedShapes(wallLoose, 0.5 / cmPerUnit)];
-  const found = tablesByChairs(pieces.filter(insideBox), namedTables, shapes.filter(path => path.some(insideBox)), cmPerUnit,
-    wallShapes.filter(path => path.some(insideBox)));
+  // Chairs drawn as loose lines, on a furniture layer or among the building's lines: found by repetition,
+  // kept only beside a table (a row of washbasins or WCs repeats too, but no table stands by it).
+  const looseChairs = repeatedChairs([...furnitureLayerLines, ...building].filter(path => path.some(insideBox)), cmPerUnit)
+    .filter(c => !pieces.some(p => p.kind === 'chair' && Math.hypot(p.x - c.x, p.y - c.y) * cmPerUnit < 40));
+  const found = tablesByChairs([...pieces.filter(insideBox), ...looseChairs], namedTables, shapes.filter(path => path.some(insideBox)), cmPerUnit,
+    wallShapes.filter(path => path.some(insideBox)), new Set(looseChairs));
   return { unit, bounds: { minX, minY, maxX, maxY }, building: keep(building), furniture: keep(furniture),
     texts: texts.filter(insideBox), pieces: found,
     curveWalls: curveWalls(wallCurves.filter(c => c.pts.some(insideBox)), cmPerUnit),
@@ -363,6 +374,64 @@ export function readLayout(text: string): CadLayout {
     wallLines: wallLines.filter(l => insideBox(l.a) || insideBox(l.b)),
     columns: layoutColumns(columns, columnOutlines, cmPerUnit).filter(insideBox),
     doorArcs, stairs: flights.map(({ paths: _, ...f }) => f) };
+}
+
+/** Chairs drawn as loose lines (exploded blocks, copied and pasted): the same short curves and lines
+ *  repeat once per chair. Paths up to 1 m that occur three times or more (same length, corners and span,
+ *  to 2 cm) are gathered where they touch; each gathering of chair size is a chair. Drawing units. */
+export function repeatedChairs(paths: XY[][], cm: number): LayoutPiece[] {
+  const info = paths.map(path => {
+    let len = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const p = path[i]; if (i) len += Math.hypot(p.x - path[i - 1].x, p.y - path[i - 1].y);
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+    }
+    const a = path[0], b = path[path.length - 1];
+    return { path, len: len * cm, span: Math.hypot(maxX - minX, maxY - minY) * cm,
+      sig: `${Math.round(len * cm / 2)}|${path.length}|${Math.round(Math.hypot(b.x - a.x, b.y - a.y) * cm / 2)}` };
+  }).filter(x => x.len >= 5 && x.span <= 100);
+  const count = new Map<string, number>();
+  for (const x of info) count.set(x.sig, (count.get(x.sig) ?? 0) + 1);
+  const repeated = info.filter(x => (count.get(x.sig) ?? 0) >= 3 && (count.get(x.sig) ?? 0) <= 2000).map(x => x.path);
+  const out: LayoutPiece[] = [];
+  for (const g of touchingGroups(repeated, 3 / cm)) {
+    const w = (g.maxX - g.minX) * cm, d = (g.maxY - g.minY) * cm;
+    if (g.paths.length < 3 || shapeKind(w, d) !== 'chair') continue;
+    out.push({ kind: 'chair', name: 'shape', x: (g.minX + g.maxX) / 2, y: (g.minY + g.maxY) / 2, w: w / cm, d: d / cm, rotation: 0 });
+  }
+  return out;
+}
+
+/** Paths that touch, in groups: two paths are joined when a corner of one lies within `tol` of the other
+ *  (an end on a line, a T, a crossing near a corner). Each group's paths and its box. */
+export function touchingGroups(paths: XY[][], tol: number): { paths: XY[][]; minX: number; minY: number; maxX: number; maxY: number }[] {
+  const parent = paths.map((_, i) => i);
+  const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  const join = (a: number, b: number) => { const x = find(a), y = find(b); if (x !== y) parent[x] = y; };
+  const cell = Math.max(tol * 20, 1e-9), grid = new Map<string, { i: number; a: XY; b: XY }[]>();
+  const key = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  paths.forEach((path, i) => {
+    for (let k = 0; k + 1 < path.length; k++) {
+      const a = path[k], b = path[k + 1], seg = { i, a, b };
+      const x0 = Math.floor((Math.min(a.x, b.x) - tol) / cell), x1 = Math.floor((Math.max(a.x, b.x) + tol) / cell);
+      const y0 = Math.floor((Math.min(a.y, b.y) - tol) / cell), y1 = Math.floor((Math.max(a.y, b.y) + tol) / cell);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) continue;                // a very long line: joined from the other side
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const c = `${x},${y}`; const list = grid.get(c); if (list) list.push(seg); else grid.set(c, [seg]); }
+    }
+  });
+  const near = (p: XY, a: XY, b: XY) => {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= tol;
+  };
+  paths.forEach((path, i) => { for (const p of path) for (const s of grid.get(key(p.x, p.y)) ?? []) if (s.i !== i && find(s.i) !== find(i) && near(p, s.a, s.b)) join(i, s.i); });
+  const groups = new Map<number, { paths: XY[][]; minX: number; minY: number; maxX: number; maxY: number }>();
+  paths.forEach((path, i) => {
+    const r = find(i), g = groups.get(r) ?? { paths: [], minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    g.paths.push(path);
+    for (const p of path) { g.minX = Math.min(g.minX, p.x); g.minY = Math.min(g.minY, p.y); g.maxX = Math.max(g.maxX, p.x); g.maxY = Math.max(g.maxY, p.y); }
+    groups.set(r, g);
+  });
+  return [...groups.values()];
 }
 
 /** Lines that are a wall's two faces: 1.5 m or longer, parallel, 8–40 cm apart, side by side for 70 % of the
@@ -510,20 +579,24 @@ function insideRect(p: { x: number; y: number }, r: { x: number; y: number; w: n
  *  is kept when a chair stands beside it: a sofa, a cabinet or a stair landing of desk size has none. And a
  *  closed furniture outline of table size (a diamond, a boat-shaped boardroom table, a round café table) with
  *  two or more chairs beside it is a table, its size and direction those of the tightest rectangle round it. */
-function tablesByChairs(pieces: LayoutPiece[], named: Set<LayoutPiece>, outlines: XY[][], cm: number, wallShapes: XY[][] = []): LayoutPiece[] {
+function tablesByChairs(pieces: LayoutPiece[], named: Set<LayoutPiece>, outlines: XY[][], cm: number, wallShapes: XY[][] = [], needTable = new Set<LayoutPiece>()): LayoutPiece[] {
   const chairs = pieces.filter(p => p.kind === 'chair'), reach = 80 / cm;      // a chair's centre within 80 cm of the edge
   const cell = 200 / cm, grid = new Map<string, LayoutPiece[]>(), at = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
   for (const c of chairs) { const k = at(c.x, c.y); grid.set(k, [...(grid.get(k) ?? []), c]); }
   const chairsBeside = (t: LayoutPiece) => {
     const a = t.rotation * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), r = Math.hypot(t.w, t.d) / 2 + reach;
-    let n = 0;
+    let n = 0, shaped = 0;
     for (let i = Math.floor((t.x - r) / cell); i <= Math.floor((t.x + r) / cell); i++)
       for (let j = Math.floor((t.y - r) / cell); j <= Math.floor((t.y + r) / cell); j++)
         for (const c of grid.get(`${i},${j}`) ?? []) {
           const dx = c.x - t.x, dy = c.y - t.y, u = Math.abs(dx * cos + dy * sin), v = Math.abs(-dx * sin + dy * cos);
-          if (u <= t.w / 2 + reach && v <= t.d / 2 + reach && !(u < t.w / 2 - reach / 4 && v < t.d / 2 - reach / 4)) n++;   // round it, not on it
+          if (u <= t.w / 2 + reach && v <= t.d / 2 + reach && !(u < t.w / 2 - reach / 4 && v < t.d / 2 - reach / 4)) {   // round it, not on it
+            if (needTable.has(c)) shaped++; else n++;
+          }
         }
-    return n;
+    // Chairs known only by their repeated lines vouch for a table three or more together (a WC or two by
+    // a toilet's partition is no meeting).
+    return shaped >= 3 ? n + shaped : n;
   };
   const kept = pieces.filter(p => p.kind === 'chair' || named.has(p) || chairsBeside(p) > 0);
   const tables = kept.filter(p => p.kind === 'table');
@@ -546,7 +619,12 @@ function tablesByChairs(pieces: LayoutPiece[], named: Set<LayoutPiece>, outlines
     if (inner.w > 0 && inner.d > 0 && chairs.some(c => covered(c.x, c.y, [inner]))) continue;
     if (chairsBeside(t) >= need) { tables.push(t); kept.push(t); }
   }
-  return kept;
+  // Chairs known only by their repeated lines stay where a table stands beside them.
+  const byTable = (c: LayoutPiece) => tables.some(t => {
+    const a = t.rotation * Math.PI / 180, dx = c.x - t.x, dy = c.y - t.y;
+    return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) <= t.w / 2 + reach && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) <= t.d / 2 + reach;
+  });
+  return needTable.size ? kept.filter(p => !needTable.has(p) || byTable(p)) : kept;
 }
 
 type PlanFloor = PlanJson['floors'][number] & Record<string, unknown>;
