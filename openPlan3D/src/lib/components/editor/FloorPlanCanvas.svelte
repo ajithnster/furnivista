@@ -220,7 +220,8 @@
   });
 
   // Detected rooms
-  let detectedRooms: Room[] = $state([]);
+  // Replaced whole, never changed in place: a plain (not deeply proxied) list keeps per-frame drawing cheap.
+  let detectedRooms: Room[] = $state.raw([]);
   let roomPolygons = new Map<string, Point[]>();
   let roomHolePolygons = new Map<string, Point[][]>();
   let lastWallHash = '';
@@ -236,6 +237,12 @@
   const MAGNETIC_SNAP = 15;
   // Store subscriptions
   let currentFloor: Floor | null = $state(null);
+  /** The same floor as the store holds it, without Svelte's deep proxy: the per-frame drawing reads
+   *  hundreds of walls and pieces of furniture, and every read through the proxy costs (a large imported
+   *  plan redrew several times slower). Nothing here changes the floor in place; edits go through the store. */
+  let rawFloor: Floor | null = null;
+  /** Counts the store's changes to the floor, so work that depends only on its content is done once per change. */
+  let floorRevision = 0;
   let currentSelectedId: string | null = $state(null);
   let currentSelectedRoomId: string | null = $state(null);
   let currentPlacingId: string | null = $state(null);
@@ -633,7 +640,7 @@
   }
 
   function drawWall(w: Wall, selected: boolean) {
-    _drawWall(getCS(), w, selected, showDimensions, dimSettings, currentFloor?.walls);
+    _drawWall(getCS(), w, selected, showDimensions, dimSettings, (rawFloor ?? currentFloor)?.walls);
   }
 
   function drawDoorOnWall(wall: Wall, door: Door) {
@@ -1036,15 +1043,15 @@
 
   function drawSnapPoints() {
     if (!currentFloor) return;
-    _drawSnapPoints(getCS(), currentFloor, showGrid);
+    _drawSnapPoints(getCS(), rawFloor ?? currentFloor, showGrid);
   }
 
   function drawRooms() {
     if (!currentFloor) return;
-    _drawRooms(getCS(), currentFloor, detectedRooms, currentSelectedRoomId, showRoomLabels, showDimensions, dimSettings, roomPolygons, 'fill');
+    _drawRooms(getCS(), rawFloor ?? currentFloor, detectedRooms, currentSelectedRoomId, showRoomLabels, showDimensions, dimSettings, roomPolygons, 'fill');
     drawBackgroundOverRooms();
     // Labels and sizes go above the drawing, so it never hides them.
-    if (showRoomLabels || showDimensions) _drawRooms(getCS(), currentFloor, detectedRooms, currentSelectedRoomId, showRoomLabels, showDimensions, dimSettings, roomPolygons, 'labels');
+    if (showRoomLabels || showDimensions) _drawRooms(getCS(), rawFloor ?? currentFloor, detectedRooms, currentSelectedRoomId, showRoomLabels, showDimensions, dimSettings, roomPolygons, 'labels');
   }
 
   /** Room floors are opaque: the imported drawing beneath them (its tables,
@@ -1101,11 +1108,12 @@
       detectedRoomsStore.set([]);
       return;
     }
-    const hash = currentFloor.id + JSON.stringify([currentFloor.walls, currentFloor.rooms]);
+    const floor = rawFloor ?? currentFloor;
+    const hash = floor.id + JSON.stringify([floor.walls, floor.rooms]);
     if (hash === lastWallHash) return;
     lastWallHash = hash;
-    const previous = lastRoomFloorId === currentFloor.id ? detectedRooms : [];
-    const geometry = resolveRoomGeometry(currentFloor, previous);
+    const previous = lastRoomFloorId === floor.id ? detectedRooms : [];
+    const geometry = resolveRoomGeometry(floor, previous);
     const newRooms = geometry.map(item => item.room);
     roomPolygons = new Map(geometry.map(({ room, polygon }) => [room.id, polygon]));
     const holes = roomHoles(geometry.map(g => g.polygon));
@@ -1355,9 +1363,9 @@
     if (layerVis.guides) drawGuides();
     drawBackgroundImage();
 
-    const floor = currentFloor;
+    const floor = rawFloor ?? currentFloor;
     if (!floor) return;
-    updateDetectedRooms();
+    // Rooms are detected when the floor changes (the store subscription), not on every redraw.
     const selId = currentSelectedId;
     const multiIds = currentSelectedIds;
     function isSelected(id: string) { return id === selId || multiIds.has(id); }
@@ -1993,6 +2001,8 @@
         wallSequenceFirst = null;
         typedWallLength = '';
       }
+      rawFloor = f;
+      floorRevision++;
       currentFloor = f;
       updateDetectedRooms();
       markDirty();
@@ -2135,9 +2145,14 @@
   });
 
   /** Compute world bounding box of all elements */
+  let worldBBoxCache: { key: string; bounds: ReturnType<typeof boundsForFloor> } | null = null;
   function getWorldBBox(): { minX: number; minY: number; maxX: number; maxY: number } | null {
     if (!currentFloor) return null;
-    const bounds = boundsForFloor(currentFloor);
+    // The minimap asks on every redraw; the plan's extent changes only with its content and what is shown.
+    const key = JSON.stringify([currentFloor.id, floorRevision, showDimensions, dimSettings, layerVis, showRoomLabels,
+      bgImage ? [bgImage.width, bgImage.height] : null, detectedRooms.length]);
+    if (worldBBoxCache?.key !== key) worldBBoxCache = { key, bounds: boundsForFloor(currentFloor) };
+    const bounds = worldBBoxCache.bounds;
     if (!bounds) return null;
     const pad = 50;
     return { minX: bounds.minX - pad, minY: bounds.minY - pad,
@@ -2150,7 +2165,7 @@
       const minimapContext = minimapCanvas.getContext('2d');
       if (minimapContext) { brandContext(minimapContext); brandedCanvases.add(minimapCanvas); }
     }
-    _drawMinimap(getCS(), minimapCanvas, currentFloor, getWorldBBox, layerVis);
+    _drawMinimap(getCS(), minimapCanvas, rawFloor ?? currentFloor, getWorldBBox, layerVis);
   }
 
   function onMinimapClick(e: MouseEvent) {

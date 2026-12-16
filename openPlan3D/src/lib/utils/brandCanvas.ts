@@ -42,6 +42,20 @@ export function brandFont(value: string): string {
   return value.replace(/(^|\s)(sans-serif|system-ui)\b/, '$1"DM Sans Variable", sans-serif');
 }
 
+/** A plan sets the same few colours and fonts thousands of times a redraw: map each once. */
+function remembered(map: (v: string) => string): (v: string) => string {
+  const seen = new Map<string, string>();
+  return v => {
+    let out = seen.get(v);
+    if (out === undefined) {
+      out = map(v);
+      if (seen.size > 2000) seen.clear();
+      seen.set(v, out);
+    }
+    return out;
+  };
+}
+
 /** Maps the colours and font this context is given to the brand's. Call once on the editor's canvas. */
 export function brandContext(ctx: CanvasRenderingContext2D): void {
   const proto = Object.getPrototypeOf(ctx) as CanvasRenderingContext2D;
@@ -54,8 +68,8 @@ export function brandContext(ctx: CanvasRenderingContext2D): void {
       set(v: unknown) { desc.set!.call(this, typeof v === 'string' ? map(v) : v); },
     });
   };
-  wrap('fillStyle', brandColor);
-  wrap('strokeStyle', brandColor);
-  wrap('shadowColor', brandColor);
-  wrap('font', brandFont);
+  wrap('fillStyle', remembered(brandColor));
+  wrap('strokeStyle', remembered(brandColor));
+  wrap('shadowColor', remembered(brandColor));
+  wrap('font', remembered(brandFont));
 }

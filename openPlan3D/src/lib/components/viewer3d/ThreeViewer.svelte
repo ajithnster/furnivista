@@ -21,7 +21,7 @@
   import * as THREE from 'three';
   import { createRoomSlabGeometry } from '$lib/utils/roomSlabGeometry';
   import { roomHoles } from '$lib/utils/roomNesting';
-  import { createSlopedBoxGeometry, mapWallUVs } from '$lib/utils/slopedWallGeometry';
+  import { createSlopedBoxGeometry, groupFacesByMaterial, mapWallUVs } from '$lib/utils/slopedWallGeometry';
   import { buildWallSegments, baseboardSegment, roomCeilingHeight, wallProfileSpans, wallPathProfile, pathOpening } from '$lib/utils/wallProfiles';
   import { doorFrameColor, doorOpeningSide, isDoorFrameColor, isGlazedDoor, pocketDoorTravel, swingLeaves } from '$lib/utils/doorStyle';
   import { assembleFloorStack, pickedWallId, stackedFloorMaterial, stackedFloorOccludes, type StackedFloorsStyle } from '$lib/utils/floorStack';
@@ -87,7 +87,15 @@
   function requestRender() {
     if (viewerMounted && animId === undefined) animId = requestAnimationFrame(animate);
   }
+  /** The scene or its lighting changed: redraw, shadows included. */
   function markSceneDirty() {
+    sceneDirty = true;
+    if (renderer) renderer.shadowMap.needsUpdate = true;
+    requestRender();
+  }
+  /** Only the camera moved. The sun and its shadow area are fixed in the scene, so the shadow map stays as it is:
+   *  redrawing it re-draws every mesh a second time, and a large plan (thousands of meshes) then orbits at half speed. */
+  function markViewDirty() {
     sceneDirty = true;
     requestRender();
   }
@@ -971,6 +979,8 @@
     renderer.shadowMap.enabled = shadowsAllowed(renderer);
     shadowsStartedAt = performance.now();
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.2;
     renderer.domElement.dataset.plan3dCanvas = 'true';
@@ -984,7 +994,7 @@
     // A pinch can dolly by an infinite factor; at radius 0 every later pinch would scale nothing.
     controls.minDistance = 1;
     // Mark dirty when orbit controls move the camera
-    controls.addEventListener('change', markSceneDirty);
+    controls.addEventListener('change', markViewDirty);
 
     // Click-to-select walls via raycasting
     let pointerDownPos = { x: 0, y: 0 };
@@ -1203,7 +1213,7 @@
 
     // PointerLock controls remain for API compatibility; walkthrough no longer locks the pointer.
     pointerControls = new PointerLockControls(camera, renderer.domElement);
-    pointerControls.addEventListener('change', markSceneDirty);
+    pointerControls.addEventListener('change', markViewDirty);
 
     // Keyboard event listeners for walkthrough
     document.addEventListener('keydown', onKeyDown, false);
@@ -1577,7 +1587,7 @@
           const angle = Math.atan2(span.end.y - span.start.y, span.end.x - span.start.x);
           for (const segment of span.segments) {
             const geo = mapWallUVs(createSlopedBoxGeometry(segment.width, t, segment.bottomY, segment.topYLeft, segment.topYRight), span.from + segment.offsetX);
-            const mesh = new THREE.Mesh(geo, materials);
+            const mesh = new THREE.Mesh(geo, groupFacesByMaterial(geo, materials));
             mesh.castShadow = true; mesh.receiveShadow = true;
             mesh.position.set(span.start.x + segment.offsetX * Math.cos(angle), 0, span.start.y + segment.offsetX * Math.sin(angle));
             mesh.rotation.y = -angle; mesh.userData.wallId = wall.id; mesh.userData.xray = true;
@@ -1625,7 +1635,7 @@
             interiorMat, interiorMat, // top, bottom
             interiorMat, exteriorMat, // front (interior), back (exterior)
           ];
-          const mesh = new THREE.Mesh(geo, materials);
+          const mesh = new THREE.Mesh(geo, groupFacesByMaterial(geo, materials));
           mesh.castShadow = true;
           mesh.receiveShadow = true;
 
@@ -2264,7 +2274,7 @@
 
         for (const seg of segments) {
           const geo = createSlopedBoxGeometry(seg.width, t, seg.bottomY, seg.topYLeft, seg.topYRight);
-          const mesh = new THREE.Mesh(geo, materials);
+          const mesh = new THREE.Mesh(geo, groupFacesByMaterial(geo, materials));
           mesh.castShadow = true;
           mesh.receiveShadow = true;
           const localX = seg.offsetX - len / 2;
@@ -2615,7 +2625,7 @@
       sunLight.shadow.dispose();
       clearGroup(scene);
       wallMeshMap.clear();
-      pointerControls.removeEventListener('change', markSceneDirty);
+      pointerControls.removeEventListener('change', markViewDirty);
       pointerControls.dispose();
       controls.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);

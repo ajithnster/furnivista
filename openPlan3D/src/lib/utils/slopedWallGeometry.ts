@@ -116,3 +116,26 @@ export function mapWallUVs(geometry: THREE.BufferGeometry, along: number, tile =
   uv.needsUpdate = true;
   return geometry;
 }
+
+/** A box's faces regrouped by the material each is given, so the mesh is drawn once per distinct material
+ *  (a wall: inside and outside, 2 draws) instead of once per face (6). A large plan has hundreds of wall
+ *  pieces, and the draw count, not the triangles, is what slows the 3D view on most graphics chips.
+ *  Returns the materials to give the mesh. */
+export function groupFacesByMaterial(geometry: THREE.BufferGeometry, materials: THREE.Material[]): THREE.Material[] {
+  const index = geometry.index;
+  const unique = [...new Set(materials)];
+  if (!index || !geometry.groups.length || unique.length === materials.length) return materials;
+  const groups = geometry.groups.slice();
+  const source = index.array, order: number[] = [];
+  geometry.clearGroups();
+  unique.forEach((material, materialIndex) => {
+    const start = order.length;
+    for (const group of groups) {
+      if (materials[group.materialIndex ?? 0] !== material) continue;
+      for (let i = group.start; i < group.start + group.count; i++) order.push(source[i]);
+    }
+    if (order.length > start) geometry.addGroup(start, order.length - start, materialIndex);
+  });
+  geometry.setIndex(order);
+  return unique;
+}
