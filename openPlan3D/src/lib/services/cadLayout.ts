@@ -61,6 +61,11 @@ const NOT_FURNITURE = /door|(^|[^a-z])dr([^a-z]|$)|window|column|pillar|plant|po
 /** Layers that make a block no chair or desk. Only building and drawing layers: furniture is often left on a
  *  services layer ("DATA OUTLET" chairs), so those say nothing. */
 const NOT_FURNITURE_LAYER = /door|(^|[^a-z])dr([^a-z]|$)|window|column|pillar|(^|[^a-z])wc|toilet|urinal|sink|basin|sanit|fixture|plant|dim|anno|text|title|stair|lift|symbol|grid|hatch/i;
+/** Pattern and hatch layers ("S-Col-Patt", "I-Elev-Patt"): never the building, whatever else the name says
+ *  (a "column pattern" layer may hold every piece of furniture of the plan). Read as a furniture layer. */
+const PATTERN_LAYER = /patt|hatch|htch/i;
+/** An entity's layer name as read here: its own name, or "furniture" for a pattern layer. */
+const layerOf = (e: Any) => { const l = baseName(e.layer ?? '0'); return PATTERN_LAYER.test(l) ? 'furniture' : l; };
 /** A bound external reference's blocks and layers are named "<drawing>$0$<name>": the name is the last part. */
 export const baseName = (s: unknown) => String(s ?? '').split('$0$').pop()!;
 /** How many times each block is placed (in model space and inside other blocks), and the blocks of which
@@ -69,14 +74,14 @@ function insertCounts(dxf: Any): { count: Map<string, number>; never: Set<string
   const count = new Map<string, number>(), never = new Set<string>();
   const tally = (entities: Any[]) => { for (const e of entities ?? []) if (e.type === 'INSERT') {
     count.set(e.name, (count.get(e.name) ?? 0) + 1);
-    if (NOT_FURNITURE.test(baseName(e.name)) || NOT_FURNITURE_LAYER.test(baseName(e.layer))) never.add(e.name);
+    if (NOT_FURNITURE.test(baseName(e.name)) || NOT_FURNITURE_LAYER.test(layerOf(e))) never.add(e.name);
   } };
   tally(dxf.entities);
   for (const blk of Object.values(dxf.blocks ?? {}) as Any[]) {
     tally(blk.entities);
     // A block drawn mostly on door, window, fixture… layers is one of those, whatever layer it is placed on.
     const own = (blk.entities ?? []).filter((e: Any) => e.type !== 'INSERT' && baseName(e.layer ?? '0') !== '0');
-    if (own.length && own.filter((e: Any) => NOT_FURNITURE_LAYER.test(baseName(e.layer))).length * 2 > own.length) never.add(blk.name);
+    if (own.length && own.filter((e: Any) => NOT_FURNITURE_LAYER.test(layerOf(e))).length * 2 > own.length) never.add(blk.name);
   }
   return { count, never };
 }
@@ -111,7 +116,7 @@ export function readLayout(text: string): CadLayout {
 
   // Centimetres per unit for telling chairs and desks by size: the stated unit, else from the drawing's
   // saved extent (an office floor is 5–200 m), else millimetres, which most office plans are drawn in.
-  const statedUnit = UNIT_M[dxf.header?.$INSUNITS as number];
+  const statedUnit = checkedUnit(UNIT_M[dxf.header?.$INSUNITS as number], dxf);
   const saved = Math.max(Math.abs((dxf.header?.$EXTMAX?.x ?? 0) - (dxf.header?.$EXTMIN?.x ?? 0)), Math.abs((dxf.header?.$EXTMAX?.y ?? 0) - (dxf.header?.$EXTMIN?.y ?? 0)));
   const cmPerUnit = statedUnit ? statedUnit[0] * 100 : saved > 0 && saved < 1e9 ? guessUnit(saved).cm : 0.1;
   const { count: placedTimes, never } = insertCounts(dxf);
@@ -193,7 +198,7 @@ export function readLayout(text: string): CadLayout {
       if (mode === 'box') { for (const p of out) box!.expandByPoint(new THREE.Vector2(p.x, p.y)); return; }
       layerCount.set(e.layer ?? '0', (layerCount.get(e.layer ?? '0') ?? 0) + 1);
       // The layer's own name: a bound XREF's "<drawing>$0$" prefix (often "…FURNITURE LAYOUT") says nothing.
-      const ln = baseName(e.layer ?? '0');
+      const ln = layerOf(e);
       const buildingLayer = (WALL_LAYER.test(ln) && !NOT_WALL_LAYER.test(ln)) || BUILDING_PART.test(ln);
       if (mode === 'piece') furniture.push(out);
       // Inside a block on a furniture layer, a line on a wall, door or stair layer is still the building.
@@ -230,7 +235,7 @@ export function readLayout(text: string): CadLayout {
           // A desk-and-chair block placed again and again (an open-plan workstation) whose desk is drawn as lines.
           const station = !kind && mode !== 'box' && mode !== 'piece' && isStation(e.name);
           const inner = mode === 'box' ? 'box' : mode === 'piece' || (kind && !cluster) ? 'piece'
-            : station || mode === 'furniture' || FURN_LAYER.test(baseName(e.layer ?? '0')) ? 'furniture' : 'plan';
+            : station || mode === 'furniture' || FURN_LAYER.test(layerOf(e)) ? 'furniture' : 'plan';
           const cols = Math.max(1, e.columnCount ?? 1), rows = Math.max(1, e.rowCount ?? 1);
           for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
             const p = e.position ?? { x: 0, y: 0, z: 0 };
@@ -243,7 +248,7 @@ export function readLayout(text: string): CadLayout {
             walk(blk.entities, im, inner, depth + 1, box);
             if (mode !== 'box' && mode !== 'piece' && !(kind && !cluster) && holdsPieces(e.name)) tableOutlines(blk.entities, im, e.name);
             else if (station) tableOutlines(blk.entities, im, e.name, true);
-            if (!kind && mode !== 'box' && mode !== 'piece' && COLUMN.test(`${baseName(e.name)} ${baseName(e.layer)}`)) {
+            if (!kind && mode !== 'box' && mode !== 'piece' && COLUMN.test(`${baseName(e.name)} ${layerOf(e)}`)) {
               const b = blockBox(e.name);
               if (!b.isEmpty()) {
                 const mid = b.getCenter(new THREE.Vector2()), size = b.getSize(new THREE.Vector2()), el = placed.elements;
@@ -278,7 +283,7 @@ export function readLayout(text: string): CadLayout {
         case 'ARC': {
           const pts = arcPoints(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? 2 * Math.PI);
           line(pts, false, e, em, true);
-          if ((mode === 'plan' || mode === 'furniture') && pts.length >= 3 && e.center && !FURN_LAYER.test(baseName(e.layer ?? '0'))) {
+          if ((mode === 'plan' || mode === 'furniture') && pts.length >= 3 && e.center && !FURN_LAYER.test(layerOf(e))) {
             const at = (p: Any) => { const v = new THREE.Vector3(p.x, p.y, 0).applyMatrix4(em); return { x: v.x, y: v.y }; };
             arcs.push({ c: at(e.center), a: at(pts[0]), b: at(pts[pts.length - 1]), mid: at(pts[Math.floor(pts.length / 2)]) });
           }
@@ -345,7 +350,7 @@ export function readLayout(text: string): CadLayout {
   const doorArcs = doorSwings(arcs.filter(a => insideBox(a.c)), straight, cmPerUnit);
 
   const extent = Math.max(maxX - minX, maxY - minY);
-  const unit = statedUnit ? { cm: statedUnit[0] * 100, name: statedUnit[1], guessed: false } : guessUnit(extent);
+  const unit = statedUnit ? { cm: statedUnit[0] * 100, name: statedUnit[1], guessed: statedUnit !== UNIT_M[dxf.header?.$INSUNITS as number] } : guessUnit(extent);
   const shapes = [...outlines, ...joinedShapes(loose, 0.5 / cmPerUnit)];
   // A table drawn on a wall layer: from those shapes, only one with three chairs or more round it.
   const wallShapes = [...wallOutlines.filter(p => p.length >= 4), ...joinedShapes(wallLoose, 0.5 / cmPerUnit)];
@@ -977,6 +982,20 @@ function tightBox(path: XY[]): { x: number; y: number; w: number; d: number; rot
 }
 
 /** No unit stated: an office floor is ~5–200 m across, so its size says which unit it was drawn in. */
+/** The drawing's stated unit, unless its own dimensions say otherwise: a plan's dimensions (rooms, doors,
+ *  desks) are mostly 0.3–15 m, so a median dimension of 30 m in "inches" is a drawing in millimetres whose
+ *  header was left at a template's inches. Then the unit putting that median nearest 2 m. */
+export function checkedUnit(stated: [number, string] | undefined, dxf: Any): [number, string] | undefined {
+  const sizes: number[] = [];
+  const collect = (entities: Any[]) => { for (const e of entities ?? []) if (e.type === 'DIMENSION' && e.actualMeasurement > 0 && sizes.length < 5000) sizes.push(e.actualMeasurement); };
+  collect(dxf.entities);
+  for (const blk of Object.values(dxf.blocks ?? {}) as Any[]) collect(blk.entities);
+  if (sizes.length < 5) return stated;
+  const median = sizes.sort((a, b) => a - b)[Math.floor(sizes.length / 2)];
+  if (stated && median * stated[0] >= 0.15 && median * stated[0] <= 20) return stated;
+  return [4, 5, 6, 1].map(n => UNIT_M[n]).sort((a, b) => Math.abs(Math.log(median * a[0] / 2)) - Math.abs(Math.log(median * b[0] / 2)))[0];
+}
+
 function guessUnit(extent: number) {
   return extent >= 4000 ? { cm: 0.1, name: 'millimetres', guessed: true }
     : extent >= 400 ? { cm: 1, name: 'centimetres', guessed: true } : { cm: 100, name: 'metres', guessed: true };

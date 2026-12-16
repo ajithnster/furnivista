@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import * as THREE from 'three';
-import { addDrawingDoors, doorSwings, findStairs, lineDesks, roomName, wallPairs } from '$lib/services/cadLayout';
+import { addDrawingDoors, checkedUnit, doorSwings, findStairs, lineDesks, roomName, wallPairs } from '$lib/services/cadLayout';
 
 // Drawings in millimetres: 0.1 cm per unit.
 const MM = 0.1;
@@ -71,4 +71,14 @@ it('desks drawn as loose lines are found; stair treads are not', () => {
   // A flight of 1.2 m treads every 280 mm: no desk.
   const treads = Array.from({ length: 10 }, (_, i) => line(0, i * 280, 1200, i * 280));
   expect(lineDesks(treads, new THREE.Matrix4(), 0.1)).toHaveLength(0);
+});
+
+it('trusts the drawing’s dimensions over a header left at inches', () => {
+  const dims = (values: number[]) => ({ entities: values.map(v => ({ type: 'DIMENSION', actualMeasurement: v })), blocks: {} });
+  // Millimetre dimensions (doors, rooms) under an "inches" header: millimetres.
+  expect(checkedUnit([0.0254, 'inches'], dims([900, 2500, 450, 600, 5366, 4100, 1210]))?.[1]).toBe('millimetres');
+  // A real inch drawing (36" doors, 10' rooms) keeps its inches.
+  expect(checkedUnit([0.0254, 'inches'], dims([36, 120, 96, 48, 30, 144]))?.[1]).toBe('inches');
+  // Too few dimensions to tell: the header stands.
+  expect(checkedUnit([0.0254, 'inches'], dims([900, 2500]))?.[1]).toBe('inches');
 });
