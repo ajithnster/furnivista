@@ -3988,7 +3988,12 @@
   }
 
   function trySeatSwap(catalogId: string, wp: Point, all: boolean): boolean {
-    const hit = findFurnitureAt(wp);
+    // A chair looks for a seat under it first, a table for a table: chair spots round a table often lie
+    // within the table's own spot, and the one drawn on top would be found instead.
+    const own = !currentFloor || customPlacingId(catalogId) ? null
+      : isSeat(catalogId) ? _findFurnitureAt(wp, currentFloor.furniture.filter(f => isSeat(f.catalogId)))
+      : isTable(catalogId) ? _findFurnitureAt(wp, currentFloor.furniture.filter(isTableItem)) : null;
+    const hit = own ?? findFurnitureAt(wp);
     if (!hit) return false;
     const project = get(currentProject), modelId = customPlacingId(catalogId);
     const model = modelId ? project?.customModels?.find(m => m.id === modelId) : undefined;
