@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { addDrawingDoors, doorSwings, findStairs, roomName, wallPairs } from '$lib/services/cadLayout';
+import * as THREE from 'three';
+import { addDrawingDoors, doorSwings, findStairs, lineDesks, roomName, wallPairs } from '$lib/services/cadLayout';
 
 // Drawings in millimetres: 0.1 cm per unit.
 const MM = 0.1;
@@ -57,4 +58,17 @@ it('puts a door swing in its wall, hinged and opening as drawn; two meeting swin
   ], plan);
   const doors = (floor as { doors: { position: number; width: number; type: string }[] }).doors;
   expect(doors.find(d => d.type === 'double')).toMatchObject({ width: 150, position: 0.475 });
+});
+
+it('desks drawn as loose lines are found; stair treads are not', () => {
+  const line = (x1: number, y1: number, x2: number, y2: number) => ({ type: 'LINE', vertices: [{ x: x1, y: y1 }, { x: x2, y: y2 }] });
+  // A 180 × 90 cm desk in millimetres: four lines.
+  const desk = [line(0, 0, 1800, 0), line(1800, 0, 1800, 900), line(1800, 900, 0, 900), line(0, 900, 0, 0)];
+  const found = lineDesks(desk, new THREE.Matrix4(), 0.1);
+  expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ x: 900, y: 450 });
+  expect(Math.round(Math.max(found[0].w, found[0].d))).toBe(1800);
+  // A flight of 1.2 m treads every 280 mm: no desk.
+  const treads = Array.from({ length: 10 }, (_, i) => line(0, i * 280, 1200, i * 280));
+  expect(lineDesks(treads, new THREE.Matrix4(), 0.1)).toHaveLength(0);
 });

@@ -58,6 +58,9 @@ const FURN_LAYER = /furn|^f[-_]|[-_]f[-_]|^fur|ff&?e|equip|eqpm|plant|appliance|
 const DIM_LAYER = /dim/i;
 /** Blocks that are never a chair or desk, whatever their size: doors, columns, plants, sanitaryware, services, symbols. */
 const NOT_FURNITURE = /door|(^|[^a-z])dr([^a-z]|$)|window|column|pillar|plant|pot([^a-z]|$)|tree|(^|[^a-z])wc|toilet|urinal|sink|basin|wash|cistern|shower|bath|fixture|sanit|dim|tag|text|anno|title|track|light|lamp|outlet|data|elec|socket|switch|ups|hvac|duct|sprinkler|cctv|stair|lift|symbol|arrow|level|grid|frame|bracket|lock|handle|hinge|hatch/i;
+/** Layers that make a block no chair or desk. Only building and drawing layers: furniture is often left on a
+ *  services layer ("DATA OUTLET" chairs), so those say nothing. */
+const NOT_FURNITURE_LAYER = /door|(^|[^a-z])dr([^a-z]|$)|window|column|pillar|(^|[^a-z])wc|toilet|urinal|sink|basin|sanit|fixture|plant|dim|anno|text|title|stair|lift|symbol|grid|hatch/i;
 /** A bound external reference's blocks and layers are named "<drawing>$0$<name>": the name is the last part. */
 export const baseName = (s: unknown) => String(s ?? '').split('$0$').pop()!;
 /** How many times each block is placed (in model space and inside other blocks), and the blocks of which
@@ -66,10 +69,15 @@ function insertCounts(dxf: Any): { count: Map<string, number>; never: Set<string
   const count = new Map<string, number>(), never = new Set<string>();
   const tally = (entities: Any[]) => { for (const e of entities ?? []) if (e.type === 'INSERT') {
     count.set(e.name, (count.get(e.name) ?? 0) + 1);
-    if (NOT_FURNITURE.test(`${baseName(e.name)} ${baseName(e.layer)}`)) never.add(e.name);
+    if (NOT_FURNITURE.test(baseName(e.name)) || NOT_FURNITURE_LAYER.test(baseName(e.layer))) never.add(e.name);
   } };
   tally(dxf.entities);
-  for (const blk of Object.values(dxf.blocks ?? {}) as Any[]) tally(blk.entities);
+  for (const blk of Object.values(dxf.blocks ?? {}) as Any[]) {
+    tally(blk.entities);
+    // A block drawn mostly on door, window, fixture… layers is one of those, whatever layer it is placed on.
+    const own = (blk.entities ?? []).filter((e: Any) => e.type !== 'INSERT' && baseName(e.layer ?? '0') !== '0');
+    if (own.length && own.filter((e: Any) => NOT_FURNITURE_LAYER.test(baseName(e.layer))).length * 2 > own.length) never.add(blk.name);
+  }
   return { count, never };
 }
 
@@ -132,6 +140,19 @@ export function readLayout(text: string): CadLayout {
     holds.set(name, found);
     return found;
   };
+  // Is block `name` a workstation: placed three times or more, no door or fixture, 1–3 m, with a desk drawn in lines?
+  const stations = new Map<string, boolean>();
+  const isStation = (name: string): boolean => {
+    if (stations.has(name)) return stations.get(name)!;
+    let found = false;
+    if (!never.has(name) && (placedTimes.get(name) ?? 0) >= 3 && !holdsPieces(name)) {
+      const box = blockBox(name), size = box.getSize(new THREE.Vector2());
+      const long = Math.max(size.x, size.y) * cmPerUnit, short = Math.min(size.x, size.y) * cmPerUnit;
+      found = !box.isEmpty() && long >= 100 && long <= 300 && short >= 60 && lineDesks(blocks[name]?.entities ?? [], new THREE.Matrix4(), cmPerUnit).length > 0;
+    }
+    stations.set(name, found);
+    return found;
+  };
   // A block's extent around its base point, in its own units (for a piece's size and centre).
   const boxes = new Map<string, THREE.Box2>();
   const blockBox = (name: string): THREE.Box2 => {
@@ -144,7 +165,8 @@ export function readLayout(text: string): CadLayout {
 
   /** In a block that holds chairs (a workstation, a meeting set), its desk or table is often a plain
    *  rectangle beside them: a closed four-corner outline 1–8 m long and 0.5–2.5 m deep becomes a table. */
-  function tableOutlines(entities: Any[], m: THREE.Matrix4, name: string) {
+  function tableOutlines(entities: Any[], m: THREE.Matrix4, name: string, known = false) {
+    for (const t of lineDesks(entities, m, cmPerUnit)) { const piece: LayoutPiece = { kind: 'table', name, ...t }; pieces.push(piece); if (known) namedTables.add(piece); }
     for (const e of entities ?? []) {
       if (e.type !== 'LWPOLYLINE' && e.type !== 'POLYLINE') continue;
       const closed = e.type === 'LWPOLYLINE' ? !!e.shape : !!(e.flags & 1);
@@ -205,8 +227,10 @@ export function readLayout(text: string): CadLayout {
           const base = blk.position ?? { x: 0, y: 0, z: 0 };
           const kind = mode === 'box' ? null : kindOf(e);
           const cluster = kind && holdsPieces(e.name);
+          // A desk-and-chair block placed again and again (an open-plan workstation) whose desk is drawn as lines.
+          const station = !kind && mode !== 'box' && mode !== 'piece' && isStation(e.name);
           const inner = mode === 'box' ? 'box' : mode === 'piece' || (kind && !cluster) ? 'piece'
-            : mode === 'furniture' || FURN_LAYER.test(baseName(e.layer ?? '0')) ? 'furniture' : 'plan';
+            : station || mode === 'furniture' || FURN_LAYER.test(baseName(e.layer ?? '0')) ? 'furniture' : 'plan';
           const cols = Math.max(1, e.columnCount ?? 1), rows = Math.max(1, e.rowCount ?? 1);
           for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
             const p = e.position ?? { x: 0, y: 0, z: 0 };
@@ -218,6 +242,7 @@ export function readLayout(text: string): CadLayout {
             const im = placed.clone().multiply(new THREE.Matrix4().makeTranslation(-base.x, -base.y, 0));
             walk(blk.entities, im, inner, depth + 1, box);
             if (mode !== 'box' && mode !== 'piece' && !(kind && !cluster) && holdsPieces(e.name)) tableOutlines(blk.entities, im, e.name);
+            else if (station) tableOutlines(blk.entities, im, e.name, true);
             if (!kind && mode !== 'box' && mode !== 'piece' && COLUMN.test(`${baseName(e.name)} ${baseName(e.layer)}`)) {
               const b = blockBox(e.name);
               if (!b.isEmpty()) {
@@ -432,6 +457,50 @@ export function doorSwings(arcs: { c: XY; a: XY; b: XY; mid: XY }[], lines: { a:
   return out;
 }
 
+/** Desks drawn as loose lines: two parallel lines of the same length, side by side, 1–8 m long and 0.5–2.5 m
+ *  apart, are a desk's front and back edges. The biggest of those sharing a centre is kept. */
+export function lineDesks(entities: Any[], m: THREE.Matrix4, cm: number): { x: number; y: number; w: number; d: number; rotation: number }[] {
+  const segs: { a: THREE.Vector2; b: THREE.Vector2; len: number }[] = [];
+  for (const e of entities ?? []) {
+    if (e.type !== 'LINE' || (e.vertices ?? []).length < 2) continue;
+    const [a, b] = e.vertices.slice(0, 2).map((v: Any) => { const p = new THREE.Vector3(v.x, v.y, 0).applyMatrix4(m); return new THREE.Vector2(p.x, p.y); });
+    const len = a.distanceTo(b) * cm;
+    if (len >= 100 && len <= 800) segs.push({ a, b, len });
+  }
+  const found: { x: number; y: number; w: number; d: number; rotation: number }[] = [], tol = 3 / cm;
+  for (let i = 0; i < segs.length && i < 400; i++) for (let j = i + 1; j < segs.length && j < 400; j++) {
+    const s = segs[i], t = segs[j];
+    if (Math.abs(s.len - t.len) > 0.03 * Math.max(s.len, t.len)) continue;
+    const u = s.b.clone().sub(s.a).normalize(), n = new THREE.Vector2(-u.y, u.x);
+    const tu = t.b.clone().sub(t.a).normalize();
+    if (Math.abs(u.x * tu.y - u.y * tu.x) > 0.02) continue;                 // not parallel
+    const ta = t.a.clone().sub(s.a), tb = t.b.clone().sub(s.a);
+    const along = [ta.dot(u), tb.dot(u)].sort((p, q) => p - q), sl = s.len / cm;
+    if (Math.abs(along[0]) > tol * 3 || Math.abs(along[1] - sl) > tol * 3) continue;   // not side by side
+    const gap = Math.abs(ta.dot(n)) * cm;
+    if (gap < 50 || gap > 250) continue;
+    const long = Math.max(s.len, gap), short = Math.min(s.len, gap);
+    if (long < 100 || shapeKind(long, short) === 'chair') continue;
+    // A third such line between them: stair treads or a slatted screen, not a desk's two edges.
+    const off = ta.dot(n), between = segs.some((k, x) => x !== i && x !== j && Math.abs(k.len - s.len) <= 0.03 * s.len && (() => {
+      const ka = k.a.clone().sub(s.a), kb = k.b.clone().sub(s.a), o = ka.dot(n), ku = k.b.clone().sub(k.a).normalize();
+      return Math.abs(u.x * ku.y - u.y * ku.x) <= 0.02 && Math.abs(kb.dot(n) - o) < tol && Math.min(Math.abs(o), Math.abs(o - off)) * cm > 8 && o * Math.sign(off) > 0 && Math.abs(o) < Math.abs(off)
+        && Math.min(ka.dot(u), kb.dot(u)) < sl * 0.5 && Math.max(ka.dot(u), kb.dot(u)) > sl * 0.5;
+    })());
+    if (between) continue;
+    const mid = s.a.clone().add(s.b).add(t.a).add(t.b).multiplyScalar(0.25);
+    found.push({ x: mid.x, y: mid.y, w: s.len / cm, d: gap / cm, rotation: Math.atan2(u.y, u.x) * 180 / Math.PI });
+  }
+  found.sort((p, q) => q.w * q.d - p.w * p.d);
+  const kept: typeof found = [];
+  for (const f of found) if (!kept.some(k => Math.hypot(k.x - f.x, k.y - f.y) * cm < 40 || insideRect(f, k))) kept.push(f);
+  return kept;
+}
+function insideRect(p: { x: number; y: number }, r: { x: number; y: number; w: number; d: number; rotation: number }) {
+  const a = r.rotation * Math.PI / 180, dx = p.x - r.x, dy = p.y - r.y;
+  return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) <= r.w / 2 && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) <= r.d / 2;
+}
+
 /** Tables go with chairs. A table known only by its size or as a rectangle (no "desk" / "table" in its name)
  *  is kept when a chair stands beside it: a sofa, a cabinet or a stair landing of desk size has none. And a
  *  closed furniture outline of table size (a diamond, a boat-shaped boardroom table, a round café table) with
@@ -464,6 +533,8 @@ function tablesByChairs(pieces: LayoutPiece[], named: Set<LayoutPiece>, outlines
   }).sort((a, b) => b.box.w * b.box.d - a.box.w * a.box.d);
   for (const { box, need } of candidates) {
     if (covered(box.x, box.y, tables) || covered(box.x, box.y, chairs)) continue;
+    // A desk already found within it or overlapping it (an L-shaped return round a desk read from its lines).
+    if (tables.some(t => covered(t.x, t.y, [{ ...box, kind: 'table', name: '', w: box.w + 60 / cm, d: box.d + 60 / cm }]))) continue;
     const t: LayoutPiece = { kind: 'table', name: 'outline', ...box };
     // No chair stands in a table's middle: a curved booth or a lounge area round its chairs is no table.
     const inner = { ...t, w: t.w - 50 / cm, d: t.d - 50 / cm };
@@ -1011,9 +1082,9 @@ const blob = (canvas: HTMLCanvasElement) => new Promise<Blob>((ok, fail) => canv
 
 /** The layout as a new project: walls, doors, windows and rooms read from the drawing; chairs and tables
  *  as spots; the drawing as a locked background. `unitCm` overrides the drawing's unit. */
-/** `furniture`: also bring the drawing's furniture (table and chair spots, other pieces as drawn). The
- *  Workplace plan leaves it out: its plan holds only what is placed on it (saved workstations, imported
- *  furniture, chairs), with the drawing underneath to show where the desks were. */
+/** `furniture`: also bring the drawing's other furniture (sofas, counters…) as drawn. The Workplace plan
+ *  leaves that out: its plan holds only what is placed on it. Both get the desk and chair spots: 2D
+ *  placeholders, never quoted nor shown in 3D, so a workstation or chair dropped on one fills them all. */
 export async function layoutToProject(layout: CadLayout, name: string, unitCm = layout.unit.cm, signal?: AbortSignal,
   furniture = !isWorkplace()): Promise<PlanJson> {
   const frame = layoutFrame(layout, unitCm);
@@ -1054,7 +1125,7 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
     return { id: `cad-drawn-${i + 1}`, catalogId: DRAWN_FURNITURE, position: at, rotation: 0, width: w, depth: d,
       height: Math.max(w, d) <= 65 ? 45 : 72, scale: { x: 1, y: 1, z: 1 }, outline: ring };
   }).filter((f): f is FurnitureItem => !!f);
-  floor.furniture = furniture ? [...spots, ...drawn] : [];
+  floor.furniture = furniture ? [...spots, ...drawn] : spots;
   addDrawingWalls(floor, layout, toPlan, unitCm);
   addDrawingDoors(floor, layout.doorArcs ?? [], toPlan);
   (floor.stairs as unknown[]).push(...(layout.stairs ?? []).map((st, i) => {
@@ -1079,8 +1150,8 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
   project.description = (wallsMissing
     ? 'Imported from an AutoCAD drawing. No closed rooms were found, so the drawing is underneath to trace the walls over.'
     : 'Imported from an AutoCAD drawing; the drawing is underneath. Check walls, doors and windows against it.')
-    + (!furniture ? ' Place your workstations and chairs over it.'
-      : chairs + tables ? ` ${tables} table and ${chairs} chair spots: drop a table or chair on a spot, then All to fill them all.` : '');
+    + (chairs + tables ? ` ${tables} desk and ${chairs} chair spots: drop a ${furniture ? 'table' : 'workstation'} or chair on a spot, then All to fill them all.`
+      : !furniture ? ' Place your workstations and chairs over it.' : '');
   return project;
 }
 
