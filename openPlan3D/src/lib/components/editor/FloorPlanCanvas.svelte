@@ -1041,7 +1041,29 @@
 
   function drawRooms() {
     if (!currentFloor) return;
-    _drawRooms(getCS(), currentFloor, detectedRooms, currentSelectedRoomId, showRoomLabels, showDimensions, dimSettings, roomPolygons);
+    _drawRooms(getCS(), currentFloor, detectedRooms, currentSelectedRoomId, showRoomLabels, showDimensions, dimSettings, roomPolygons, 'fill');
+    drawBackgroundOverRooms();
+    // Labels and sizes go above the drawing, so it never hides them.
+    if (showRoomLabels || showDimensions) _drawRooms(getCS(), currentFloor, detectedRooms, currentSelectedRoomId, showRoomLabels, showDimensions, dimSettings, roomPolygons, 'labels');
+  }
+
+  /** Room floors are opaque: the imported drawing beneath them (its tables,
+   * chairs and notes) would vanish. Its lines are printed again over the room
+   * floors, multiplied, so they show while the floor colours stay. */
+  function drawBackgroundOverRooms() {
+    if (!bgImage || !currentFloor?.backgroundImage || !detectedRooms.length) return;
+    ctx.save();
+    ctx.beginPath();
+    for (const room of detectedRooms) {
+      const poly = roomPolygons.get(room.id);
+      if (!poly || poly.length < 3 || room.floorOpening) continue;
+      poly.forEach((p, i) => { const s = worldToScreen(p.x, p.y); if (i) ctx.lineTo(s.x, s.y); else ctx.moveTo(s.x, s.y); });
+      ctx.closePath();
+    }
+    ctx.clip('nonzero');
+    ctx.globalCompositeOperation = 'multiply';
+    drawBackgroundImage();
+    ctx.restore();
   }
 
   function drawAngleGuides(start: Point) {

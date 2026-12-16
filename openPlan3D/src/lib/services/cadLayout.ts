@@ -521,7 +521,7 @@ export function roomName(text: string): { name: string; area: number; type: stri
   const name = flat.replace(/\(?\d{3,6}\s*[xX×*]\s*\d{3,6}.*$/, '').replace(/\bno\.?\s*of\b.*$/i, '').replace(/\s+\d{5,}.*$/, '').replace(/\bno\.?\s*\d+.*$/i, '')
     .replace(/\s*\/\s*/g, ' / ').replace(/[\s,:;-]+$/, '').replace(/\s+/g, ' ').trim();
   if (name.length < 3 || name.length > 40 || !ROOM_WORD.test(name) || NOT_ROOM.test(name)) return null;
-  const type = /toilet|(^|[^a-z])wc|wash ?room|restroom|bath/i.test(name) ? 'bathroom' : /kitchen|canteen|cafeteria/i.test(name) ? 'kitchen'
+  const type = /toilet|(^|[^a-z])wc|wash ?room|restroom|bath/i.test(name) ? 'bathroom' : /kitchen/i.test(name) ? 'kitchen' : /canteen|cafeteria|cafe|dining|lunch/i.test(name) ? 'diningRoom'
     : /pantry/i.test(name) ? 'pantry' : /store|storage|locker|archive/i.test(name) ? 'closet' : /reception|lobby|waiting/i.test(name) ? 'entryway'
     : /corridor|passage/i.test(name) ? 'hallway' : /cabin|office|meeting|conference|board|work ?station|director|manager|accounts|admin/i.test(name) ? 'office' : 'other';
   return { name: name.charAt(0).toUpperCase() + name.slice(1).toLowerCase(), area: size ? Number(size[1]) * Number(size[2]) : 0, type };

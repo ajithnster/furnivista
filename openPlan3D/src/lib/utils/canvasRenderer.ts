@@ -1497,8 +1497,11 @@ export function drawRooms(
   showDimensions: boolean,
   dimSettings: ProjectSettings,
   polygons?: ReadonlyMap<string, Point[]>,
+  /** 'fill' draws only the floors and the selection; 'labels' only the names and sizes. */
+  pass: 'all' | 'fill' | 'labels' = 'all',
 ): void {
   const { ctx, zoom } = cs;
+  if (pass === 'fill') { showRoomLabels = false; showDimensions = false; }
   const roomPolygons = detectedRooms.map(room => polygons?.get(room.id) ?? getRoomPolygon(room, floor.walls));
   const holes = roomHoles(roomPolygons);
   for (let ri = 0; ri < detectedRooms.length; ri++) {
@@ -1507,6 +1510,7 @@ export function drawRooms(
     if (poly.length < 3) continue;
     const screenPoly = poly.map(p => wts(cs, p.x, p.y));
     const screenHoles = holes[ri].map(ring => ring.map(p => wts(cs, p.x, p.y)));
+    if (pass !== 'labels') {
     ctx.fillStyle = getRoomFill(room, ri);
     traceRoomRings(ctx, screenPoly, screenHoles);
     if (!room.floorOpening) ctx.fill('evenodd');
@@ -1519,17 +1523,22 @@ export function drawRooms(
       traceRoomRings(ctx, screenPoly, screenHoles);
       ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2; ctx.setLineDash([5, 3]); ctx.stroke(); ctx.setLineDash([]);
     }
+    }
 
     const centroid = roomCentroid(poly);
     const sc = wts(cs, centroid.x, centroid.y);
     const fontSize = Math.max(11, 13 * zoom);
     if (showRoomLabels) {
-      ctx.fillStyle = '#9ca3af';
-      ctx.font = `${fontSize}px sans-serif`;
+      ctx.font = `600 ${fontSize}px sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const anchor = roomLabelPosition(room, poly, holes[ri]);
       const label = wts(cs, anchor.x, anchor.y);
-      ctx.fillText(`${room.name} (${formatArea(room.area, dimSettings.units)})`, label.x, label.y);
+      const text = `${room.name} (${formatArea(room.area, dimSettings.units)})`;
+      // A pale halo keeps the name readable over the drawing's own lines.
+      ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.strokeText(text, label.x, label.y);
+      ctx.fillStyle = '#374151';
+      ctx.fillText(text, label.x, label.y);
     }
 
     if (showDimensions && dimSettings.showInternalDimensions && poly.length >= 3) {

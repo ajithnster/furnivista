@@ -7,6 +7,7 @@ const MM = 0.1;
 it('names rooms from drawing texts, leaving sizes, tags and notes out', () => {
   expect(roomName('KITCHEN 6000x5540')).toEqual({ name: 'Kitchen', area: 6000 * 5540, type: 'kitchen' });
   expect(roomName('CANTEEN BLOCK 19265 X8960NO OF PERSON-86')?.name).toBe('Canteen block');
+  expect(roomName('CANTEEN BLOCK 19265 X8960NO OF PERSON-86')?.type).toBe('diningRoom');
   expect(roomName('WORK  STATION 82406265 NO 20')?.name).toBe('Work station');
   expect(roomName('MEETING ROOM 1 9420X5000 NO 20')).toMatchObject({ name: 'Meeting room 1', type: 'office' });
   expect(roomName('RECEPTION /WAITING AREA 9520X6805')).toMatchObject({ name: 'Reception / waiting area', type: 'entryway' });
