@@ -19,6 +19,8 @@ Environment=PUBLIC_RENDER_ENDPOINT=/officein/api/render
 Environment=PUBLIC_PLAN_IMPORT_ENDPOINT=/officein/api/plan-import
 Environment=PUBLIC_CAD_CONVERT_ENDPOINT=/officein/api/cad-convert
 Environment=PUBLIC_CATALOG_ENDPOINT=/officein/api/catalog
+# Saved plans live on the server (officein-catalog.service), shared by everyone behind the login.
+Environment=PUBLIC_PROJECTS_ENDPOINT=/officein/api/projects
 Environment=PUBLIC_AI_VIDEO_ENDPOINT=/officein/api/ai-video
 Environment=PUBLIC_QUOTE_URL=/officein/quote/
 Environment=PUBLIC_PRODUCTS_URL=/officein/products.json

@@ -16,6 +16,24 @@ what it became) so any edit can be looked up and undone.
     DELETE /products/<id>    take a product out of the catalogue
     GET    /changes          the latest changes (newest first)
 
+Saved plans (the editor's project library, shared by everyone behind the /officein login; nginx proxies
+/officein/api/projects/ to /projects/ here). Each save carries the revision it was based on, so a plan
+changed elsewhere since (another tab or person) is refused (409) instead of overwritten. Large images
+inside a plan (an imported drawing, model files) are kept once as assets and the plan refers to them as
+"opasset:<sha256>", so autosaves send only the plan itself.
+
+    GET    /projects                 [{id, name, updatedAt, rev}]: the library, newest first
+    GET    /projects/thumbnails      {id: dataUrl}
+    GET    /projects/<id>            {rev, project}; 410 for a deleted plan, 404 for an unknown one
+    GET    /projects/<id>/rev        {rev, deleted}: rev null when there is no such plan
+    PUT    /projects/<id>            {rev, project}: rev is the revision this save replaces (null: a new
+                                     plan). 200 → {rev}
+    DELETE /projects/<id>?rev=N      move a plan to the bin (kept in the database, not listed)
+    PUT    /projects/<id>/thumbnail  {rev, dataUrl}: a preview, kept only if the plan is still at rev
+    POST   /projects/assets/check    {hashes}: → {missing}
+    POST   /projects/assets          the asset's text as the body → {hash}
+    GET    /projects/assets/<hash>   the asset's text
+
 The database starts from SEED_FILE (the cost sheet, exported by tools/workstation-bom/export-seed.ts).
 Standard library only. Writes are checked and limited per visitor; no client addresses are stored.
 
@@ -24,8 +42,10 @@ Environment:
     CATALOG_DB       default /var/lib/officein-catalog/catalog.db
     SEED_FILE        default officein_catalog_seed.json next to this file
     WRITES_PER_IP_HOUR  default 120
+    PROJECT_WRITES_PER_IP_HOUR  default 20000 (autosaves; an office may share one address)
 """
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -40,7 +60,12 @@ PORT = int(os.environ.get("PORT", "8098"))
 DB_PATH = os.environ.get("CATALOG_DB", "/var/lib/officein-catalog/catalog.db")
 SEED_FILE = os.environ.get("SEED_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "officein_catalog_seed.json"))
 WRITES_PER_IP_HOUR = int(os.environ.get("WRITES_PER_IP_HOUR", "120"))
+PROJECT_WRITES_PER_IP_HOUR = int(os.environ.get("PROJECT_WRITES_PER_IP_HOUR", "20000"))
 MAX_BODY = 512 * 1024
+MAX_PROJECT = 24 * 1024 * 1024
+MAX_ASSET = 60 * 1024 * 1024
+HASH = re.compile(r"^[0-9a-f]{64}$")
+ASSET_REF = re.compile(r'"opasset:([0-9a-f]{64})"')
 
 PART_KINDS = {"top", "endPanel", "b1Leg", "midLeg", "glass", "fabric", "modesty", "wireTray", "pedestal", "flipbox", "namePlate"}
 MAKE = {"made", "bought", "uncosted"}
@@ -61,6 +86,10 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE TABLE IF NOT EXISTS changes (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
   before TEXT, after TEXT);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, rev INTEGER NOT NULL, updated TEXT NOT NULL,
+  thumbnail TEXT, created_at REAL NOT NULL, saved_at REAL NOT NULL, deleted_at REAL);
+CREATE TABLE IF NOT EXISTS project_assets (hash TEXT PRIMARY KEY, data TEXT NOT NULL, size INTEGER NOT NULL, created_at REAL NOT NULL);
 """
 
 _lock = threading.Lock()
@@ -287,6 +316,140 @@ def changes(limit=200):
                 for r in db.execute("SELECT * FROM changes ORDER BY id DESC LIMIT ?", (limit,))]
 
 
+# ---- Saved plans ----
+
+def project_id(pid):
+    if not isinstance(pid, str) or not ID.match(pid):
+        raise NotFound("No such plan.")
+    return pid
+
+
+def base_rev(v):
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise ValueError("rev must be the revision number the change is based on.")
+    return v
+
+
+def list_projects():
+    with connect() as db:
+        return [{"id": r["id"], "name": r["name"], "updatedAt": r["updated"], "rev": r["rev"]}
+                for r in db.execute("SELECT id, name, updated, rev FROM projects WHERE deleted_at IS NULL ORDER BY saved_at DESC")]
+
+
+def thumbnails():
+    with connect() as db:
+        return {r["id"]: r["thumbnail"] for r in db.execute(
+            "SELECT id, thumbnail FROM projects WHERE deleted_at IS NULL AND thumbnail IS NOT NULL")}
+
+
+def get_project(pid):
+    with connect() as db:
+        r = db.execute("SELECT data, rev, deleted_at FROM projects WHERE id = ?", (pid,)).fetchone()
+    if not r:
+        raise NotFound("No such plan.")
+    if r["deleted_at"] is not None:
+        raise Gone("This plan was deleted.")
+    return r["rev"], r["data"]
+
+
+def project_rev(pid):
+    with connect() as db:
+        r = db.execute("SELECT rev, deleted_at FROM projects WHERE id = ?", (pid,)).fetchone()
+    if not r:
+        return {"rev": None, "deleted": False}
+    return {"rev": None if r["deleted_at"] is not None else r["rev"], "deleted": r["deleted_at"] is not None}
+
+
+def save_project(pid, body):
+    if not isinstance(body, dict) or not isinstance(body.get("project"), dict):
+        raise ValueError("Send {rev, project}.")
+    rev, project = base_rev(body.get("rev")), body["project"]
+    if project.get("id") != pid:
+        raise ValueError("The plan's id does not match its address.")
+    name = project.get("name")
+    name = name.strip()[:200] if isinstance(name, str) and name.strip() else "Untitled Project"
+    updated = project.get("updatedAt")
+    if not isinstance(updated, str) or len(updated) > 40:
+        updated = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    data = json.dumps(project, separators=(",", ":"))
+    refs = set(ASSET_REF.findall(data))
+    now = time.time()
+    with _lock, connect() as db:
+        if refs:
+            have = {r[0] for r in db.execute(f"SELECT hash FROM project_assets WHERE hash IN ({','.join('?' * len(refs))})", tuple(refs))}
+            if refs - have:
+                raise ValueError("The plan refers to images that were not uploaded. Try saving again.")
+        old = db.execute("SELECT rev, deleted_at FROM projects WHERE id = ?", (pid,)).fetchone()
+        current = None if old is None or old["deleted_at"] is not None else old["rev"]
+        if old is not None and old["deleted_at"] is not None or current != rev:
+            raise Conflict("This plan was changed or deleted elsewhere (another tab or person) since you opened it.")
+        if old is None:
+            db.execute("INSERT INTO projects (id, name, data, rev, updated, created_at, saved_at) VALUES (?,?,?,?,?,?,?)",
+                       (pid, name, data, 1, updated, now, now))
+            record(db, "add", "project", pid, None, {"name": name})
+            return {"rev": 1}
+        db.execute("UPDATE projects SET name = ?, data = ?, rev = ?, updated = ?, saved_at = ? WHERE id = ?",
+                   (name, data, rev + 1, updated, now, pid))
+        return {"rev": rev + 1}
+
+
+def delete_project(pid, rev):
+    with _lock, connect() as db:
+        old = db.execute("SELECT name, rev, deleted_at FROM projects WHERE id = ?", (pid,)).fetchone()
+        if not old or old["deleted_at"] is not None:
+            raise NotFound("No such plan.")
+        if rev is not None and old["rev"] != rev:
+            raise Conflict("This plan was changed elsewhere (another tab or person); reload the list before deleting it.")
+        db.execute("UPDATE projects SET deleted_at = ? WHERE id = ?", (time.time(), pid))
+        record(db, "delete", "project", pid, {"name": old["name"], "rev": old["rev"]}, None)
+
+
+def save_thumbnail(pid, body):
+    if not isinstance(body, dict):
+        raise ValueError("Send {rev, dataUrl}.")
+    rev, url = base_rev(body.get("rev")), body.get("dataUrl")
+    if not isinstance(url, str) or not url.startswith("data:image/") or len(url) > 400 * 1024:
+        raise ValueError("A preview is an image data URL of at most 400 KB.")
+    with _lock, connect() as db:
+        db.execute("UPDATE projects SET thumbnail = ? WHERE id = ? AND rev = ? AND deleted_at IS NULL", (url, pid, rev))
+
+
+def missing_assets(body):
+    hashes = body.get("hashes") if isinstance(body, dict) else None
+    if not isinstance(hashes, list) or len(hashes) > 500 or not all(isinstance(h, str) and HASH.match(h) for h in hashes):
+        raise ValueError("Send {hashes: [sha256 hex]}.")
+    if not hashes:
+        return {"missing": []}
+    with connect() as db:
+        have = {r[0] for r in db.execute(f"SELECT hash FROM project_assets WHERE hash IN ({','.join('?' * len(hashes))})", tuple(hashes))}
+    return {"missing": [h for h in hashes if h not in have]}
+
+
+def add_asset(raw):
+    try:
+        data = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("An asset is text (a data URL).") from None
+    digest = hashlib.sha256(raw).hexdigest()
+    with _lock, connect() as db:
+        db.execute("INSERT OR IGNORE INTO project_assets VALUES (?,?,?,?)", (digest, data, len(raw), time.time()))
+    return {"hash": digest}
+
+
+def get_asset(digest):
+    with connect() as db:
+        r = db.execute("SELECT data FROM project_assets WHERE hash = ?", (digest,)).fetchone()
+    if not r:
+        raise NotFound("No such asset.")
+    return r["data"]
+
+
+class Gone(Exception):
+    pass
+
+
 class Conflict(Exception):
     pass
 
@@ -299,11 +462,11 @@ _writes = {}
 _writes_lock = threading.Lock()
 
 
-def write_slot(ip):
+def write_slot(ip, limit=None):
     now = time.time()
     with _writes_lock:
         recent = [t for t in _writes.get(ip, []) if now - t < 3600]
-        if len(recent) >= WRITES_PER_IP_HOUR:
+        if len(recent) >= (limit or WRITES_PER_IP_HOUR):
             _writes[ip] = recent
             return False
         recent.append(now)
@@ -324,8 +487,19 @@ class Handler(BaseHTTPRequestHandler):
     def error(self, code, message):
         self.send(code, {"error": message})
 
+    def send_text(self, code, text, cache=False):
+        data = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Cache-Control", "private, max-age=31536000, immutable" if cache else "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         path = self.path.partition("?")[0].rstrip("/")
+        if path.startswith("/projects"):
+            return self.projects_get(path)
         if path == "":
             with connect() as db:
                 return self.send(200, catalog(db))
@@ -333,9 +507,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, changes())
         return self.error(404, "not found")
 
-    def write(self, fn):
+    def write(self, fn, limit=None):
         ip = self.headers.get("X-Real-IP") or self.client_address[0]
-        if not write_slot(ip):
+        if not write_slot(ip, limit):
             return self.error(429, "Too many changes from here; please try again later.")
         try:
             return fn()
@@ -343,20 +517,71 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(409, str(e))
         except NotFound as e:
             return self.error(404, str(e))
+        except Gone as e:
+            return self.error(410, str(e))
         except ValueError as e:
             return self.error(400, str(e))
 
-    def body(self):
+    def raw_body(self, most):
         n = int(self.headers.get("Content-Length") or 0)
-        if not 0 < n <= MAX_BODY:
-            raise ValueError("Send a JSON body of at most 512 KB.")
+        if not 0 < n <= most:
+            raise ValueError(f"Send a body of at most {most // 1024 // 1024 or 1} MB.")
+        return self.rfile.read(n)
+
+    def body(self, most=MAX_BODY):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= most:
+            raise ValueError(f"Send a JSON body of at most {most // 1024} KB.")
         try:
             return json.loads(self.rfile.read(n))
         except ValueError:
             raise ValueError("The body is not JSON.") from None
 
+    def projects_get(self, path):
+        try:
+            if path == "/projects":
+                return self.send(200, list_projects())
+            if path == "/projects/thumbnails":
+                return self.send(200, thumbnails())
+            m = re.match(r"^/projects/assets/([0-9a-f]{64})$", path)
+            if m:
+                return self.send_text(200, get_asset(m.group(1)), cache=True)
+            m = re.match(r"^/projects/([^/]+)/rev$", path)
+            if m:
+                return self.send(200, project_rev(project_id(m.group(1))))
+            m = re.match(r"^/projects/([^/]+)$", path)
+            if m:
+                rev, data = get_project(project_id(m.group(1)))
+                out = ('{"rev":%d,"project":%s}' % (rev, data)).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                return self.wfile.write(out)
+        except NotFound as e:
+            return self.error(404, str(e))
+        except Gone as e:
+            return self.error(410, str(e))
+        return self.error(404, "not found")
+
+    def do_PUT(self):
+        path = self.path.partition("?")[0].rstrip("/")
+        m = re.match(r"^/projects/([^/]+)/thumbnail$", path)
+        if m:
+            return self.write(lambda: (save_thumbnail(project_id(m.group(1)), self.body(512 * 1024)), self.send(200, {"ok": True}))[1],
+                              PROJECT_WRITES_PER_IP_HOUR)
+        m = re.match(r"^/projects/([^/]+)$", path)
+        if m:
+            return self.write(lambda: self.send(200, save_project(project_id(m.group(1)), self.body(MAX_PROJECT))), PROJECT_WRITES_PER_IP_HOUR)
+        return self.error(404, "not found")
+
     def do_POST(self):
         path = self.path.partition("?")[0].rstrip("/")
+        if path == "/projects/assets/check":
+            return self.write(lambda: self.send(200, missing_assets(self.body())), PROJECT_WRITES_PER_IP_HOUR)
+        if path == "/projects/assets":
+            return self.write(lambda: self.send(200, add_asset(self.raw_body(MAX_ASSET))), PROJECT_WRITES_PER_IP_HOUR)
         if path == "/parts":
             return self.write(lambda: self.send(200, add_parts(self.body())))
         if path == "/products":
@@ -364,7 +589,13 @@ class Handler(BaseHTTPRequestHandler):
         return self.error(404, "not found")
 
     def do_DELETE(self):
-        path = self.path.partition("?")[0].rstrip("/")
+        path, _, query = self.path.partition("?")
+        path = path.rstrip("/")
+        m = re.match(r"^/projects/([^/]+)$", path)
+        if m:
+            q = re.search(r"(?:^|&)rev=(\d+)", query)
+            return self.write(lambda: (delete_project(project_id(m.group(1)), int(q.group(1)) if q else None),
+                                       self.send(200, {"deleted": m.group(1)}))[1], PROJECT_WRITES_PER_IP_HOUR)
         m = re.match(r"^/products/([A-Za-z0-9-]{1,40})$", path)
         if not m:
             return self.error(404, "not found")

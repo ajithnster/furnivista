@@ -2,6 +2,8 @@ import { readProject } from '$lib/utils/projectValidation';
 import type { Project } from '$lib/models/types';
 import { withDatabase, transaction, request, records, readRecord, libraryBackup, notifyLibraryChange } from './localDatabase';
 import { requestPersistentStorage } from './storagePersistence';
+import { env } from '$env/dynamic/public';
+import { createServerStore } from './serverProjects';
 export { PROJECTS_STORAGE_KEY, LIBRARY_CHANGE_KEY } from './localDatabase';
 
 export interface DataStore {
@@ -21,7 +23,7 @@ export interface DataStore {
 
 export class ProjectConflictError extends Error {
   constructor() {
-    super('This project changed or was deleted in another tab. Save your version as a copy or download a JSON backup to keep both versions.');
+    super('This project was changed or deleted elsewhere (another tab, or someone else) since you opened it. Save your version as a copy or download a JSON backup to keep both versions.');
     this.name = 'ProjectConflictError';
   }
 }
@@ -30,7 +32,7 @@ export class ProjectConflictError extends Error {
  *  The lock callback never rejects: Firefox reports a lock callback that rejects at once (indexedDB.open with
  *  site data blocked) as an uncaught error even though the request's promise is handled, so the outcome is
  *  carried out of the lock and rethrown here. */
-async function mutateLibrary<T>(change: () => Promise<T>): Promise<T> {
+export async function mutateLibrary<T>(change: () => Promise<T>): Promise<T> {
   if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.locks?.request) {
     const outcome = await navigator.locks.request('openplan3d-project-library', async () => {
       try { return { ok: true as const, value: await change() }; }
@@ -198,4 +200,9 @@ export function createLocalStore(): DataStore {
   };
 }
 
-export const localStore = createLocalStore();
+/** Plans saved in this browser (IndexedDB). */
+export const browserStore = createLocalStore();
+
+/** The server's library when PUBLIC_PROJECTS_ENDPOINT is set (shared by everyone behind the login), else this browser's. */
+export const projectsEndpoint = (): string => (env.PUBLIC_PROJECTS_ENDPOINT ?? '').replace(/\/+$/, '');
+export const localStore: DataStore = projectsEndpoint() ? createServerStore(projectsEndpoint(), browserStore) : browserStore;
