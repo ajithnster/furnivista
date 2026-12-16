@@ -88,7 +88,10 @@
 
   // The realistic (AI) version, made by the server from the plain MP4.
   let service = $state<AiVideoService | null>(null);
-  aiVideoService().then(s => { service = s?.enabled ? s : null; });
+  /** The realistic (AI) version is hidden for now: set true to offer it again. */
+  const OFFER_AI_VIDEO = false;
+  const refreshService = () => { if (OFFER_AI_VIDEO) aiVideoService().then(s => { service = s?.enabled ? s : null; }); };
+  refreshService();
   type AiPlan = { pieces: number; seconds: number; cost: number; /** Seconds billed for each piece. */ billed: number[] };
   let aiPlan = $state<AiPlan | null>(null);
   /** A cheap look first: two short clips of the video (the way in, and the first work area). */
@@ -155,7 +158,7 @@
     } finally {
       aiPieceStates = null; aiAbort = null;
       if (aiKept) aiKept = { ...aiKept };       // show what is left to make
-      aiVideoService().then(s => { service = s?.enabled ? s : null; });
+      refreshService();
     }
   }
   const pieceLabel = (st: string) => st === 'completed' ? $t('walkVideo.pieceDone') : st === 'sending' ? $t('walkVideo.pieceSending')
