@@ -35,6 +35,10 @@ export interface CadLayout {
   drawn: DrawnShape[];
   /** Curved walls and partitions (arcs, ellipses, splines on wall layers), as short straight pieces. */
   curveWalls: { start: XY; end: XY; thickness: number; glass: boolean }[];
+  /** Door swings: a quarter-circle arc with its leaf drawn from the hinge (hinge, the two arc ends). */
+  doorArcs?: { hinge: XY; a: XY; b: XY }[];
+  /** Straight flights found by their treads (centre, tread length = width, run = depth, tread direction). */
+  stairs?: { x: number; y: number; width: number; depth: number; rotation: number; treads: number }[];
 }
 export interface DrawnShape { x: number; y: number; w: number; d: number; rings: XY[][]; lines: XY[][] }
 
@@ -90,6 +94,10 @@ export function readLayout(text: string): CadLayout {
   const outlines: XY[][] = [], loose: XY[][] = [], wallOutlines: XY[][] = [], wallLoose: XY[][] = [];
   const wallCurves: { pts: XY[]; glass: boolean; alone: boolean }[] = [];
   const wallLines: CadLayout['wallLines'] = [], columnOutlines: XY[][] = [], columns: CadLayout['columns'] = [];
+  // Straight building lines (for stair treads and door leaves) and arcs that may be door swings.
+  const straight: { a: XY; b: XY; path: XY[] }[] = [], arcs: { c: XY; a: XY; b: XY; mid: XY }[] = [];
+  // Straight lines on dimension and note layers: some drawings put walls there (a wall is a pair of them).
+  const noteSegs: { a: XY; b: XY }[] = [];
   // Tables known by their block's name or layer: kept even with no chair beside them.
   const namedTables = new Set<LayoutPiece>();
 
@@ -170,6 +178,7 @@ export function readLayout(text: string): CadLayout {
       else if ((mode === 'furniture' && !buildingLayer) || FURN_LAYER.test(ln)) { furniture.push(out); furnitureLayerLines.push(out); if (closed && out.length >= 4) outlines.push(out); else if (!closed) loose.push(out); }
       else if (!ANNOTATION.test(ln)) {
         building.push(out); (closed ? wallOutlines : wallLoose).push(out);
+        if (!curve) for (let i = 0; i + 1 < out.length; i++) straight.push({ a: out[i], b: out[i + 1], path: out });
         if (WALL_LAYER.test(ln) && !NOT_WALL_LAYER.test(ln)) {
           if (curve) wallCurves.push({ pts: out, glass: GLASS.test(ln), alone: true });
           else for (let i = 0; i + 1 < out.length; i++) wallLines.push({ a: out[i], b: out[i + 1], glass: GLASS.test(ln) });
@@ -178,7 +187,10 @@ export function readLayout(text: string): CadLayout {
         else if (curve && !BUILDING_PART.test(ln)) wallCurves.push({ pts: out, glass: true, alone: false });
         if (closed && COLUMN.test(ln)) columnOutlines.push(out);
       }
-      else if (!DIM_LAYER.test(ln)) noteLines.push(out);
+      else {
+        if (!DIM_LAYER.test(ln)) noteLines.push(out);
+        if (!curve) for (let i = 0; i + 1 < out.length; i++) noteSegs.push({ a: out[i], b: out[i + 1] });
+      }
     };
     for (const e of entities ?? []) {
       if (e.inPaperSpace) continue;
@@ -238,7 +250,15 @@ export function readLayout(text: string): CadLayout {
         case 'POLYLINE':
           if (!(e.flags & (16 | 64))) line(polyPoints(e.vertices ?? [], !!(e.flags & 1)), !!(e.flags & 1), e, e.flags & 8 ? m : em, (e.vertices ?? []).some((v: Any) => v.bulge));
           break;
-        case 'ARC': line(arcPoints(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? 2 * Math.PI), false, e, em, true); break;
+        case 'ARC': {
+          const pts = arcPoints(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? 2 * Math.PI);
+          line(pts, false, e, em, true);
+          if ((mode === 'plan' || mode === 'furniture') && pts.length >= 3 && e.center && !FURN_LAYER.test(baseName(e.layer ?? '0'))) {
+            const at = (p: Any) => { const v = new THREE.Vector3(p.x, p.y, 0).applyMatrix4(em); return { x: v.x, y: v.y }; };
+            arcs.push({ c: at(e.center), a: at(pts[0]), b: at(pts[pts.length - 1]), mid: at(pts[Math.floor(pts.length / 2)]) });
+          }
+          break;
+        }
         case 'CIRCLE': { const pts = arcPoints(e.center, e.radius, 0, 2 * Math.PI); pts.pop(); line(pts, true, e, em, true); break; }
         case 'SOLID': case 'TRACE': {
           const v = e.points ?? e.vertices ?? []; if (v.length < 3) break;
@@ -253,9 +273,9 @@ export function readLayout(text: string): CadLayout {
           line(pts, false, e, m, true); break;
         }
         case 'TEXT': case 'MTEXT': {
-          if (mode !== 'plan' || DIM_LAYER.test(e.layer ?? '')) break;
+          if (mode !== 'plan') break;                    // (a room's name may sit on a dimension layer)
           const at = e.startPoint ?? e.position, t = String(e.text ?? '').replace(/\\P/g, ' ').replace(/\\[A-Za-z][^;]*;|[{}]/g, ' ').replace(/\s+/g, ' ').trim();
-          if (!at || !t || t.length > 40 || /^[\d\s.,:'"×x+/-]+$/.test(t)) break;      // room names, not numbers
+          if (!at || !t || t.length > 80 || /^[\d\s.,:'"×x+/-]+$/.test(t)) break;      // room names, not numbers
           const v = new THREE.Vector3(at.x, at.y, 0).applyMatrix4(m);
           texts.push({ text: t, x: v.x, y: v.y, h: e.textHeight ?? e.height ?? 0 });
           break;
@@ -279,9 +299,25 @@ export function readLayout(text: string): CadLayout {
       : 'No lines found in this drawing\'s model space. If the plan is in a layout (paper space) or an external reference, copy or bind it into the model, save, and import again.');
   }
 
+  // Walls drawn on a dimension or note layer: two long parallel lines a wall's thickness apart.
+  for (const pair of wallPairs(noteSegs, cmPerUnit)) {
+    building.push(pair); wallLoose.push(pair);
+    wallLines.push({ a: pair[0], b: pair[1], glass: false });
+  }
   const { minX, minY, maxX, maxY } = mainExtent(building);
   const insideBox = (p: XY) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
   const keep = (paths: XY[][]) => paths.filter(path => path.some(insideBox));
+
+  // Stair treads come out of the building lines (drawn into the picture they read as a solid wall): kept
+  // under the plan as drawing, and each flight becomes a stair.
+  const flights = findStairs(straight.filter(l => insideBox(l.a) && insideBox(l.b)), cmPerUnit);
+  const treadPaths = new Set(flights.flatMap(f => f.paths));
+  if (treadPaths.size) {
+    const kept = building.filter(path => !treadPaths.has(path));
+    building.length = 0; for (const path of kept) building.push(path);
+    for (const path of treadPaths) furniture.push(path);
+  }
+  const doorArcs = doorSwings(arcs.filter(a => insideBox(a.c)), straight, cmPerUnit);
 
   const extent = Math.max(maxX - minX, maxY - minY);
   const unit = statedUnit ? { cm: statedUnit[0] * 100, name: statedUnit[1], guessed: false } : guessUnit(extent);
@@ -295,7 +331,105 @@ export function readLayout(text: string): CadLayout {
     curveWalls: curveWalls(wallCurves.filter(c => c.pts.some(insideBox)), cmPerUnit),
     drawn: drawnPieces([...outlines, ...loose].filter(path => path.some(insideBox)), found, cmPerUnit, { minX, minY, maxX, maxY }),
     wallLines: wallLines.filter(l => insideBox(l.a) || insideBox(l.b)),
-    columns: layoutColumns(columns, columnOutlines, cmPerUnit).filter(insideBox) };
+    columns: layoutColumns(columns, columnOutlines, cmPerUnit).filter(insideBox),
+    doorArcs, stairs: flights.map(({ paths: _, ...f }) => f) };
+}
+
+/** Lines that are a wall's two faces: 1.5 m or longer, parallel, 8–40 cm apart, side by side for 70 % of the
+ *  shorter. Each such line, as a two-point path (drawing units). */
+export function wallPairs(lines: { a: XY; b: XY }[], cm: number): XY[][] {
+  type L = { a: XY; b: XY; len: number; dir: XY; ang: number };
+  const long: L[] = [];
+  for (const l of lines) {
+    const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, len = Math.hypot(dx, dy);
+    if (len * cm < 150) continue;
+    let ang = Math.atan2(dy, dx) * 180 / Math.PI; ang = ((ang % 180) + 180) % 180;
+    long.push({ ...l, len, dir: { x: dx / len, y: dy / len }, ang });
+  }
+  const out = new Set<L>();
+  for (const p of long) for (const q of long) {
+    if (p === q || (out.has(p) && out.has(q))) continue;
+    if (Math.abs(((q.ang - p.ang + 90) % 180 + 180) % 180 - 90) > 1) continue;
+    const n = { x: -p.dir.y, y: p.dir.x }, across = (v: XY) => (v.x - p.a.x) * n.x + (v.y - p.a.y) * n.y;
+    const g1 = across(q.a) * cm, g2 = across(q.b) * cm, gap = Math.abs((g1 + g2) / 2);
+    if (gap < 8 || gap > 40 || Math.abs(g1 - g2) > 3) continue;
+    const along = (v: XY) => (v.x - p.a.x) * p.dir.x + (v.y - p.a.y) * p.dir.y;
+    const lo = Math.max(0, Math.min(along(q.a), along(q.b))), hi = Math.min(p.len, Math.max(along(q.a), along(q.b)));
+    if (hi - lo < 0.7 * Math.min(p.len, q.len)) continue;
+    out.add(p); out.add(q);
+  }
+  return [...out].map(l => [l.a, l.b]);
+}
+
+/** Straight flights: six or more parallel lines of one length (60–400 cm), side by side at one spacing of
+ *  20–40 cm (a stair's going), covering the same stretch. Drawing units in and out. */
+export function findStairs(lines: { a: XY; b: XY; path: XY[] }[], cm: number) {
+  type L = { a: XY; b: XY; path: XY[]; ang: number; len: number; dir: XY; mid: XY };
+  const groups = new Map<string, L[]>();
+  for (const l of lines) {
+    const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, len = Math.hypot(dx, dy), lenCm = len * cm;
+    if (lenCm < 60 || lenCm > 400 || l.path.length !== 2) continue;
+    let ang = Math.atan2(dy, dx) * 180 / Math.PI; ang = ((ang % 180) + 180) % 180;
+    const key = `${Math.round(ang) % 180}:${Math.round(lenCm / 10)}`;
+    const item = { ...l, ang, len, dir: { x: dx / len, y: dy / len }, mid: { x: (l.a.x + l.b.x) / 2, y: (l.a.y + l.b.y) / 2 } };
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const out: { x: number; y: number; width: number; depth: number; rotation: number; treads: number; paths: XY[][] }[] = [];
+  const used = new Set<L>();
+  for (const group of groups.values()) {
+    if (group.length < 6) continue;
+    const d = group[0].dir, n = { x: -d.y, y: d.x }, o = group[0].mid;
+    const across = (p: XY) => (p.x - o.x) * n.x + (p.y - o.y) * n.y, along = (p: XY) => (p.x - o.x) * d.x + (p.y - o.y) * d.y;
+    // Lines in a row: one after another across, each starting where the last did (the same stretch along).
+    const sorted = group.filter(l => !used.has(l)).sort((p, q) => across(p.mid) - across(q.mid));
+    let run: L[] = [];
+    const close = () => {
+      if (run.length >= 6) {
+        const first = run[0], last = run[run.length - 1], depth = across(last.mid) - across(first.mid);
+        const c = { x: (first.mid.x + last.mid.x) / 2, y: (first.mid.y + last.mid.y) / 2 };
+        out.push({ x: c.x, y: c.y, width: first.len, depth, rotation: Math.atan2(d.y, d.x) * 180 / Math.PI, treads: run.length, paths: run.map(l => l.path) });
+        run.forEach(l => used.add(l));
+      }
+      run = [];
+    };
+    for (const l of sorted) {
+      const prev = run[run.length - 1];
+      if (prev) {
+        const gap = (across(l.mid) - across(prev.mid)) * cm, shift = Math.abs(along(l.mid) - along(prev.mid)) * cm;
+        const going = run.length >= 2 ? (across(prev.mid) - across(run[run.length - 2].mid)) * cm : gap;
+        if (gap < 0.5) continue;                                   // the same line twice
+        if (gap < 20 || gap > 40 || shift > 10 || Math.abs(gap - going) > 4) close();
+      }
+      run.push(l);
+    }
+    close();
+  }
+  return out;
+}
+
+/** Door swings: an arc of 75–105° and 35–130 cm radius with a straight leaf from its centre (the hinge) to
+ *  one of its ends, as a door block draws it. A chair's curved back has no such leaf. */
+export function doorSwings(arcs: { c: XY; a: XY; b: XY; mid: XY }[], lines: { a: XY; b: XY }[], cm: number) {
+  const cell = 150 / cm, grid = new Map<string, { a: XY; b: XY }[]>(), key = (p: XY) => `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
+  for (const l of lines) for (const p of [l.a, l.b]) { const k = key(p); grid.set(k, [...(grid.get(k) ?? []), l]); }
+  const near = (p: XY, q: XY, tol: number) => Math.hypot(p.x - q.x, p.y - q.y) <= tol;
+  const out: { hinge: XY; a: XY; b: XY }[] = [];
+  for (const arc of arcs) {
+    const ra = Math.hypot(arc.a.x - arc.c.x, arc.a.y - arc.c.y), rb = Math.hypot(arc.b.x - arc.c.x, arc.b.y - arc.c.y), r = (ra + rb) / 2;
+    if (r * cm < 35 || r * cm > 130 || Math.abs(ra - rb) > 0.05 * r) continue;
+    const ua = { x: (arc.a.x - arc.c.x) / ra, y: (arc.a.y - arc.c.y) / ra }, ub = { x: (arc.b.x - arc.c.x) / rb, y: (arc.b.y - arc.c.y) / rb };
+    const sweep = Math.acos(Math.max(-1, Math.min(1, ua.x * ub.x + ua.y * ub.y))) * 180 / Math.PI;
+    // A quarter arc: its middle lies between its ends (not round the far side, as a 270° arc's would).
+    const bis = { x: ua.x + ub.x, y: ua.y + ub.y }, mid = { x: arc.mid.x - arc.c.x, y: arc.mid.y - arc.c.y };
+    if (sweep < 75 || sweep > 105 || bis.x * mid.x + bis.y * mid.y <= 0) continue;
+    const tol = Math.max(8 / cm, 0.12 * r);
+    const leaf = [arc.a, arc.b].some(end => (grid.get(key(arc.c)) ?? []).concat(grid.get(key(end)) ?? []).some(l =>
+      (near(l.a, arc.c, tol) && near(l.b, end, tol)) || (near(l.b, arc.c, tol) && near(l.a, end, tol))));
+    if (!leaf) continue;
+    if (out.some(o => near(o.hinge, arc.c, 5 / cm))) continue;     // the same door drawn twice
+    out.push({ hinge: arc.c, a: arc.a, b: arc.b });
+  }
+  return out;
 }
 
 /** Tables go with chairs. A table known only by its size or as a rectangle (no "desk" / "table" in its name)
@@ -375,6 +509,92 @@ export function addDrawingWalls(floor: PlanFloor, layout: CadLayout, toPlan: (p:
   layout.columns.forEach((c, i) => columns.push({ id: `cad-column-${i + 1}`, position: toPlan(c), rotation: Math.round(-c.rotation * 10) / 10,
     shape: c.round ? 'round' : 'square', diameter: Math.round(Math.max(c.w, c.d) * unitCm), height, color: '#d9d9d9' }));
   floor.columns = columns as never;
+}
+
+/** A room's name from a drawing text: "KITCHEN 6000x5540" is Kitchen; door and window tags ("JD -1"), notes
+ *  ("glass partition", "openable frame") and fittings are not rooms. Its type, for the floor finish. */
+const ROOM_WORD = /room|cabin|office|meeting|conference|board|toilet|(^|[^a-z])wc([^a-z]|$)|wash ?room|restroom|bath|kitchen|pantry|store|storage|server|reception|waiting|lobby|canteen|cafeteria|dining|work ?station|area|lounge|training|lab|hall|corridor|passage|lift|electrical|(^|[^a-z])ups([^a-z]|$)|library|prayer|director|manager|accounts|admin|cafe|break|huddle|focus|locker|security|utility|janitor|housekeeping|archive|records?([^a-z]|$)|print|mail|balcony|terrace|lunch|bedroom|living/i;
+const NOT_ROOM = /partition|frame|panel|jalli|spec|counter|machine|maker|plate|hand ?wash|sink|(^|[^a-z])tv([^a-z]|$)|(^|[^a-z])(dn|up)([^a-z]|$)|level|section|elevation|scale|north/i;
+export function roomName(text: string): { name: string; area: number; type: string } | null {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const size = flat.match(/(\d{3,6})\s*[xX×*]\s*(\d{3,6})/);
+  const name = flat.replace(/\(?\d{3,6}\s*[xX×*]\s*\d{3,6}.*$/, '').replace(/\bno\.?\s*of\b.*$/i, '').replace(/\s+\d{5,}.*$/, '').replace(/\bno\.?\s*\d+.*$/i, '')
+    .replace(/\s*\/\s*/g, ' / ').replace(/[\s,:;-]+$/, '').replace(/\s+/g, ' ').trim();
+  if (name.length < 3 || name.length > 40 || !ROOM_WORD.test(name) || NOT_ROOM.test(name)) return null;
+  const type = /toilet|(^|[^a-z])wc|wash ?room|restroom|bath/i.test(name) ? 'bathroom' : /kitchen|canteen|cafeteria/i.test(name) ? 'kitchen'
+    : /pantry/i.test(name) ? 'pantry' : /store|storage|locker|archive/i.test(name) ? 'closet' : /reception|lobby|waiting/i.test(name) ? 'entryway'
+    : /corridor|passage/i.test(name) ? 'hallway' : /cabin|office|meeting|conference|board|work ?station|director|manager|accounts|admin/i.test(name) ? 'office' : 'other';
+  return { name: name.charAt(0).toUpperCase() + name.slice(1).toLowerCase(), area: size ? Number(size[1]) * Number(size[2]) : 0, type };
+}
+/** Room labels from the drawing's texts, in plan centimetres, the room with the biggest stated size first
+ *  (a room's own tag before the "Washing area" noted inside it). */
+export function roomLabels(texts: CadLayout['texts'], toPlan: (p: XY) => XY, unitCm: number) {
+  const out: { x: number; y: number; name: string; type: string; area: number }[] = [];
+  for (const t of texts) {
+    const room = roomName(t.text); if (!room) continue;
+    // A text is placed by its left end: its middle is about half its width on (0.6 × height a letter).
+    const at = toPlan({ x: t.x + Math.min(room.name.length, 18) * t.h * 0.3, y: t.y });
+    out.push({ ...at, ...room });
+    void unitCm;
+  }
+  return out.sort((a, b) => b.area - a.area).map(({ area: _, ...l }) => l);
+}
+
+/** Doors from the drawing's door swings, each in the wall its hinge sits in: as wide as the swing's radius,
+ *  hinged and opening as drawn. Two swings meeting in one opening are a double door. The plan reader's own
+ *  door in the same place gives way. */
+export function addDrawingDoors(floor: PlanFloor, swings: NonNullable<CadLayout['doorArcs']>, toPlan: (p: XY) => XY) {
+  type W = { id: string; start: XY; end: XY; thickness: number };
+  type D = { id: string; wallId: string; position: number; width: number; height: number; type: string; swingDirection: 'left' | 'right'; flipSide: boolean };
+  const walls = (floor.walls ?? []) as unknown as W[];
+  const found: (D & { centre: number; hinge: number; len: number })[] = [];
+  for (const sw of swings) {
+    const h = toPlan(sw.hinge), pa = toPlan(sw.a), pb = toPlan(sw.b);
+    const r = (Math.hypot(pa.x - h.x, pa.y - h.y) + Math.hypot(pb.x - h.x, pb.y - h.y)) / 2;
+    let best: { w: W; along: XY; open: XY; dist: number } | null = null;
+    for (const w of walls) {
+      const wx = w.end.x - w.start.x, wy = w.end.y - w.start.y, len = Math.hypot(wx, wy); if (len < r) continue;
+      const u = { x: wx / len, y: wy / len };
+      const t = ((h.x - w.start.x) * u.x + (h.y - w.start.y) * u.y);
+      if (t < -5 || t > len + 5) continue;
+      const dist = Math.abs((h.x - w.start.x) * -u.y + (h.y - w.start.y) * u.x);
+      if (dist > w.thickness / 2 + 15) continue;
+      // One end of the swing lies along the wall (the door shut), the other across it (the leaf open).
+      const da = { x: (pa.x - h.x) / r, y: (pa.y - h.y) / r }, db = { x: (pb.x - h.x) / r, y: (pb.y - h.y) / r };
+      const ca = Math.abs(da.x * u.x + da.y * u.y), cb = Math.abs(db.x * u.x + db.y * u.y);
+      if (Math.max(ca, cb) < 0.9) continue;
+      const [along, open] = ca >= cb ? [da, db] : [db, da];
+      if (!best || dist < best.dist) best = { w, along, open, dist };
+    }
+    if (!best) continue;
+    const { w } = best, len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y), u = { x: (w.end.x - w.start.x) / len, y: (w.end.y - w.start.y) / len };
+    const hingeT = (h.x - w.start.x) * u.x + (h.y - w.start.y) * u.y, sign = Math.sign(best.along.x * u.x + best.along.y * u.y);
+    const centre = hingeT + sign * r / 2;
+    if (centre - r / 2 < -5 || centre + r / 2 > len + 5) continue;
+    const n = { x: -u.y, y: u.x };
+    found.push({ id: '', wallId: w.id, position: centre / len, width: Math.round(r), height: 210, type: 'single',
+      swingDirection: sign < 0 ? 'left' : 'right', flipSide: best.open.x * n.x + best.open.y * n.y < 0, centre, hinge: hingeT, len });
+  }
+  // Pairs in one opening: hinges at its two sides, leaves meeting in the middle.
+  const doors: D[] = [], gone = new Set<number>();
+  found.forEach((d, i) => {
+    if (gone.has(i)) return;
+    const j = found.findIndex((e, k) => k > i && !gone.has(k) && e.wallId === d.wallId && Math.abs(e.centre - d.centre) <= (d.width + e.width) / 2 * 1.15
+      && Math.abs(Math.abs(e.hinge - d.hinge) - (d.width + e.width)) <= 0.15 * (d.width + e.width));
+    const { centre: _c, hinge: _h, len, ...door } = d;
+    if (j < 0) { doors.push(door); return; }
+    gone.add(j);
+    const e = found[j], mid = (d.hinge + e.hinge) / 2;
+    doors.push({ ...door, type: 'double', width: Math.round(d.width + e.width), position: mid / len });
+  });
+  const existing = ((floor.doors ?? []) as unknown as D[]);
+  const kept = existing.filter(x => !doors.some(d => {
+    if (d.wallId !== x.wallId) return false;
+    const w = walls.find(v => v.id === d.wallId)!, len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+    return Math.abs(d.position - x.position) * len < (d.width + x.width) / 2;
+  }));
+  doors.forEach((d, i) => { d.id = `cad-door-${i + 1}`; });
+  floor.doors = [...kept, ...doors] as never;
 }
 
 /** Columns from column blocks and closed outlines on column layers: 20–150 cm across and near square (a
@@ -814,7 +1034,6 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
   const floor = project.floors[0] as PlanJson['floors'][number] & Record<string, unknown>;
   for (const key of ['doors', 'windows', 'furniture', 'rooms', 'stairs', 'columns', 'guides', 'measurements', 'annotations', 'textAnnotations', 'groups'])
     floor[key] ??= [];
-  if (data) nameImportedRooms(project, data.labels ?? [], true);
   const [ox, oy] = data?.originPx ?? [frame.margin, frame.margin];
   const toPlan = (p: XY) => { const q = frame.px(p); return { x: Math.round((q.x - ox) / frame.s * 10) / 10, y: Math.round((q.y - oy) / frame.s * 10) / 10 }; };
 
@@ -837,6 +1056,15 @@ export async function layoutToProject(layout: CadLayout, name: string, unitCm = 
   }).filter((f): f is FurnitureItem => !!f);
   floor.furniture = furniture ? [...spots, ...drawn] : [];
   addDrawingWalls(floor, layout, toPlan, unitCm);
+  addDrawingDoors(floor, layout.doorArcs ?? [], toPlan);
+  (floor.stairs as unknown[]).push(...(layout.stairs ?? []).map((st, i) => {
+    const a = toPlan(st), b = toPlan({ x: st.x + Math.cos(st.rotation * Math.PI / 180), y: st.y + Math.sin(st.rotation * Math.PI / 180) });
+    return { id: `cad-stair-${i + 1}`, position: a, rotation: Math.round(Math.atan2(b.y - a.y, b.x - a.x) * 1800 / Math.PI) / 10,
+      width: Math.round(st.width * unitCm), depth: Math.round(st.depth * unitCm), riserCount: st.treads + 1, direction: 'up', stairType: 'straight' };
+  }));
+  // Rooms named by the drawing's own room texts (exact) where it has them, else by what the plan reader saw.
+  const named = roomLabels(layout.texts, toPlan, unitCm);
+  if (data) nameImportedRooms(project, named.length >= 3 ? named : data.labels ?? [], true);
 
   const full = draw(layout, frame, unitCm, true);
   const centre = { x: (full.width / 2 - ox) / frame.s, y: (full.height / 2 - oy) / frame.s };
