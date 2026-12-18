@@ -237,7 +237,9 @@ argument → `open-plan-office-40.json`. Rebuild and redeploy the office editor 
 **Workplace plan stages** (openPlan3D `workplaceStage.ts`, office editor only): **1 · Layout** builds the
 floor (Layouts: templates and DWG/DXF/picture import; Draw: walls, columns, doors, windows, notes;
 Furniture: desks, workstations, tables, chair spots, own CAD models; no chairs). **2 · Products** offers
-only finished products (`product: true` in `furnitureCatalog.ts`: the Rockworth chairs); walls, doors,
+only finished products (`product: true` in `furnitureCatalog.ts`: the Rockworth chairs), plus GLB
+models imported there (**Import GLB model**, listed under Imported furniture with the Layout stage's DXF/DWG
+imports); walls, doors,
 windows, columns, rooms, notes and the drawing underneath are locked, furniture can still be moved. A
 product's **Finish** (properties panel, `ProductFinishes.svelte`) offers its real colour variants with
 prices from products.json (`options` / `pictured`), applied to all of that model, that room's or just

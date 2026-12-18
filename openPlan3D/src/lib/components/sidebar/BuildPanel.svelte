@@ -217,14 +217,14 @@
     (favoriteIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog).filter(inStage)
   );
 
-  // Imported models (DXF / DWG, GLB) as cards: in the Workplace plan's Layout stage (with what the designer
+  // Imported models (DXF / DWG, GLB) as cards: in both stages of the Workplace plan (with what the designer
   // saved, all its furniture); the search finds them by name.
   /** Saved workstations the search finds (listed by WorkstationProducts), counted with the catalogue's. */
   let productMatches = $derived.by(() => {
     const q = normalizeCatalogSearch(search);
     return q ? $workstationProducts.filter(p => [p.build.name, workstationSpec(p.build)].some(v => normalizeCatalogSearch(v).includes(q))).length : 0;
   });
-  let myModels = $derived((workplace ? $workplaceStage === 'products' : selectedCategory === 'Favorites') ? [] : ($currentProject?.customModels ?? [])
+  let myModels = $derived(selectedCategory === 'Favorites' && (!workplace || $workplaceStage === 'products') ? [] : ($currentProject?.customModels ?? [])
     .filter(model => !search || normalizeCatalogSearch(model.name).includes(normalizeCatalogSearch(search))));
   /** An imported model's card works like a catalogue card: it arms placing, and a click on a table in
    *  the plan replaces that table, then All fills every table of that kind (Alt-click: all at once). */
@@ -512,6 +512,30 @@
     'Plumbing': '#0ea5e9',
   };
 </script>
+{#snippet importedModels()}
+            <section class="flex flex-col gap-2.5">
+              <h3 class="rw-label">{$t('customModel.imported')}</h3>
+              {#if myModels.length}
+                <div class="grid grid-cols-2 gap-3">
+                  {#each myModels as model (model.id)}
+                    <div class="relative">
+                      <button class="rw-card" class:rw-placing={currentPlacing === CUSTOM_PLACING + model.id} onclick={() => placeMine(model.id)} draggable="true" title={$t('customModel.cardHint')}
+                        ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'custom-model'); e.dataTransfer?.setData('application/o3d-id', model.id); }}>
+                        <span class="rw-card-image"><CustomModelThumbnail modelId={model.id} sha256={model.sha256} name={model.name} /></span>
+                        <span class="rw-card-text">
+                          <span class="rw-card-name">{model.name}</span>
+                          <span class="rw-card-size">{Math.round(model.width * 10) / 10} × {Math.round(model.depth * 10) / 10} cm</span>
+                        </span>
+                      </button>
+                      <span class="rw-mine">{$t('customModel.mine')}</span>
+                    </div>
+                  {/each}
+                </div>
+              {:else}
+                <p class="rw-note">{$t('customModel.noneMatch', { query: search })}</p>
+              {/if}
+            </section>
+{/snippet}
 
 <!-- Workplace plan: a wider warm-ivory catalogue (300 px, 352 px on wide screens; at most 88% of a phone). -->
 <div bind:this={panel} class="{workplace ? 'rw-panel w-[300px] xl:w-[352px] max-w-[88vw]' : 'w-64 bg-white'} border-r border-gray-200 flex flex-col h-full overflow-hidden">
@@ -890,30 +914,7 @@
               </div>
             </section>
           {/if}
-          {#if myModels.length || search}
-            <section class="flex flex-col gap-2.5">
-              <h3 class="rw-label">{$t('customModel.imported')}</h3>
-              {#if myModels.length}
-                <div class="grid grid-cols-2 gap-3">
-                  {#each myModels as model (model.id)}
-                    <div class="relative">
-                      <button class="rw-card" class:rw-placing={currentPlacing === CUSTOM_PLACING + model.id} onclick={() => placeMine(model.id)} draggable="true" title={$t('customModel.cardHint')}
-                        ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'custom-model'); e.dataTransfer?.setData('application/o3d-id', model.id); }}>
-                        <span class="rw-card-image"><CustomModelThumbnail modelId={model.id} sha256={model.sha256} name={model.name} /></span>
-                        <span class="rw-card-text">
-                          <span class="rw-card-name">{model.name}</span>
-                          <span class="rw-card-size">{Math.round(model.width * 10) / 10} × {Math.round(model.depth * 10) / 10} cm</span>
-                        </span>
-                      </button>
-                      <span class="rw-mine">{$t('customModel.mine')}</span>
-                    </div>
-                  {/each}
-                </div>
-              {:else}
-                <p class="rw-note">{$t('customModel.noneMatch', { query: search })}</p>
-              {/if}
-            </section>
-          {/if}
+          {#if myModels.length || search}{@render importedModels()}{/if}
           <button class="rw-next" onclick={() => setWorkplaceStage('products')}>{$t('stage.next')} →</button>
         {:else}
         <div class="rw-search">
@@ -938,11 +939,14 @@
           </div>
         {/if}
         {#if search}
-          {@const found = filtered.length + productMatches}
+          {@const found = filtered.length + productMatches + myModels.length}
           <p class="rw-note">{$t(found === 1 ? 'objectControls.result' : 'objectControls.results', { count: found, query: search })}</p>
         {/if}
 
+        <!-- GLB models (from a manufacturer or a 3D tool) come in here as products, listed under Imported. -->
+        <CustomModelPanel glbOnly />
         <WorkstationProducts {search} />
+        {#if myModels.length}{@render importedModels()}{/if}
         <!-- Recent: one compact row of the last four pieces placed -->
         {#if !search && selectedCategory !== 'Favorites' && recentItems.length > 0}
           <section class="rw-recent">

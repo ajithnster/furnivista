@@ -16,14 +16,15 @@
   import type PhotoFurnitureDialog from './PhotoFurnitureDialog.svelte';
   import type AiFurnitureDialog from './AiFurnitureDialog.svelte';
 
-  /** cadOnly: only the DXF / DWG import (and the imported models), as in the Workplace plan's catalogue. */
+  /** cadOnly: only the DXF / DWG import (and the imported models), as in the Workplace plan's Layout stage. */
+  /** glbOnly: only the GLB import (and the imported models), as in the Workplace plan's Products stage. */
   /** onLayout: where a drawing that is really a floor layout goes (the Layouts tab's import), with its DXF text. */
   /** onWorkstation: where a drawing of workstations goes (the workstation designer's import), read. */
-  let { cadOnly = false, onLayout, onWorkstation }: { cadOnly?: boolean; onLayout?: (file: File, text: string) => void;
+  let { cadOnly = false, glbOnly = false, onLayout, onWorkstation }: { cadOnly?: boolean; glbOnly?: boolean; onLayout?: (file: File, text: string) => void;
     onWorkstation?: (file: File, model: import('$lib/services/cadFurniture').CadModel) => void } = $props();
   // Inside {#if !cadOnly}, so declared as state (bound when shown).
   let input = $state<HTMLInputElement>(), photoInput = $state<HTMLInputElement>(), aiInput = $state<HTMLInputElement>();
-  let cadInput: HTMLInputElement;
+  let cadInput = $state<HTMLInputElement>();
   // AutoCAD furniture (cadFurniture.ts): DXF, or DWG converted on the server. A 3D drawing becomes the GLB
   // at once; a 2D drawing (top view) first asks for the height its outline is raised to.
   let cad2d = $state.raw<{ model: import('$lib/services/cadFurniture').CadModel; base: string; note: string } | null>(null);
@@ -88,7 +89,7 @@
     await load(model);
   }
   async function chooseCad(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0]; cadInput.value = '';
+    const file = (event.currentTarget as HTMLInputElement).files?.[0]; cadInput!.value = '';
     if (!file || !$currentProject) return;
     close(); status = ''; open = true; busy = true;
     const request = generation, lifetime = new AbortController(); controller = lifetime;
@@ -231,17 +232,19 @@
   <input bind:this={input} type="file" accept=".glb,model/gltf-binary" class="hidden" onchange={choose} />
   <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); input!.click(); }} disabled={!$currentProject}>{$t('customModel.import')}</button>
   {/if}
+  {#if !glbOnly}
   <input bind:this={cadInput} type="file" accept=".dxf,.dwg" class="hidden" onchange={chooseCad} />
-  <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); cadInput.click(); }} disabled={!$currentProject}>{$t('cadModel.open')}</button>
-  {#if !cadOnly}
+  <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); cadInput!.click(); }} disabled={!$currentProject}>{$t('cadModel.open')}</button>
+  {/if}
+  {#if !cadOnly && !glbOnly}
   <input bind:this={photoInput} type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onchange={choosePhoto} />
   <button class="rounded border border-blue-600 px-3 py-1.5 text-sm text-blue-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); photoInput!.click(); }} disabled={!$currentProject}>{$t('photoModel.open')}</button>
   <input bind:this={aiInput} type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onchange={chooseAi} />
   <button class="rounded border border-violet-600 px-3 py-1.5 text-sm text-violet-700" onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); aiInput!.click(); }} disabled={!$currentProject}>✨ {$t('aiModel.open')}</button>
   {/if}
   {#if !cadOnly}<p class="text-xs text-gray-500">{$t('customModel.help')}</p>{/if}
-  <p class="text-xs text-gray-500">{$t('cadModel.help')}</p>
-  {#if !cadOnly}
+  {#if !glbOnly}<p class="text-xs text-gray-500">{$t('cadModel.help')}</p>{/if}
+  {#if !cadOnly && !glbOnly}
   <p class="text-xs text-gray-500">{$t('aiModel.help')}</p>
   <p class="text-xs text-gray-500">{$t('photoModel.help')}</p>
   {/if}
