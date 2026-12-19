@@ -160,6 +160,8 @@
         if (project) {
           loadProject(project);
           markClean();
+          // ?view=3d (Walkthroughs page): open straight in the 3D view, where walkthroughs are recorded.
+          if (url.searchParams.get('view') === '3d') viewMode.set('3d');
         } else {
           const p = createDefaultProject();
           loadProject(p);

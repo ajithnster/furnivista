@@ -33,6 +33,9 @@ inside a plan (an imported drawing, model files) are kept once as assets and the
     POST   /projects/assets/check    {hashes}: → {missing}
     POST   /projects/assets          the asset's text as the body → {hash}
     GET    /projects/assets/<hash>   the asset's text
+    GET    /projects/meta            {id: {customer, type, status}}: what the dashboard shows beside each plan.
+                                     Kept apart from the plan itself, so the plan's format is unchanged
+    PUT    /projects/<id>/meta       {customer?, type?, status?}: set them (a field left out is kept)
 
 The database starts from SEED_FILE (the cost sheet, exported by tools/workstation-bom/export-seed.ts).
 Standard library only. Writes are checked and limited per visitor; no client addresses are stored.
@@ -89,6 +92,9 @@ CREATE TABLE IF NOT EXISTS changes (
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, rev INTEGER NOT NULL, updated TEXT NOT NULL,
   thumbnail TEXT, created_at REAL NOT NULL, saved_at REAL NOT NULL, deleted_at REAL);
+CREATE TABLE IF NOT EXISTS project_meta (
+  id TEXT PRIMARY KEY, customer TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '',
+  updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS project_assets (hash TEXT PRIMARY KEY, data TEXT NOT NULL, size INTEGER NOT NULL, created_at REAL NOT NULL);
 """
 
@@ -406,6 +412,45 @@ def delete_project(pid, rev):
         record(db, "delete", "project", pid, {"name": old["name"], "rev": old["rev"]}, None)
 
 
+PROJECT_TYPES = {"", "open_plan", "executive_office", "meeting_room", "conference_room", "collaborative", "other"}
+PROJECT_STATUSES = {"", "draft", "in_progress", "in_review", "completed"}
+
+
+def list_meta():
+    with connect() as db:
+        return {r["id"]: {"customer": r["customer"], "type": r["type"], "status": r["status"]} for r in db.execute(
+            "SELECT m.id, m.customer, m.type, m.status FROM project_meta m JOIN projects p ON p.id = m.id "
+            "WHERE p.deleted_at IS NULL")}
+
+
+def save_meta(pid, body):
+    if not isinstance(body, dict):
+        raise ValueError("Send {customer, type, status}.")
+    new = {}
+    if "customer" in body:
+        c = body["customer"]
+        if not isinstance(c, str) or len(c.strip()) > 120:
+            raise ValueError("customer is text of at most 120 characters.")
+        new["customer"] = " ".join(c.split())
+    if "type" in body:
+        if body["type"] not in PROJECT_TYPES:
+            raise ValueError(f"type must be one of {sorted(PROJECT_TYPES - {''})} or empty.")
+        new["type"] = body["type"]
+    if "status" in body:
+        if body["status"] not in PROJECT_STATUSES:
+            raise ValueError(f"status must be one of {sorted(PROJECT_STATUSES - {''})} or empty.")
+        new["status"] = body["status"]
+    with _lock, connect() as db:
+        old = db.execute("SELECT customer, type, status FROM project_meta WHERE id = ?", (pid,)).fetchone()
+        cur = dict(old) if old else {"customer": "", "type": "", "status": ""}
+        cur.update(new)
+        db.execute("INSERT INTO project_meta (id, customer, type, status, updated_at) VALUES (?,?,?,?,?) "
+                   "ON CONFLICT(id) DO UPDATE SET customer = excluded.customer, type = excluded.type, "
+                   "status = excluded.status, updated_at = excluded.updated_at",
+                   (pid, cur["customer"], cur["type"], cur["status"], time.time()))
+    return cur
+
+
 def save_thumbnail(pid, body):
     if not isinstance(body, dict):
         raise ValueError("Send {rev, dataUrl}.")
@@ -543,6 +588,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, list_projects())
             if path == "/projects/thumbnails":
                 return self.send(200, thumbnails())
+            if path == "/projects/meta":
+                return self.send(200, list_meta())
             m = re.match(r"^/projects/assets/([0-9a-f]{64})$", path)
             if m:
                 return self.send_text(200, get_asset(m.group(1)), cache=True)
@@ -567,6 +614,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         path = self.path.partition("?")[0].rstrip("/")
+        m = re.match(r"^/projects/([^/]+)/meta$", path)
+        if m:
+            return self.write(lambda: self.send(200, save_meta(project_id(m.group(1)), self.body())), PROJECT_WRITES_PER_IP_HOUR)
         m = re.match(r"^/projects/([^/]+)/thumbnail$", path)
         if m:
             return self.write(lambda: (save_thumbnail(project_id(m.group(1)), self.body(512 * 1024)), self.send(200, {"ok": True}))[1],

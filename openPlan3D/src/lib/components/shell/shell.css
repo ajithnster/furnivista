@@ -1,0 +1,96 @@
+/* OfficeIn application shell: one design system for the dashboard pages (sidebar, top bar, cards,
+   buttons, forms, tables). Graphite navigation, a light neutral workspace, hairline borders and soft
+   shadows; DM Sans (loaded by app.css). Everything is prefixed sh- so the editor's styles are untouched. */
+.sh-root {
+  --sh-nav: #1f2421;
+  --sh-nav-2: #2a302c;
+  --sh-nav-ink: #c6cbc4;
+  --sh-nav-ink-strong: #ffffff;
+  --sh-bg: #f4f2ed;
+  --sh-surface: #ffffff;
+  --sh-line: #e3dfd6;
+  --sh-line-strong: #cfcabd;
+  --sh-ink: #1d201d;
+  --sh-ink-2: #4a4b46;
+  --sh-muted: #77756d;
+  --sh-accent: #657c3e;
+  --sh-accent-soft: #eef1e5;
+  --sh-primary: #252925;
+  --sh-primary-hover: #343a35;
+  --sh-danger: #b3261e;
+  --sh-radius: 10px;
+  --sh-shadow: 0 1px 2px rgba(29, 32, 29, 0.05), 0 1px 1px rgba(29, 32, 29, 0.03);
+  --sh-shadow-lg: 0 12px 32px rgba(29, 32, 29, 0.14), 0 2px 6px rgba(29, 32, 29, 0.06);
+  font-family: 'DM Sans Variable', 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  color: var(--sh-ink);
+  -webkit-font-smoothing: antialiased;
+}
+.sh-root *, .sh-dialog * { box-sizing: border-box; }
+
+/* Buttons */
+.sh-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--sh-line-strong);
+  background: var(--sh-surface); color: var(--sh-ink); font: 500 14px/1 inherit; cursor: pointer;
+  text-decoration: none; white-space: nowrap; transition: background .12s, border-color .12s;
+}
+.sh-btn:hover:not(:disabled) { background: #f7f5f0; border-color: #b9b3a4; }
+.sh-btn:focus-visible, .sh-input:focus-visible, .sh-select:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 2px; }
+.sh-btn:disabled { opacity: .5; cursor: default; }
+.sh-btn-primary { background: var(--sh-primary); border-color: var(--sh-primary); color: #fff; }
+.sh-btn-primary:hover:not(:disabled) { background: var(--sh-primary-hover); border-color: var(--sh-primary-hover); }
+.sh-btn-danger { background: var(--sh-danger); border-color: var(--sh-danger); color: #fff; }
+.sh-btn-danger:hover:not(:disabled) { background: #9a1f18; border-color: #9a1f18; }
+.sh-btn-ghost { border-color: transparent; background: transparent; }
+.sh-btn-ghost:hover:not(:disabled) { background: rgba(29, 32, 29, .05); border-color: transparent; }
+.sh-btn-sm { height: 32px; padding: 0 10px; font-size: 13px; }
+.sh-btn-icon { width: 38px; padding: 0; }
+.sh-link { color: var(--sh-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+
+/* Surfaces */
+.sh-card { background: var(--sh-surface); border: 1px solid var(--sh-line); border-radius: var(--sh-radius); box-shadow: var(--sh-shadow); }
+.sh-section { margin-top: 32px; }
+.sh-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; flex-wrap: wrap; }
+.sh-section-title { font-size: 17px; font-weight: 650; letter-spacing: -.01em; margin: 0; }
+.sh-section-sub { font-size: 13px; color: var(--sh-muted); margin: 3px 0 0; }
+.sh-muted { color: var(--sh-muted); }
+.sh-page-intro { font-size: 14px; color: var(--sh-ink-2); max-width: 720px; margin: 0 0 20px; line-height: 1.55; }
+
+/* Forms */
+.sh-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--sh-ink-2); }
+.sh-input, .sh-select, .sh-textarea {
+  width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--sh-line-strong); border-radius: 8px;
+  background: var(--sh-surface); color: var(--sh-ink); font: 14px inherit;
+}
+.sh-textarea { height: auto; min-height: 76px; padding: 9px 12px; resize: vertical; line-height: 1.45; }
+.sh-select { padding-right: 30px; appearance: none; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2377756d' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center; }
+.sh-input::placeholder, .sh-textarea::placeholder { color: #a29d91; }
+
+/* Badges */
+.sh-badge { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; background: #efede7; color: var(--sh-ink-2); white-space: nowrap; }
+.sh-badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .75; }
+.sh-badge.draft { background: #efede7; color: #5f5d56; }
+.sh-badge.in_progress { background: #e6eef7; color: #2d5a8a; }
+.sh-badge.in_review { background: #fbf0dc; color: #8a5a07; }
+.sh-badge.completed { background: var(--sh-accent-soft); color: #4a5f26; }
+
+/* Empty states and notes */
+.sh-empty { text-align: center; padding: 48px 24px; }
+.sh-empty-icon { width: 52px; height: 52px; border-radius: 14px; background: #ece9e1; color: var(--sh-muted);
+  display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px; }
+.sh-empty h3 { font-size: 16px; margin: 0 0 6px; }
+.sh-empty p { font-size: 14px; color: var(--sh-muted); margin: 0 auto; max-width: 440px; line-height: 1.5; }
+.sh-alert { border: 1px solid #efc9c4; background: #fbeeec; color: #7d1d17; border-radius: 8px; padding: 12px 14px; font-size: 14px; }
+.sh-note { border: 1px solid var(--sh-line); background: #faf9f6; border-radius: 8px; padding: 12px 14px; font-size: 13px; color: var(--sh-ink-2); line-height: 1.5; }
+
+/* Grids */
+.sh-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+
+/* Dialogs */
+.sh-dialog { border: 0; padding: 0; border-radius: 14px; background: var(--sh-surface, #fff); color: #1d201d;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .25); margin: auto; width: min(620px, calc(100vw - 24px)); max-height: calc(100vh - 32px);
+  font-family: 'DM Sans Variable', 'DM Sans', ui-sans-serif, system-ui, sans-serif; }
+.sh-dialog::backdrop { background: rgba(20, 22, 20, .45); }
