@@ -21,3 +21,6 @@ openPlan3D/*.zip
 aigen/b123d/web/node_modules/
 aigen/b123d/web/dist/
 *.tsbuildinfo
+
+# AutoCAD automatic backups
+*.bak
