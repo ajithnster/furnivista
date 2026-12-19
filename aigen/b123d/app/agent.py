@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,28 @@ from .spec import ENUMS, FIELDS, apply_patch, spec_dict, status, to_spec
 MODEL = "claude-opus-5-5"
 MAX_STEPS = 8
 BUILDS_DIR = Path(__file__).resolve().parents[2] / "out" / "builds"
+
+
+# USD per million tokens: input, 5-minute cache write, cache read, output.
+PRICES = {
+    "claude-opus-5-5": (4.0, 5.0, 0.20, 20.0),
+    "claude-sonnet-5-5": (2.0, 2.5, 0.10, 10.0),
+    "claude-haiku-5-5": (0.10, 0.125, 0.01, 0.50),
+}
+log = logging.getLogger("aigen.usage")
+
+
+def _log_usage(resp) -> None:
+    """One line per Claude call with its tokens and estimated cost, in the service journal."""
+    u = resp.usage
+    write = u.cache_creation_input_tokens or 0
+    read = u.cache_read_input_tokens or 0
+    p = PRICES.get(resp.model)
+    cost = (p and (u.input_tokens * p[0] + write * p[1] + read * p[2]
+                   + u.output_tokens * p[3]) / 1e6)
+    log.warning("claude %s in=%d cache_write=%d cache_read=%d out=%d cost=%s",
+                resp.model, u.input_tokens, write, read, u.output_tokens,
+                f"${cost:.4f}" if cost is not None else "?")
 
 
 def _rng(f):
@@ -204,7 +227,11 @@ class Agent:
                     output_config={"effort": "medium"},
                     betas=["server-side-fallback-2026-07-01"],
                     fallbacks="default",
+                    # Cache the conversation so far: every later call in this chat re-reads it at
+                    # a tenth of the input price instead of paying for it again.
+                    cache_control={"type": "ephemeral"},
                 )
+                _log_usage(resp)
                 # Keep the full content (thinking, fallback and tool_use blocks) for the next turn.
                 s.messages.append({"role": "assistant", "content": resp.content})
                 text_out = "\n".join(b.text for b in resp.content if b.type == "text").strip()
