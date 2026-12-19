@@ -59,14 +59,16 @@ it('fits original geometry in centimeters and preserves saved position, rotation
   expect(saved).toEqual(before);
   disposeModel(model); expect(close).toHaveBeenCalledTimes(1);
 });
-it('keeps the depth offset on the fallback and on the project model that replaces it', async () => {
-  const offset = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3 } as const;
+it('keeps the depth offset units, without the slope factor, on the fallback and on the project model that replaces it', async () => {
+  // The factor would pull a CAD model's frame (faces seen edge-on) through its tabletop as lines.
+  const given = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3 } as const;
+  const offset = { ...given, polygonOffsetFactor: 0 };
   const materials = (root: THREE.Object3D) => {
     const found: THREE.Material[] = [];
     root.traverse(child => { if (child instanceof THREE.Mesh) found.push(...[child.material].flat()); });
     return found;
   };
-  const loaded = vi.fn(), model = createPlacedFurnitureModel(item(), loaded, project(), offset)!;
+  const loaded = vi.fn(), model = createPlacedFurnitureModel(item(), loaded, project(), given)!;
   const fallback = model.children[0];
   for (const material of materials(model)) expect(material).toMatchObject(offset);
   await vi.waitFor(() => expect(loaded).toHaveBeenCalledTimes(1));

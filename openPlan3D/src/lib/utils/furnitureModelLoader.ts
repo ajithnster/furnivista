@@ -152,7 +152,11 @@ export function createFurnitureModelWithGLB(
 function createProjectFurniture(item: FurnitureItem, def: FurnitureDef, project?: Project, onLoaded?: (model: THREE.Group) => void, depth?: DepthOffset) {
   const container = new THREE.Group();
   container.name = `furniture_${item.customModelId}`;
-  const appearance = { color: item.color, material: item.material, partColors: item.partColors, depthOffset: depth };
+  // Units only, no slope factor: an imported model (a CAD export, say) has its frame right under the top,
+  // and the factor pulls faces seen edge-on (the rails' sides, from above) forward by centimetres, through
+  // the 25 mm top, as lines across it. The units still settle coplanar overlaps with other furniture.
+  const offset = depth && { ...depth, polygonOffsetFactor: 0 };
+  const appearance = { color: item.color, material: item.material, partColors: item.partColors, depthOffset: offset };
   const fallback = createFurnitureModel(item.catalogId, def);
   applyAppearance(fallback, appearance, false); container.add(fallback);
   if (!project) return container;
