@@ -27,6 +27,7 @@ export interface Build {
   summary: string;
   report: BuildReport;
   files: Record<string, string>;
+  spec?: Record<string, SpecValue>;
   drawing: "pending" | "ready" | "failed";
 }
 

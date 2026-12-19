@@ -48,6 +48,20 @@ export function App() {
     return () => clearInterval(t);
   }, [drawingPending, state?.session_id]);
 
+  // Embedded in the officein editor (an iframe on the same site): tell it about each build, so it can offer
+  // to add the workstation to the plan's products. The message goes to this site's own origin only.
+  const buildId = state?.build?.id;
+  useEffect(() => {
+    const b = state?.build;
+    if (!b || window.parent === window) return;
+    window.parent.postMessage({
+      type: "workstation-ai-build", id: b.id, summary: b.summary,
+      glb: new URL(b.files.glb, window.location.href).href,
+      widthMm: typeof b.spec?.width_mm === "number" ? b.spec.width_mm : undefined,
+      depthMm: typeof b.spec?.depth_mm === "number" ? b.spec.depth_mm : undefined,
+    }, window.location.origin);
+  }, [buildId]);
+
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
   }, [msgs, busy]);
