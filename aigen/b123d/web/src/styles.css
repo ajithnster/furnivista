@@ -38,6 +38,17 @@ button:disabled { cursor: default; opacity: 0.5; }
   padding: 6px 12px; color: var(--ink-2);
 }
 .ghost:hover:not(:disabled) { border-color: var(--ink-3); color: var(--ink); }
+.topbar-actions { display: flex; align-items: center; gap: 14px; }
+.model-pick { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.model-label { padding: 0 10px; font-size: 12px; color: var(--ink-3); }
+.model-pick button {
+  background: none; border: 0; border-left: 1px solid var(--line);
+  padding: 6px 12px; font-size: 13px; color: var(--ink-2); cursor: pointer;
+}
+.model-pick button:hover:not(:disabled):not(.on) { color: var(--ink); background: var(--bg); }
+.model-pick button.on { background: var(--accent); color: var(--accent-ink); }
+.model-pick button:disabled { cursor: default; }
+.spend { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 .layout { flex: 1; display: grid; grid-template-columns: minmax(340px, 420px) 1fr; min-height: 0; }
 

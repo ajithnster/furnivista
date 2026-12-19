@@ -35,8 +35,18 @@ PRICES = {
 log = logging.getLogger("aigen.usage")
 
 
-def _log_usage(resp) -> None:
-    """One line per Claude call with its tokens and estimated cost, in the service journal."""
+# The models a chat can run on, cheapest last. Haiku has no server-side refusal fallback.
+MODELS = {
+    "claude-opus-5-5": "Best",
+    "claude-sonnet-5-5": "Balanced",
+    "claude-haiku-5-5": "Economy",
+}
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
+
+
+def _log_usage(resp) -> float:
+    """One line per Claude call with its tokens and estimated cost, in the service journal.
+    Returns the estimated cost in USD (0 if the model's price is unknown)."""
     u = resp.usage
     write = u.cache_creation_input_tokens or 0
     read = u.cache_read_input_tokens or 0
@@ -46,6 +56,7 @@ def _log_usage(resp) -> None:
     log.warning("claude %s in=%d cache_write=%d cache_read=%d out=%d cost=%s",
                 resp.model, u.input_tokens, write, read, u.output_tokens,
                 f"${cost:.4f}" if cost is not None else "?")
+    return cost or 0.0
 
 
 def _rng(f):
@@ -166,6 +177,8 @@ class Session:
     values: dict = field(default_factory=dict)
     builds: list = field(default_factory=list)   # newest last
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    model: str = MODEL
+    cost_usd: float = 0.0                        # estimated spend of this chat so far
 
 
 class Agent:
@@ -175,8 +188,8 @@ class Agent:
         self.cad_lock = asyncio.Lock()       # one OCCT build at a time
         self.on_build = on_build             # callback(build) -> starts the drawing job
 
-    def new_session(self) -> Session:
-        s = Session(id=uuid.uuid4().hex[:12])
+    def new_session(self, model: str | None = None) -> Session:
+        s = Session(id=uuid.uuid4().hex[:12], model=model if model in MODELS else MODEL)
         self.sessions[s.id] = s
         return s
 
@@ -218,20 +231,23 @@ class Agent:
         async with s.lock:
             s.messages.append({"role": "user", "content": text})
             for _ in range(MAX_STEPS):
+                # A model switch takes effect on the next call. Thinking blocks another model
+                # can't read are dropped by the API, unbilled; the cache restarts once.
+                extra = ({"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+                         if s.model in FALLBACK_MODELS else {})
                 resp = await self.client.beta.messages.create(
-                    model=MODEL,
+                    model=s.model,
                     max_tokens=16000,
                     system=SYSTEM,
                     tools=TOOLS,
                     messages=s.messages,
                     output_config={"effort": "medium"},
-                    betas=["server-side-fallback-2026-07-01"],
-                    fallbacks="default",
                     # Cache the conversation so far: every later call in this chat re-reads it at
                     # a tenth of the input price instead of paying for it again.
                     cache_control={"type": "ephemeral"},
+                    **extra,
                 )
-                _log_usage(resp)
+                s.cost_usd += _log_usage(resp)
                 # Keep the full content (thinking, fallback and tool_use blocks) for the next turn.
                 s.messages.append({"role": "assistant", "content": resp.content})
                 text_out = "\n".join(b.text for b in resp.content if b.type == "text").strip()

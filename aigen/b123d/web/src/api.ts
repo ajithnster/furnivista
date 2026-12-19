@@ -36,6 +36,9 @@ export interface SessionState {
   spec: SpecStatus;
   labels: Record<string, string>;
   build: Build | null;
+  model: string;
+  models: Record<string, string>;
+  cost_usd: number;
 }
 
 // Relative URLs: the app also runs under a path (medharank.com/officein/aigen/), not only at /.
@@ -57,7 +60,11 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export const newSession = () => call<SessionState>("api/sessions", { method: "POST" });
+export const newSession = (model?: string | null) =>
+  call<SessionState>("api/sessions", { method: "POST", body: JSON.stringify({ model: model ?? null }) });
+
+export const setModel = (session_id: string, model: string) =>
+  call<SessionState>(`api/sessions/${session_id}/model`, { method: "PUT", body: JSON.stringify({ model }) });
 
 export const getSession = (id: string) => call<SessionState>(`api/sessions/${id}`);
 

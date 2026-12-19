@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Build, SessionState, SpecStatus, getSession, newSession, sendMessage } from "./api";
+import { Build, SessionState, SpecStatus, getSession, newSession, sendMessage, setModel } from "./api";
 import { Viewer } from "./Viewer";
 
 type Msg = { role: "user" | "assistant" | "error"; text: string };
@@ -14,6 +14,14 @@ const EXAMPLES = [
   "Standard size with a 200 mm glass screen at the back, same width as the table",
   "I need a bench for electronics assembly",
 ];
+
+// What each model costs relative to the others, for the picker's tooltip.
+const MODEL_HINTS: Record<string, string> = {
+  "claude-opus-5-5": "Claude Opus 5.5: most capable, highest cost",
+  "claude-sonnet-5-5": "Claude Sonnet 5.5: about half the cost of Best",
+  "claude-haiku-5-5": "Claude Haiku 5.5: about 40× cheaper than Best; may need more corrections",
+};
+const MODEL_KEY = "ws-model";
 
 function fmt(key: string, v: unknown) {
   if (v === undefined) return null;
@@ -32,7 +40,8 @@ export function App() {
   // Start (or resume) a session.
   useEffect(() => {
     const saved = sessionStorage.getItem("ws-session");
-    (saved ? getSession(saved).catch(() => newSession()) : newSession())
+    const model = localStorage.getItem(MODEL_KEY);
+    (saved ? getSession(saved).catch(() => newSession(model)) : newSession(model))
       .then((s) => {
         sessionStorage.setItem("ws-session", s.session_id);
         setState(s);
@@ -90,10 +99,21 @@ export function App() {
   function restart() {
     sessionStorage.removeItem("ws-session");
     setMsgs([{ role: "assistant", text: GREETING }]);
-    newSession().then((s) => {
+    newSession(localStorage.getItem(MODEL_KEY)).then((s) => {
       sessionStorage.setItem("ws-session", s.session_id);
       setState(s);
     });
+  }
+
+  // Applies from the next message of this design, and to new designs.
+  async function chooseModel(model: string) {
+    if (!state || model === state.model) return;
+    localStorage.setItem(MODEL_KEY, model);
+    try {
+      setState(await setModel(state.session_id, model));
+    } catch (e) {
+      setMsgs((m) => [...m, { role: "error", text: (e as Error).message }]);
+    }
   }
 
   const build = state?.build ?? null;
@@ -105,9 +125,34 @@ export function App() {
           <span className="brand-mark" aria-hidden />
           Workstation configurator
         </div>
-        <button className="ghost" onClick={restart} disabled={busy}>
-          New design
-        </button>
+        <div className="topbar-actions">
+          {state && (
+            <>
+              <div className="model-pick" role="radiogroup" aria-label="AI model">
+                <span className="model-label">AI model</span>
+                {Object.entries(state.models).map(([id, label]) => (
+                  <button
+                    key={id}
+                    role="radio"
+                    aria-checked={state.model === id}
+                    className={state.model === id ? "on" : ""}
+                    title={MODEL_HINTS[id] ?? id}
+                    onClick={() => chooseModel(id)}
+                    disabled={busy}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="spend" title="Estimated Claude API cost of this design so far">
+                This design: ${state.cost_usd.toFixed(state.cost_usd < 0.1 ? 3 : 2)}
+              </span>
+            </>
+          )}
+          <button className="ghost" onClick={restart} disabled={busy}>
+            New design
+          </button>
+        </div>
       </header>
 
       <main className="layout">

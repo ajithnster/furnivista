@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .agent import BUILDS_DIR, Agent
+from .agent import BUILDS_DIR, MODELS, Agent
 from .drawjob import draw
 from .spec import FIELDS, status
 from workstation import WorkstationSpec, summary
@@ -129,12 +129,31 @@ class ChatIn(BaseModel):
 def _state(sid: str) -> dict:
     s = agent.sessions[sid]
     return {"session_id": sid, "spec": status(s.values), "labels": {k: v[0] for k, v in FIELDS.items()},
-            "build": s.builds[-1] if s.builds else None}
+            "build": s.builds[-1] if s.builds else None,
+            "model": s.model, "models": MODELS, "cost_usd": round(s.cost_usd, 4)}
+
+
+class SessionIn(BaseModel):
+    model: str | None = None
+
+
+class ModelIn(BaseModel):
+    model: str
 
 
 @app.post("/api/sessions")
-async def new_session():
-    return _state(agent.new_session().id)
+async def new_session(body: SessionIn | None = None):
+    return _state(agent.new_session(body.model if body else None).id)
+
+
+@app.put("/api/sessions/{sid}/model")
+async def set_model(sid: str, body: ModelIn):
+    if sid not in agent.sessions:
+        raise HTTPException(404, "unknown session")
+    if body.model not in MODELS:
+        raise HTTPException(422, "unknown model")
+    agent.sessions[sid].model = body.model
+    return _state(sid)
 
 
 @app.get("/api/sessions/{sid}")
