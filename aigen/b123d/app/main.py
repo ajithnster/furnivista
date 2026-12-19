@@ -21,7 +21,9 @@ from pydantic import BaseModel, Field
 
 from .agent import BUILDS_DIR, MODELS, Agent
 from .drawjob import draw
-from .spec import FIELDS, status
+from .spec import ENUMS, FIELDS, status
+from colors import NAMED, RAL
+from workstation import COLOR_FIELDS, LIMITS
 from workstation import WorkstationSpec, summary
 
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
@@ -126,11 +128,37 @@ class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 
 
+# Choices for the specification form's dropdowns.
+_STEPS = {"width_mm": 100, "depth_mm": 50, "work_surface_height_mm": 25, "glass_height_mm": 50,
+          "glass_width_mm": 100, "drawer_width_mm": 50, "drawer_height_mm": 25, "pedestal_width_mm": 50,
+          "pedestal_drawers": 1}
+_PRESETS = {"top_thickness_mm": [18, 19, 22, 25, 30, 38, 40], "glass_thickness_mm": [6, 8, 10, 12]}
+
+
+def _options() -> dict:
+    out: dict = {}
+    for f in FIELDS:
+        if f in ENUMS:
+            out[f] = {"kind": "enum", "choices": ENUMS[f]}
+        elif f in LIMITS:
+            lo, hi = LIMITS[f]
+            vals = _PRESETS.get(f) or list(range(int(lo), int(hi) + 1, _STEPS.get(f, 50)))
+            out[f] = {"kind": "number", "choices": vals}
+        elif f in COLOR_FIELDS:
+            names = [n for n in NAMED if (f == "glass_color") == n.endswith(" tint")]
+            out[f] = {"kind": "color", "choices": [[n, n, NAMED[n]] for n in names]
+                      + [[f"RAL {k}", f"RAL {k} {name}", h] for k, (name, h) in RAL.items()]}
+    return out
+
+
+OPTIONS = _options()
+
+
 def _state(sid: str) -> dict:
     s = agent.sessions[sid]
     return {"session_id": sid, "spec": status(s.values), "labels": {k: v[0] for k, v in FIELDS.items()},
             "build": s.builds[-1] if s.builds else None,
-            "model": s.model, "models": MODELS, "cost_usd": round(s.cost_usd, 4)}
+            "model": s.model, "models": MODELS, "cost_usd": round(s.cost_usd, 4), "options": OPTIONS}
 
 
 class SessionIn(BaseModel):
@@ -144,6 +172,20 @@ class ModelIn(BaseModel):
 @app.post("/api/sessions")
 async def new_session(body: SessionIn | None = None):
     return _state(agent.new_session(body.model if body else None).id)
+
+
+class SpecIn(BaseModel):
+    values: dict = {}
+    build: bool = False
+
+
+@app.post("/api/sessions/{sid}/spec")
+async def edit_spec(sid: str, body: SpecIn):
+    """Edit the spec from the form and optionally rebuild, without a Claude call."""
+    if sid not in agent.sessions:
+        raise HTTPException(404, "unknown session")
+    problems = await agent.edit_spec(agent.sessions[sid], body.values, body.build)
+    return {"rejected": problems, **_state(sid)}
 
 
 @app.put("/api/sessions/{sid}/model")

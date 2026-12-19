@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Build, SessionState, SpecStatus, getSession, newSession, sendMessage, setModel } from "./api";
+import { Build, FieldOptions, SessionState, SpecStatus, SpecValue, editSpec, getSession, newSession, sendMessage, setModel } from "./api";
 import { Viewer } from "./Viewer";
 
 type Msg = { role: "user" | "assistant" | "error"; text: string };
@@ -35,6 +35,8 @@ export function App() {
   const [msgs, setMsgs] = useState<Msg[]>([{ role: "assistant", text: GREETING }]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [building, setBuilding] = useState(false);
+  const [formErrors, setFormErrors] = useState<string[]>([]);
   const logRef = useRef<HTMLDivElement>(null);
 
   // Start (or resume) a session.
@@ -116,7 +118,31 @@ export function App() {
     }
   }
 
+  // Spec form: each change is stored at once (no Claude call); Regenerate rebuilds the model from it.
+  async function editField(key: string, value: SpecValue | null, rebuild = false) {
+    if (!state) return;
+    try {
+      const r = await editSpec(state.session_id, rebuild ? {} : { [key]: value }, rebuild);
+      setState(r);
+      setFormErrors(r.rejected);
+    } catch (e) {
+      setFormErrors([(e as Error).message]);
+    }
+  }
+
+  async function regenerate() {
+    setBuilding(true);
+    try {
+      await editField("", null, true);
+    } finally {
+      setBuilding(false);
+    }
+  }
+
   const build = state?.build ?? null;
+  // The build no longer matches the spec once a field differs from what it was built with.
+  const stale =
+    !!build && !!state && Object.entries(state.spec.values).some(([k, v]) => build.spec?.[k] !== v);
 
   return (
     <div className="app">
@@ -203,8 +229,20 @@ export function App() {
         <section className="workspace">
           <Viewer url={build ? build.files.glb : null} />
           <div className="panels">
-            {state && <SpecPanel spec={state.spec} labels={state.labels} />}
-            <BuildPanel build={build} stale={!!build && !state?.spec.complete} />
+            {state && (
+              <SpecPanel
+                spec={state.spec}
+                labels={state.labels}
+                options={state.options}
+                disabled={busy || building}
+                building={building}
+                hasBuild={!!build}
+                errors={formErrors}
+                onChange={editField}
+                onRegenerate={regenerate}
+              />
+            )}
+            <BuildPanel build={build} stale={stale} />
           </div>
         </section>
       </main>
@@ -212,49 +250,102 @@ export function App() {
   );
 }
 
-function SpecPanel({ spec, labels }: { spec: SpecStatus; labels: Record<string, string> }) {
+const pretty = (s: string) => s.replace(/_/g, " ");
+
+function SpecPanel(props: {
+  spec: SpecStatus;
+  labels: Record<string, string>;
+  options: Record<string, FieldOptions>;
+  disabled: boolean;
+  building: boolean;
+  hasBuild: boolean;
+  errors: string[];
+  onChange: (key: string, value: SpecValue | null) => void;
+  onRegenerate: () => void;
+}) {
+  const { spec, labels, options, disabled, building, hasBuild, errors, onChange, onRegenerate } = props;
   const v = spec.values;
   // The server decides which fields are required (fixture settings appear once a fixture is chosen).
-  const rows: [string, string][] = spec.required.map((k) => [k, labels[k] ?? k]);
-  const optRows: [string, string][] = spec.optional.map((k) => [k, labels[k] ?? k]);
-  const done = rows.filter(([k]) => v[k] !== undefined).length;
+  const rows = spec.required;
+  const done = rows.filter((k) => v[k] !== undefined).length;
+  const problems = [...errors, ...spec.problems.filter((p) => !errors.includes(p))];
+
+  function field(k: string, optional: boolean) {
+    const o = options[k];
+    const cur = v[k];
+    const set = cur !== undefined;
+    let choices: [string, string][] = [];
+    if (o?.kind === "enum") choices = o.choices.map((c) => [c, pretty(c)]);
+    else if (o?.kind === "number") {
+      const nums = o.choices.includes(cur as number) || !set ? o.choices : [...o.choices, cur as number].sort((a, b) => a - b);
+      choices = nums.map((n) => [String(n), k.endsWith("_mm") ? `${n.toLocaleString()} mm` : String(n)]);
+    } else if (o?.kind === "color") {
+      choices = o.choices.map(([val, label]) => [val, label]);
+      if (set && !o.choices.some(([val]) => val === cur)) choices.unshift([String(cur), String(cur)]);
+    }
+    return (
+      <div key={k} className={set ? "set" : optional ? "default" : "missing"}>
+        <dt>{labels[k] ?? k}</dt>
+        <dd>
+          {spec.swatches[k] && <span className="swatch" style={{ background: spec.swatches[k] }} />}
+          {o ? (
+            <select
+              aria-label={labels[k] ?? k}
+              value={set ? String(cur) : ""}
+              disabled={disabled}
+              onChange={(e) => {
+                const raw = e.target.value;
+                onChange(k, raw === "" ? "" : o.kind === "number" ? Number(raw) : raw);
+              }}
+            >
+              {optional ? (
+                <option value="">{spec.optional_defaults[k]}</option>
+              ) : (
+                !set && (
+                  <option value="" disabled>
+                    choose…
+                  </option>
+                )
+              )}
+              {choices.map(([val, label]) => (
+                <option key={val} value={val}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            fmt(k, cur) ?? "needed"
+          )}
+        </dd>
+      </div>
+    );
+  }
+
   return (
     <div className="panel">
       <div className="panel-head">
         <h2>Specification</h2>
-        <span className={`pill ${spec.complete ? "ok" : ""}`}>
-          {spec.complete ? "Complete" : `${done} of ${rows.length}`}
-        </span>
+        <div className="panel-actions">
+          <span className={`pill ${spec.complete ? "ok" : ""}`}>
+            {spec.complete ? "Complete" : `${done} of ${rows.length}`}
+          </span>
+          <button
+            className="regen"
+            onClick={onRegenerate}
+            disabled={disabled || !spec.complete}
+            title={spec.complete ? "Build the 3D model from these values (no AI cost)" : "Set every field first"}
+          >
+            {building ? "Building…" : hasBuild ? "↻ Regenerate" : "Build model"}
+          </button>
+        </div>
       </div>
       <dl className="spec">
-        {rows.map(([k, label]) => {
-          const val = fmt(k, v[k]);
-          return (
-            <div key={k} className={val ? "set" : "missing"}>
-              <dt>{label}</dt>
-              <dd>
-                {spec.swatches[k] && <span className="swatch" style={{ background: spec.swatches[k] }} />}
-                {val ?? "needed"}
-              </dd>
-            </div>
-          );
-        })}
-        {optRows.map(([k, label]) => {
-          const val = fmt(k, v[k]);
-          return (
-            <div key={k} className={val ? "set" : "default"}>
-              <dt>{label}</dt>
-              <dd>
-                {spec.swatches[k] && <span className="swatch" style={{ background: spec.swatches[k] }} />}
-                {val ?? spec.optional_defaults[k]}
-              </dd>
-            </div>
-          );
-        })}
+        {rows.map((k) => field(k, false))}
+        {spec.optional.map((k) => field(k, true))}
       </dl>
-      {spec.problems.length > 0 && (
+      {problems.length > 0 && (
         <ul className="problems">
-          {spec.problems.map((p) => (
+          {problems.map((p) => (
             <li key={p}>{p}</li>
           ))}
         </ul>
@@ -290,7 +381,7 @@ function BuildPanel({ build, stale }: { build: Build | null; stale: boolean }) {
         <h2>Model</h2>
         <span className={`pill ${r.ok ? "ok" : "bad"}`}>{r.ok ? "Checks passed" : "Check failures"}</span>
       </div>
-      {stale && <p className="note">The spec has changed since this build. It rebuilds once complete.</p>}
+      {stale && <p className="note">The specification has changed since this build. Press Regenerate to rebuild it.</p>}
       <p className="summary">{build.summary}</p>
       <p className="muted">
         Overall {x.toLocaleString()} × {y.toLocaleString()} × {z.toLocaleString()} mm · {r.parts} parts ·{" "}

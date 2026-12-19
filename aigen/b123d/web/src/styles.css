@@ -106,9 +106,23 @@ button:disabled { cursor: default; opacity: 0.5; }
 
 .spec { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; margin: 0; max-height: 190px; overflow-y: auto; }
 .spec div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--bg); font-size: 14px; }
-.spec dt { color: var(--ink-2); }
+.spec dt { color: var(--ink-2); white-space: nowrap; }
 .spec dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
 .spec .missing dd { color: var(--warn); font-style: italic; }
+.spec dd { display: flex; align-items: center; gap: 6px; }
+.spec select {
+  font: inherit; font-size: 13px; color: var(--ink); max-width: 150px;
+  border: 1px solid var(--line); border-radius: 5px; padding: 2px 4px; background: var(--panel);
+}
+.spec select:hover:not(:disabled) { border-color: var(--ink-3); }
+.spec .missing select { border-color: var(--warn); color: var(--warn); }
+.spec .default select { color: var(--ink-3); }
+.panel-actions { display: flex; align-items: center; gap: 8px; }
+.regen {
+  font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink);
+}
+.regen:disabled { opacity: 0.45; cursor: default; }
 .spec .default dd { color: var(--ink-3); }
 .swatch {
   display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px;

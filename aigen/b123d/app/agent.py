@@ -179,6 +179,8 @@ class Session:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     model: str = MODEL
     cost_usd: float = 0.0                        # estimated spend of this chat so far
+    form_edits: dict = field(default_factory=dict)  # spec fields changed in the form since the model's last turn
+    form_build: str | None = None                # build made from the form since the model's last turn
 
 
 class Agent:
@@ -226,10 +228,49 @@ class Agent:
             self.on_build(build)
         return json.dumps({"build_id": build_id, "summary": build["summary"], **report}), False
 
+    # ------------------------------------------------------------ form
+    async def edit_spec(self, s: Session, patch: dict, build: bool) -> list[str]:
+        """Apply edits made in the specification form, and rebuild if asked. No Claude call:
+        the model hears about the edits with the user's next chat message."""
+        async with s.lock:
+            before = dict(s.values)
+            problems = apply_patch(s.values, patch)
+            for k in set(before) | set(s.values):
+                if before.get(k) != s.values.get(k):
+                    s.form_edits[k] = s.values.get(k)
+            if build:
+                try:
+                    content, err = await self._build(s)
+                except Exception as e:
+                    content, err = json.dumps({"error": f"build failed: {e}"}), True
+                if err:
+                    r = json.loads(content)
+                    if r.get("missing"):
+                        problems.append("Still needed: " + ", ".join(FIELDS[f][0] for f in r["missing"]))
+                    problems += r.get("problems") or ([] if r.get("missing") else [r["error"]])
+                else:
+                    s.form_build = s.builds[-1]["id"]
+            return problems
+
+    def _form_note(self, s: Session) -> str:
+        if not s.form_edits and not s.form_build:
+            return ""
+        parts = []
+        if s.form_edits:
+            changed = ", ".join(f"{k}={v}" for k, v in s.form_edits.items() if v is not None)
+            cleared = ", ".join(k for k, v in s.form_edits.items() if v is None)
+            parts.append("the user changed the spec in the form" + (f": {changed}" if changed else "")
+                         + (f" (cleared: {cleared})" if cleared else "")
+                         + ". The recorded spec already holds these values")
+        if s.form_build:
+            parts.append(f"they rebuilt the model from it (build {s.form_build})")
+        s.form_edits, s.form_build = {}, None
+        return "[Note from the app, not typed by the user: since your last turn " + "; ".join(parts) + ".]\n\n"
+
     # ------------------------------------------------------------ loop
     async def chat(self, s: Session, text: str) -> str:
         async with s.lock:
-            s.messages.append({"role": "user", "content": text})
+            s.messages.append({"role": "user", "content": self._form_note(s) + text})
             for _ in range(MAX_STEPS):
                 # A model switch takes effect on the next call. Thinking blocks another model
                 # can't read are dropped by the API, unbilled; the cache restarts once.

@@ -39,7 +39,14 @@ export interface SessionState {
   model: string;
   models: Record<string, string>;
   cost_usd: number;
+  options: Record<string, FieldOptions>;
 }
+
+// Dropdown choices for a spec field; colour choices are [value, label, hex].
+export type FieldOptions =
+  | { kind: "enum"; choices: string[] }
+  | { kind: "number"; choices: number[] }
+  | { kind: "color"; choices: [string, string, string][] };
 
 // Relative URLs: the app also runs under a path (medharank.com/officein/aigen/), not only at /.
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -72,4 +79,11 @@ export const sendMessage = (session_id: string, message: string) =>
   call<SessionState & { reply: string }>("api/chat", {
     method: "POST",
     body: JSON.stringify({ session_id, message }),
+  });
+
+// Edit the spec from the form, and rebuild when `build` is set. No Claude call.
+export const editSpec = (session_id: string, values: Record<string, SpecValue | null>, build = false) =>
+  call<SessionState & { rejected: string[] }>(`api/sessions/${session_id}/spec`, {
+    method: "POST",
+    body: JSON.stringify({ values, build }),
   });
