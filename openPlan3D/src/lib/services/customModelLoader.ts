@@ -87,6 +87,11 @@ export async function loadLocalGLBModel(input: Uint8Array, signal?: AbortSignal)
     }));
     gltf = await loader.parseAsync(prepared, '');
     canceled(signal); collect();
+    // Shown as their colour, not as metal: the plan's 3D view has no surroundings for metal to reflect, so a
+    // metallic surface renders near black. CAD exports (STEP → GLB) often leave metallicFactor out, which glTF
+    // reads as 1, making a whole desk metal. The catalogue's models are made non-metallic the same way
+    // (tools/house-plan-models/nometal.mjs). The original file is kept unchanged.
+    for (const material of materials) if (material instanceof THREE.MeshStandardMaterial) { material.metalness = 0; material.metalnessMap = null; }
     gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse(object => {
       if (object.matrixWorld.elements.some(value => !Number.isFinite(value))) throw new Error('Model transforms produce non-finite geometry.');

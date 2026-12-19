@@ -28,6 +28,9 @@ saved versions and exported backups retain their copies.
   depth and height. The glTF metre dimensions become project centimetres.
 - Embedded PNG/JPEG textures, up to 32 images, 4096 pixels per side and a combined
   32 megapixels. Core materials and `KHR_materials_unlit` are supported.
+- Materials show as their colour without metal reflections (metalness is set to 0 when the
+  model loads, as for the catalogue's models): the 3D view has no surroundings for metal to
+  reflect, and CAD exports that omit `metallicFactor` would otherwise render dark.
 - Bounded scene graphs, geometry and decoded resources. A file below the byte limit
   can still exceed these limits and be rejected with a diagnostic.
 
