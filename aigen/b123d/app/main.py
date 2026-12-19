@@ -5,6 +5,7 @@ Run from /Users/advaith/sculta/b123d:
 """
 from __future__ import annotations
 
+import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -21,7 +22,9 @@ from .spec import FIELDS, status
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
 
 
-drawing_pool = ProcessPoolExecutor(max_workers=1)
+# "spawn", not Linux's default "fork": a forked worker copies the server mid-flight (its threads' locks, OCCT
+# state) and can hang for ever on a lock no thread will release, leaving the drawing "pending". macOS spawns.
+drawing_pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
 
 
 def start_drawing(build: dict) -> None:
