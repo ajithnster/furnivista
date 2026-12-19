@@ -31,6 +31,8 @@ saved versions and exported backups retain their copies.
 - Materials show as their colour without metal reflections (metalness is set to 0 when the
   model loads, as for the catalogue's models): the 3D view has no surroundings for metal to
   reflect, and CAD exports that omit `metallicFactor` would otherwise render dark.
+- Double-sided materials cast shadows from their back faces only, so a solid does not
+  shadow its own lit faces (streaks across a tabletop at some view angles).
 - Bounded scene graphs, geometry and decoded resources. A file below the byte limit
   can still exceed these limits and be rejected with a diagnostic.
 

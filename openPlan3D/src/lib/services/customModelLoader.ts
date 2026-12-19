@@ -92,6 +92,10 @@ export async function loadLocalGLBModel(input: Uint8Array, signal?: AbortSignal)
     // reads as 1, making a whole desk metal. The catalogue's models are made non-metallic the same way
     // (tools/house-plan-models/nometal.mjs). The original file is kept unchanged.
     for (const material of materials) if (material instanceof THREE.MeshStandardMaterial) { material.metalness = 0; material.metalnessMap = null; }
+    // Double-sided materials (CAD exports mark every face so) would cast shadows from their front faces too,
+    // so a solid's lit faces shadow themselves: dark streaks across a tabletop that move with the view.
+    // Casting from the back faces only, as three.js does for one-sided materials, leaves the lit faces clean.
+    for (const material of materials) if (material.side === THREE.DoubleSide) material.shadowSide = THREE.BackSide;
     gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse(object => {
       if (object.matrixWorld.elements.some(value => !Number.isFinite(value))) throw new Error('Model transforms produce non-finite geometry.');
