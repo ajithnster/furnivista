@@ -187,4 +187,5 @@ if WEB_DIST.exists():
 
     @app.get("/")
     async def index():
-        return FileResponse(WEB_DIST / "index.html")
+        # Revalidate every time, so a deploy shows at once; the hashed assets it names can stay cached.
+        return FileResponse(WEB_DIST / "index.html", headers={"Cache-Control": "no-cache"})
