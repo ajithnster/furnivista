@@ -1,5 +1,6 @@
 <script lang="ts">
-  import WorkstationAiDialog, { workstationAiUrl } from './WorkstationAiDialog.svelte';
+  import WorkstationAiDialog from './WorkstationAiDialog.svelte';
+  import { workstationAiUrl } from '$lib/workstation/aiWorkstations';
   /** The workstation designer: builds a finished workstation product on a plain backdrop, away from the
    *  layout. Two ways to build it: the sheet's standard build with options, or laid out part by part (a
    *  placeholder outline, every part on the left to drag in, then move, stretch and turn them). The

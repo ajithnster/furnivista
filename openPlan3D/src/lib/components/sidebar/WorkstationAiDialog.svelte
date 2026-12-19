@@ -1,72 +1,43 @@
-<script lang="ts" module>
-  import { env } from '$env/dynamic/public';
-  /** The AI workstation generator (aigen/b123d, officein-aigen.service): a chat that collects the
-   *  workstation's details, then builds its 3D model. Set by the hosting site, e.g. /officein/aigen/. */
-  export const workstationAiUrl = (): string => env.PUBLIC_WORKSTATION_AI_URL ?? '';
-</script>
-
 <script lang="ts">
   /** Workstation generation with AI, opened from the workstation designer: the generator's own screen
    *  (chat on one side, the generated model and its downloads on the other), over the designer. Each build
-   *  it reports can be added to the plan's products: its GLB goes through the checked model import and
-   *  then appears under Imported furniture, in both stages of the Workplace plan. */
+   *  it reports can be added to products (aiWorkstations.ts): a shared list, so this works with or without
+   *  a plan open; in a plan they are under Products → AI workstations. */
   import { onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { t, locale } from '$lib/i18n';
-  import { customModelError } from '$lib/i18n/customModelMessages';
-  import { currentProject, commitItemDetails } from '$lib/stores/project';
-  import { getSnapshots } from '$lib/stores/versionHistory';
+  import { t } from '$lib/i18n';
   import { modalDialog } from '$lib/utils/modalDialog';
+  import { addAiWorkstation, workstationAiUrl } from '$lib/workstation/aiWorkstations';
 
   let { onclose }: { onclose: () => void } = $props();
 
-  type AiBuild = { id: string; summary: string; glb: string; widthMm?: number; depthMm?: number };
+  type AiBuild = { id: string };
   let frame = $state<HTMLIFrameElement>();
   let build = $state.raw<AiBuild | null>(null);
   let adding = $state(false), added = $state<string | null>(null), status = $state(''), error = $state('');
 
-  /** Only a build from the generator in this screen, served from this site under its own path. */
+  /** Only a build from the generator in this screen (same site, this frame). */
   function received(event: MessageEvent) {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow) return;
-    const d = event.data as Partial<AiBuild> & { type?: unknown };
-    if (d?.type !== 'workstation-ai-build' || typeof d.id !== 'string' || typeof d.glb !== 'string') return;
-    let url: URL;
-    try { url = new URL(d.glb); } catch { return; }
-    const base = new URL(workstationAiUrl(), location.href);
-    if (url.origin !== location.origin || !url.pathname.startsWith(base.pathname) || !url.pathname.endsWith('.glb')) return;
-    const size = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
-    build = { id: d.id, summary: typeof d.summary === 'string' ? d.summary : '', glb: url.href, widthMm: size(d.widthMm), depthMm: size(d.depthMm) };
+    const d = event.data as { type?: unknown; id?: unknown };
+    if (d?.type !== 'workstation-ai-build' || typeof d.id !== 'string' || !/^[0-9a-f]{10}$/.test(d.id)) return;
+    build = { id: d.id };
     if (added !== d.id) { status = ''; error = ''; }
   }
   onMount(() => window.addEventListener('message', received));
   onDestroy(() => window.removeEventListener('message', received));
 
   async function addToProducts() {
-    const b = build, project = get(currentProject);
-    if (!b || !project || adding) return;
+    const b = build;
+    if (!b || adding) return;
     adding = true; status = ''; error = '';
-    let prepared: import('$lib/services/customModelImport').PreparedCustomModel | undefined;
     try {
-      const response = await fetch(b.glb, { credentials: 'same-origin' });
-      if (!response.ok) throw new Error(get(t)('workstation.aiFetchFailed'));
-      const name = b.widthMm && b.depthMm ? `AI workstation ${b.widthMm} × ${b.depthMm}` : 'AI workstation';
-      const file = new File([await response.blob()], `${name}.glb`, { type: 'model/gltf-binary' });
-      const [{ prepareCustomModel, attachCustomModel }, { normalizeImportedGLB }] = await Promise.all([
-        import('$lib/services/customModelImport'), import('$lib/services/glbTextureConversion')]);
-      prepared = await prepareCustomModel(await normalizeImportedGLB(file));
-      const history = await getSnapshots(project.id);
-      const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
-      if (get(currentProject) !== project) throw new Error(get(t)('customModel.changed'));
-      // The generator exports in metres at true size, so the model keeps its own scale (no width given).
-      const result = attachCustomModel(project, prepared, { name, attribution: b.summary || undefined }, history, estimate);
-      commitItemDetails(project, result.project, 'Added AI workstation to products');
+      const { product, added: isNew } = await addAiWorkstation(b.id);
       added = b.id;
-      status = get(t)(result.reused ? 'workstation.aiAlreadyAdded' : 'workstation.aiAdded', { name });
-    } catch (e) {
-      error = customModelError(e instanceof Error ? e.message : get(t)('customModel.failed'), get(locale));
-    } finally {
-      prepared?.dispose(); adding = false;
-    }
+      status = get(t)(isNew ? 'workstation.aiAdded' : 'workstation.aiAlreadyAdded', { name: product.name });
+    } catch {
+      error = get(t)('workstation.aiAddFailed');
+    } finally { adding = false; }
   }
 </script>
 
@@ -78,8 +49,8 @@
     <span class="wai-grow"></span>
     {#if status}<span role="status" class="wai-status">{status}</span>{/if}
     {#if error}<span role="alert" class="wai-error">{error}</span>{/if}
-    <button type="button" class="wai-add" disabled={!build || adding || added === build?.id || !$currentProject}
-      title={!$currentProject ? $t('workstation.aiNoProject') : !build ? $t('workstation.aiAddHint') : ''}
+    <button type="button" class="wai-add" disabled={!build || adding || added === build?.id}
+      title={!build ? $t('workstation.aiAddHint') : ''}
       onclick={addToProducts}>{adding ? $t('workstation.aiAdding') : added && added === build?.id ? `✓ ${$t('workstation.aiAddedShort')}` : `+ ${$t('workstation.aiAdd')}`}</button>
   </div>
   <iframe bind:this={frame} class="wai-frame" src={workstationAiUrl()} title={$t('workstation.aiGenerate')}></iframe>

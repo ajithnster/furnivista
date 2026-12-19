@@ -5,7 +5,11 @@ Run from /Users/advaith/sculta/b123d:
 """
 from __future__ import annotations
 
+import json
 import multiprocessing
+import re
+import threading
+from datetime import datetime, timezone
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -18,6 +22,7 @@ from pydantic import BaseModel, Field
 from .agent import BUILDS_DIR, Agent
 from .drawjob import draw
 from .spec import FIELDS, status
+from workstation import WorkstationSpec, summary
 
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
 
@@ -44,6 +49,76 @@ agent = Agent(on_build=start_drawing)
 app = FastAPI(title="Workstation chatbot")
 BUILDS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/files", StaticFiles(directory=BUILDS_DIR), name="files")
+
+
+# ------------------------------------------------------------ products
+# Workstations added to the officein products: a shared list (everyone behind the officein login sees it),
+# each one a finished build in BUILDS_DIR. The editor lists them in its Products stage and imports the
+# GLB into a plan when one is placed.
+PRODUCTS_FILE = BUILDS_DIR.parent / "products.json"
+_products_lock = threading.Lock()
+BUILD_ID = re.compile(r"^[0-9a-f]{10}$")
+
+
+def _read_products() -> list[dict]:
+    try:
+        return json.loads(PRODUCTS_FILE.read_text())
+    except FileNotFoundError:
+        return []
+
+
+def _write_products(items: list[dict]) -> None:
+    tmp = PRODUCTS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, indent=2))
+    tmp.replace(PRODUCTS_FILE)
+
+
+class ProductIn(BaseModel):
+    build_id: str = Field(pattern=r"^[0-9a-f]{10}$")
+
+
+@app.get("/api/products")
+async def list_products():
+    return {"products": _read_products()}
+
+
+@app.post("/api/products")
+async def add_product(body: ProductIn):
+    out = BUILDS_DIR / body.build_id
+    if not (out / "workstation.glb").is_file() or not (out / "spec.json").is_file():
+        raise HTTPException(404, "unknown build")
+    raw = json.loads((out / "spec.json").read_text())
+    spec = WorkstationSpec(**raw)
+    with _products_lock:
+        items = _read_products()
+        found = next((p for p in items if p["id"] == body.build_id), None)
+        if found:
+            return {"product": found, "added": False}
+        product = {
+            "id": body.build_id,
+            "name": f"AI workstation {spec.width_mm:g} × {spec.depth_mm:g}",
+            "summary": summary(spec),
+            "width_mm": spec.width_mm, "depth_mm": spec.depth_mm,
+            "work_surface_height_mm": spec.work_surface_height_mm,
+            "glb": f"files/{body.build_id}/workstation.glb",
+            "added_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        items.insert(0, product)
+        _write_products(items)
+    return {"product": product, "added": True}
+
+
+@app.delete("/api/products/{pid}")
+async def remove_product(pid: str):
+    if not BUILD_ID.match(pid):
+        raise HTTPException(404, "unknown product")
+    with _products_lock:
+        items = _read_products()
+        kept = [p for p in items if p["id"] != pid]
+        if len(kept) == len(items):
+            raise HTTPException(404, "unknown product")
+        _write_products(kept)
+    return {"removed": pid}
 
 
 class ChatIn(BaseModel):
