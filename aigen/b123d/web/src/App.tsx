@@ -1,0 +1,253 @@
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { Build, SessionState, SpecStatus, getSession, newSession, sendMessage } from "./api";
+import { Viewer } from "./Viewer";
+
+type Msg = { role: "user" | "assistant" | "error"; text: string };
+
+const GREETING =
+  "Hi. Tell me about the workstation you need: size, working height, tabletop and frame finish, and any " +
+  "fixtures (glass screen, drawers, floor pedestal, lower shelf, monitor arms, castors). I'll ask about anything that's " +
+  "missing, then build the 3D model.";
+
+const EXAMPLES = [
+  "1600 wide, 800 deep, standing height, oak top",
+  "Standard size with a 200 mm glass screen at the back, same width as the table",
+  "I need a bench for electronics assembly",
+];
+
+function fmt(key: string, v: unknown) {
+  if (v === undefined) return null;
+  if (typeof v === "number") return key.endsWith("_mm") ? `${v.toLocaleString()} mm` : String(v);
+  if (typeof v === "string" && (v.startsWith("RAL ") || v.startsWith("#"))) return v;
+  return String(v).replace(/_/g, " ");
+}
+
+export function App() {
+  const [state, setState] = useState<SessionState | null>(null);
+  const [msgs, setMsgs] = useState<Msg[]>([{ role: "assistant", text: GREETING }]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const logRef = useRef<HTMLDivElement>(null);
+
+  // Start (or resume) a session.
+  useEffect(() => {
+    const saved = sessionStorage.getItem("ws-session");
+    (saved ? getSession(saved).catch(() => newSession()) : newSession())
+      .then((s) => {
+        sessionStorage.setItem("ws-session", s.session_id);
+        setState(s);
+      })
+      .catch((e) => setMsgs((m) => [...m, { role: "error", text: `Can't reach the server: ${e.message}` }]));
+  }, []);
+
+  // Poll while the drawing is being generated.
+  const drawingPending = state?.build?.drawing === "pending";
+  useEffect(() => {
+    if (!drawingPending || !state) return;
+    const t = setInterval(() => getSession(state.session_id).then(setState).catch(() => {}), 2000);
+    return () => clearInterval(t);
+  }, [drawingPending, state?.session_id]);
+
+  useEffect(() => {
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
+  }, [msgs, busy]);
+
+  async function send(text: string) {
+    if (!state || busy || !text.trim()) return;
+    setMsgs((m) => [...m, { role: "user", text }]);
+    setInput("");
+    setBusy(true);
+    try {
+      const r = await sendMessage(state.session_id, text);
+      setState(r);
+      setMsgs((m) => [...m, { role: "assistant", text: r.reply }]);
+    } catch (e) {
+      setMsgs((m) => [...m, { role: "error", text: (e as Error).message }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    send(input);
+  }
+
+  function restart() {
+    sessionStorage.removeItem("ws-session");
+    setMsgs([{ role: "assistant", text: GREETING }]);
+    newSession().then((s) => {
+      sessionStorage.setItem("ws-session", s.session_id);
+      setState(s);
+    });
+  }
+
+  const build = state?.build ?? null;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden />
+          Workstation configurator
+        </div>
+        <button className="ghost" onClick={restart} disabled={busy}>
+          New design
+        </button>
+      </header>
+
+      <main className="layout">
+        <section className="chat" aria-label="Chat">
+          <div className="log" ref={logRef}>
+            {msgs.map((m, i) => (
+              <div key={i} className={`msg ${m.role}`}>
+                {m.text}
+              </div>
+            ))}
+            {busy && (
+              <div className="msg assistant typing" aria-live="polite">
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+            {msgs.length === 1 && (
+              <div className="examples">
+                {EXAMPLES.map((ex) => (
+                  <button key={ex} onClick={() => send(ex)} disabled={!state || busy}>
+                    {ex}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <form className="composer" onSubmit={onSubmit}>
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  send(input);
+                }
+              }}
+              placeholder="Describe the workstation…"
+              rows={2}
+              disabled={!state}
+            />
+            <button type="submit" disabled={!state || busy || !input.trim()}>
+              Send
+            </button>
+          </form>
+        </section>
+
+        <section className="workspace">
+          <Viewer url={build ? build.files.glb : null} />
+          <div className="panels">
+            {state && <SpecPanel spec={state.spec} labels={state.labels} />}
+            <BuildPanel build={build} stale={!!build && !state?.spec.complete} />
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function SpecPanel({ spec, labels }: { spec: SpecStatus; labels: Record<string, string> }) {
+  const v = spec.values;
+  // The server decides which fields are required (fixture settings appear once a fixture is chosen).
+  const rows: [string, string][] = spec.required.map((k) => [k, labels[k] ?? k]);
+  const optRows: [string, string][] = spec.optional.map((k) => [k, labels[k] ?? k]);
+  const done = rows.filter(([k]) => v[k] !== undefined).length;
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Specification</h2>
+        <span className={`pill ${spec.complete ? "ok" : ""}`}>
+          {spec.complete ? "Complete" : `${done} of ${rows.length}`}
+        </span>
+      </div>
+      <dl className="spec">
+        {rows.map(([k, label]) => {
+          const val = fmt(k, v[k]);
+          return (
+            <div key={k} className={val ? "set" : "missing"}>
+              <dt>{label}</dt>
+              <dd>
+                {spec.swatches[k] && <span className="swatch" style={{ background: spec.swatches[k] }} />}
+                {val ?? "needed"}
+              </dd>
+            </div>
+          );
+        })}
+        {optRows.map(([k, label]) => {
+          const val = fmt(k, v[k]);
+          return (
+            <div key={k} className={val ? "set" : "default"}>
+              <dt>{label}</dt>
+              <dd>
+                {spec.swatches[k] && <span className="swatch" style={{ background: spec.swatches[k] }} />}
+                {val ?? spec.optional_defaults[k]}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      {spec.problems.length > 0 && (
+        <ul className="problems">
+          {spec.problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function BuildPanel({ build, stale }: { build: Build | null; stale: boolean }) {
+  if (!build) {
+    return (
+      <div className="panel">
+        <div className="panel-head">
+          <h2>Model</h2>
+        </div>
+        <p className="muted">Not built yet. The model is built as soon as every field is set.</p>
+      </div>
+    );
+  }
+  const r = build.report;
+  const [x, y, z] = r.bbox_mm;
+  const dl = (key: string, label: string) =>
+    build.files[key] ? (
+      <a className="file" href={build.files[key]} download>
+        {label}
+      </a>
+    ) : (
+      <span className="file disabled">{label}</span>
+    );
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Model</h2>
+        <span className={`pill ${r.ok ? "ok" : "bad"}`}>{r.ok ? "Checks passed" : "Check failures"}</span>
+      </div>
+      {stale && <p className="note">The spec has changed since this build. It rebuilds once complete.</p>}
+      <p className="summary">{build.summary}</p>
+      <p className="muted">
+        Overall {x.toLocaleString()} × {y.toLocaleString()} × {z.toLocaleString()} mm · {r.parts} parts ·{" "}
+        {r.components === 1 ? "one connected assembly" : `${r.components} separate groups`}
+        {r.overlaps.length > 0 && ` · ${r.overlaps.length} overlaps`}
+        {r.floating.length > 0 && ` · ${r.floating.length} floating`}
+      </p>
+      <div className="files">
+        {dl("step", "STEP")}
+        {dl("glb", "GLB")}
+        {dl("dxf", "DXF drawing")}
+        {dl("svg", "SVG drawing")}
+        {dl("png", "Drawing PNG")}
+      </div>
+      {build.drawing === "pending" && <p className="muted small">Generating the 2D drawing…</p>}
+      {build.drawing === "failed" && <p className="note">The 2D drawing failed; the 3D files are fine.</p>}
+    </div>
+  );
+}

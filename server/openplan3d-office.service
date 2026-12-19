@@ -22,6 +22,8 @@ Environment=PUBLIC_CATALOG_ENDPOINT=/officein/api/catalog
 # Saved plans live on the server (officein-catalog.service), shared by everyone behind the login.
 Environment=PUBLIC_PROJECTS_ENDPOINT=/officein/api/projects
 Environment=PUBLIC_AI_VIDEO_ENDPOINT=/officein/api/ai-video
+# Workstation generation with AI (officein-aigen.service), opened from the workstation designer.
+Environment=PUBLIC_WORKSTATION_AI_URL=/officein/aigen/
 Environment=PUBLIC_QUOTE_URL=/officein/quote/
 Environment=PUBLIC_PRODUCTS_URL=/officein/products.json
 Environment=NODE_ENV=production

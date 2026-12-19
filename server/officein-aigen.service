@@ -1,0 +1,17 @@
+[Unit]
+Description=Workstation generation with AI (medharank.com/officein/aigen): Claude chat + build123d CAD
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/officein-aigen/b123d
+# Code from aigen/b123d in this repo; builds land in /opt/officein-aigen/out/builds.
+ExecStart=/opt/officein-aigen/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8097
+# ANTHROPIC_API_KEY=... (root:www-data, 640). Only this service reads it.
+EnvironmentFile=/etc/officein-aigen.env
+Environment=MPLCONFIGDIR=/opt/officein-aigen/cache
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

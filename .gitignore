@@ -16,3 +16,8 @@ openPlan3D/*.zip
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# Workstation AI generator (aigen/b123d): source tracked; installed packages, builds and its web build not
+aigen/b123d/web/node_modules/
+aigen/b123d/web/dist/
+*.tsbuildinfo

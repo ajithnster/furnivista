@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkstationAiDialog, { workstationAiUrl } from './WorkstationAiDialog.svelte';
   /** The workstation designer: builds a finished workstation product on a plain backdrop, away from the
    *  layout. Two ways to build it: the sheet's standard build with options, or laid out part by part (a
    *  placeholder outline, every part on the left to drag in, then move, stretch and turn them). The
@@ -27,6 +28,8 @@
    *  placed from a plan's Products stage). */
   let { onclose, standalone = false, editProduct: opened, drawing }: { onclose: () => void; standalone?: boolean; /** a product to open for editing */ editProduct?: WorkstationProduct;
     /** a drawing to import at once (from the plan's furniture import), already read */ drawing?: { file: File; model: import('$lib/services/cadFurniture').CadModel } } = $props();
+  /** Workstation generation with AI: its screen open over the designer. */
+  let generating = $state(false);
 
   // Opened with a product to edit: it replaces the design before anything is shown.
   const first = untrack(() => opened);
@@ -344,6 +347,8 @@
   const num = (e: Event) => Number((e.target as HTMLInputElement).value);
 </script>
 
+{#if generating}<WorkstationAiDialog onclose={() => generating = false} />{/if}
+
 <dialog use:modalDialog class="wd" aria-labelledby="wd-title" oncancel={(e) => { e.preventDefault(); onclose(); }} onkeydown={keydown}>
   <div class="wd-shell">
     <aside class="wd-side">
@@ -351,6 +356,9 @@
         <h2 id="wd-title" class="wd-title">{$t('workstation.designer')}</h2>
         <button type="button" class="wd-close" onclick={onclose} aria-label={$t(standalone ? 'workstation.backToProjects' : 'workstation.closeDesigner')} title={$t(standalone ? 'workstation.backToProjects' : 'workstation.closeDesigner')}>×</button>
       </div>
+      {#if workstationAiUrl()}
+        <button type="button" class="wd-ai" onclick={() => generating = true}>✨ {$t('workstation.aiGenerate')}</button>
+      {/if}
       {#if editingNow}
         <div class="wd-editing" role="status">
           <span>{$t('workstation.editingProduct', { name: editingNow.name })}</span>
@@ -525,6 +533,8 @@
   .wd-head { display: flex; align-items: center; justify-content: space-between; }
   .wd-title { font-size: 1.125rem; font-weight: 600; color: var(--rw-charcoal, #252925); }
   .wd-close { width: 2rem; height: 2rem; border-radius: 999px; font-size: 1.4rem; line-height: 1; color: var(--rw-muted, #6e6a60); }
+  .wd-ai { height: 2.5rem; border-radius: 10px; background: linear-gradient(90deg, #5b3fd0, #7c4dde); color: #fff; font-size: 0.875rem; font-weight: 600; }
+  .wd-ai:hover { filter: brightness(1.08); }
   .wd-close:hover { background: var(--rw-ivory-deep, #efeadf); color: var(--rw-charcoal, #252925); }
   .wd-help { font-size: 0.8125rem; color: var(--rw-muted, #6e6a60); }
   .wd-label { display: block; margin-bottom: 0.25rem; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--rw-muted, #6e6a60); }
