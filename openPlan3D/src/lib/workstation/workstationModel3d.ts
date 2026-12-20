@@ -3,6 +3,7 @@
  * the centre, x along the run, z = the plan's y with the front row at +z): tops, end panels, aluminium B1
  * end legs, mid legs, modesty panels, privacy screens (glass or fabric), wire trays, flip boxes, name
  * plates and mobile pedestals. Each part is built in its own frame (front +z) and turned as on the plan.
+ * This is the generic drawing; componentModels3d.ts puts in each component's own 3D model where it has one.
  */
 import * as THREE from 'three';
 import type { WorkstationConfig } from './workstationBom';
@@ -101,6 +102,7 @@ export function createWorkstationModel(c: WorkstationConfig, colors: Workstation
 
   for (const p of parts) {
     const node = new THREE.Group();
+    node.name = `part_${p.id}`;
     node.position.set(p.x, 0, p.y);
     node.rotation.y = -p.rot * Math.PI / 180;   // the plan turns clockwise seen from above
     group.add(node);
@@ -112,6 +114,8 @@ export function createWorkstationModel(c: WorkstationConfig, colors: Workstation
       node.add(mesh); return mesh;
     };
     const { z, h } = partLevel(p, parts), legH = TOP_H - TOP_T;
+    // For componentModels3d: the part, and the height its foot is at (its component's model stands there).
+    node.userData.workstationPart = p; node.userData.level = z;
     switch (p.kind) {
       case 'top': box(p.w - 0.4, h, p.d - 0.4, top, 0, z + h / 2, 0); break;
       case 'endPanel': box(p.w, h, p.d, panel, 0, h / 2, 0); break;

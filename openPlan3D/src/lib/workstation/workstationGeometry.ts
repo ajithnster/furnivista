@@ -7,7 +7,7 @@
  * A part's front faces +y at rot 0; rot turns it clockwise on the plan in quarter turns.
  */
 import {
-  PIECES, assemblyOf, freeFlags, freeSides, pieceOf,
+  PARTS, PIECES, assemblyOf, componentIdentity, freeFlags, freeSides, pieceOf,
   type FreePart, type PartKind, type SlotType, type WorkstationConfig, type Sides,
 } from './workstationBom';
 
@@ -53,7 +53,11 @@ export function assemblyToFree(c: WorkstationConfig): FreePart[] {
   let n = 0;
   return assemblyOf(c).map(({ kind, slot }) => {
     const r = slotRect(slot, c), cx = r.x + r.w / 2, front = !double || slot.includes(':f:');
-    const at = (x: number, y: number, rot: FreePart['rot'] = 0, piece = 0) => newPart(kind, `p${++n}`, x, y, rot, piece);
+    // Each part as its component, as it is now (a standard build names no versions of its own), in its slot.
+    const at = (x: number, y: number, rot: FreePart['rot'] = 0, piece = 0) => {
+      const part = PIECES[kind][Math.min(piece, PIECES[kind].length - 1)].part;
+      return { ...newPart(kind, `p${++n}`, x, y, rot, piece), ...(PARTS[part] ? componentIdentity(part) : {}), slot };
+    };
     switch (kind) {
       case 'top': return at(cx, r.y + r.h / 2, front ? 0 : 180);
       case 'endPanel': return at(cx, r.y + r.h / 2, 0, v);

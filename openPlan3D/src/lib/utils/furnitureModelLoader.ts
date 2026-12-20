@@ -21,6 +21,17 @@ function wrapWorkstation(model: THREE.Group): THREE.Group {
   return container;
 }
 
+/** A placed workstation: drawn at once, then its components' own 3D models put in as they load (Phase 5);
+ *  onLoaded is told when any were, so the view redraws. */
+function placedWorkstation(item: FurnitureItem, onLoaded?: (model: THREE.Group) => void): THREE.Group {
+  const model = createWorkstationModel(item.workstation!, workstationColors(item.workstation!, item.partColors, item.color));
+  const container = wrapWorkstation(model);
+  void import('$lib/workstation/componentModels3d').then(m => m.attachComponentModels(model)).then(status => {
+    if (!isModelDisposed(container) && Object.values(status).some(s => s.state === 'model')) onLoaded?.(container);
+  }).catch(() => {});
+  return container;
+}
+
 export interface FurnitureAppearance { color?: string; material?: string; partColors?: Record<string, string>; ghost?: boolean; depthOffset?: DepthOffset }
 
 /** Grey version of a photo-textured model's base colour: same shading, folds and seams, no hue,
@@ -198,7 +209,7 @@ export function createPlacedFurnitureModel(item: FurnitureItem, onLoaded?: (mode
   };
   const model = isDrawnFurniture(item) && !item.customModelId ? createDrawnFurnitureModel(item)
     : item.workstation && item.catalogId === WORKSTATION_ID && !item.customModelId
-    ? wrapWorkstation(createWorkstationModel(item.workstation, workstationColors(item.workstation, item.partColors, item.color)))
+    ? placedWorkstation(item, onLoaded)
     : item.customModelId ? createProjectFurniture(item, definition, project, onLoaded, depth) : createFurnitureModelWithGLB(item.catalogId, definition, onLoaded, {
     color: item.color, material: item.material, partColors: item.partColors, depthOffset: depth,
   });

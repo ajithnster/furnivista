@@ -131,13 +131,19 @@ with frame, top and screen in one file):
 
 1. Open it in Blender (or similar) and separate the meshes into their own objects. Name each one, e.g. `frame`
    or `top`.
-2. Export each one as its own GLB with its origin at the part's base centre, front facing −Z, in metres.
+2. Export each one as its own GLB in metres, with +Y up and its front (the side facing the person seated at it)
+   towards +Z. The origin does not matter: the designer centres a model on its footprint, base at 0. A model
+   drawn along its depth instead can be marked turned 90°, 180° or 270° in the Parts Library (Phase 5).
+   (An earlier version of this note said −Z. That was wrong: the designer has always drawn parts front +Z.)
 3. Run large files through `tools/catalogue-models/shrink.mjs` if needed (the page also does this itself).
 4. Upload each GLB to its own component in the Parts Library.
 
 The named nodes listed in the preview are where an automatic split would start (Phase 5).
 
 ## Compatibility model (foundation only; nothing enforces it yet)
+
+> Superseded by Phase 5. See `PHASE5-WORKSTATION-ASSEMBLY.md`: connection, mounting and the compatible-components
+> list are now stored on the component and checked by the designer.
 
 The fields below are proposed for a future `info.fit`. Nothing reads or writes them yet. They would be optional,
 so no migration is needed when they are added.

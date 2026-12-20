@@ -50,6 +50,29 @@ export interface Part {
    *  sheet but not priced in it (the cost sheet's per-seat "Hardware" line may cover it). */
   kind: 'made' | 'bought' | 'uncosted';
   recipe?: RecipeLine[]; labour?: number; other?: number;
+  /** From the catalogue service: the Parts Library's description (Phase 4) and whether it is offered. */
+  info?: PartInfo; status?: 'active' | 'archived';
+}
+
+/** What the workstation needs of a component's description: its SKU, its 3D model (versioned) and how it
+ *  fits an assembly. The full description is componentQuery's ComponentInfo. */
+export interface PartModel { hash: string; filename: string; bytes: number; width?: number; depth?: number; height?: number }
+export interface PartInfo {
+  sku?: string; model?: PartModel; modelVersion?: number; modelHistory?: (PartModel & { version: number; replacedAt: number })[];
+  /** How its model may be sized in an assembly: fixed (its own size only), uniform (scaled, proportions kept),
+   *  stretch (along the sizes its kind stretches); and a turn for a model drawn facing another way. */
+  modelFit?: 'fixed' | 'uniform' | 'stretch'; modelTurn?: 90 | 180 | 270;
+  connection?: Connection; mounting?: Mounting; fitsWith?: string[];
+}
+export type Connection = 'bolt' | 'clamp' | 'bracket' | 'cutout' | 'clip' | 'freestanding';
+export type Mounting = 'floor' | 'on-frame' | 'top-edge' | 'under-top' | 'in-top' | 'on-screen';
+export const partInfo = (id: string | undefined): PartInfo | undefined => id ? PARTS[id]?.info : undefined;
+
+/** A placed part's identity, as of now: the component, its current 3D model version (when it has a model)
+ *  and its SKU. Placing, replacing and standard builds take it; a saved design keeps what it was saved with. */
+export function componentIdentity(partId: string): Pick<FreePart, 'partId' | 'partVersion' | 'sku'> {
+  const info = partInfo(partId);
+  return { partId, ...(info?.model && info.modelVersion ? { partVersion: info.modelVersion } : {}), ...(info?.sku ? { sku: info.sku } : {}) };
 }
 
 const SQM = 10.7639;                                   // sq ft per m²
@@ -125,10 +148,13 @@ export interface WorkstationConfig extends WorkstationOptions {
  *  size in its own frame (w along it, d across it, h tall) and a quarter turn (its front faces +y at 0). */
 export interface FreePart {
   id: string; kind: PartKind; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 | 180 | 270;
-  /** The component (catalogue part) it was placed as, and that component's 3D model version then (Parts
-   *  Library, Phase 4). Informational: costing still matches the part by kind and size (pieceOf), and older
-   *  designs have neither. */
-  partId?: string; partVersion?: number;
+  /** The component (catalogue part) it is, that component's 3D model version and SKU when it was placed or
+   *  last replaced (Phase 4/5). Kept through moves, turns and copies; older designs have none. Costing takes
+   *  the size (pieceOf), and the component where two components share a size. */
+  partId?: string; partVersion?: number; sku?: string;
+  /** The standard frame's slot it was put down in (top:f:0, end:L, spine:1, seat:b:0, …): a standard build's
+   *  parts have one; parts laid out freely have none. */
+  slot?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -285,10 +311,15 @@ export const STRETCH_LIMITS: Record<'w' | 'd' | 'h', [number, number]> = { w: [1
 const PRICE_DIMS: Record<PartKind, ('w' | 'd' | 'h')[]> = { ...STRETCH, wireTray: ['w'], modesty: ['w'], flipbox: ['w'] };
 
 /** The standard piece a part is nearest to, and how many of it the part amounts to (1 at its size). */
-export function pieceOf(p: Pick<FreePart, 'kind' | 'w' | 'd' | 'h'>): { piece: Piece; ratio: number } {
-  const pieces = PIECES[p.kind];
+export function pieceOf(p: Pick<FreePart, 'kind' | 'w' | 'd' | 'h' | 'partId'>): { piece: Piece; ratio: number } {
+  const all = PIECES[p.kind];
   const off = (q: Piece) => Math.abs(p.w - q.w) / q.w + Math.abs(p.d - q.d) / q.d + Math.abs(p.h - q.h) / q.h;
-  const piece = pieces.reduce((best, q) => off(q) < off(best) ? q : best, pieces[0]);
+  // A size some piece has exactly: that piece, the part's own component's where two share the size. Otherwise
+  // the nearest of its own component's sizes (a stretched part), else the nearest of all (older designs).
+  const exact = all.filter(q => off(q) < 1e-6), own = p.partId ? all.filter(q => q.part === p.partId) : [];
+  const pieces = exact.length ? exact : own.length ? own : all;
+  const piece = (exact.length && p.partId && exact.find(q => q.part === p.partId))
+    || pieces.reduce((best, q) => off(q) < off(best) ? q : best, pieces[0]);
   const ratio = PRICE_DIMS[p.kind].reduce((r, dim) => r * p[dim] / piece[dim], 1);
   return { piece, ratio: Math.abs(ratio - 1) < 0.005 ? 1 : ratio };
 }

@@ -6,6 +6,8 @@ single-sided clusters, recipes and labour), the sizes each part is laid out at i
 what it became) so any edit can be looked up and undone.
 
     GET    /                 {materials, parts, pieces, products}: the whole catalogue
+    POST   /components       {name, kind, w, d, h, make, price?, info?}: a new component (Parts Library, Phase 5):
+                             a part, the size the designer lays it out at, and its description, in one change
     POST   /parts            {parts: [{part, piece}]}: add parts (e.g. a stretched size kept as a part of
                              its own) with the size they are laid out at. An id already there with the same
                              content is fine; a different one is refused (409). 200 → the catalogue
@@ -183,6 +185,7 @@ def init():
                            (f"cat-{secrets.token_hex(5)}", name, None, i, now, now, "product"))
             record(db, "seed", "categories", "default", None, {"names": DEFAULT_CATEGORIES})
         seed_component_categories(db)
+        seed_pedestal_component(db)
 
 
 def migrate(db):
@@ -239,6 +242,30 @@ def seed_component_categories(db):
             db.execute("UPDATE parts SET info = ? WHERE id = ?", (json.dumps(info), r["id"]))
             placed += 1
     record(db, "seed", "component-categories", "default", None, {"categories": [c[0] for c in COMPONENT_CATEGORIES], "partsPlaced": placed})
+
+
+# The mobile pedestal as a component (Phase 5). The cost sheet prices it as a product of its own (the Pedestal
+# sheet), so it is not costed as a part: the row only gives it an identity, a category and a place for its details.
+PEDESTAL_PART = {"id": "pedestal", "name": "Mobile pedestal, 2 drawer", "size": "450 × 450 × 650", "kind": "uncosted",
+                 "recipe": None, "labour": None, "other": None, "priceDouble": None, "priceSingle": None, "basedOn": None}
+
+
+def seed_pedestal_component(db):
+    """Once, on a catalogue with parts: the pedestal part row its piece already names, in Storage › Pedestals."""
+    if db.execute("SELECT 1 FROM changes WHERE action = 'seed' AND entity = 'pedestal-component'").fetchone():
+        return
+    if not db.execute("SELECT 1 FROM parts").fetchone():
+        return
+    added = False
+    if not db.execute("SELECT 1 FROM parts WHERE id = 'pedestal'").fetchone():
+        top, sub = kind_category(db, ["pedestal"])
+        info = {"description": "Priced as a product of its own (the cost sheet's Pedestal sheet), one per seat where chosen."}
+        if top:
+            info.update(category=top, subcategory=sub) if sub else info.update(category=top)
+        insert_part(db, PEDESTAL_PART, "component-seed", info)
+        added = True
+    db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES ('pedestal', 'pedestal', 45, 45, 65)")
+    record(db, "seed", "pedestal-component", "pedestal", None, {"added": added})
 
 
 def known_materials(db):
@@ -744,6 +771,10 @@ def item_row(r):
 COMPONENT_TEXT = {"manufacturer": ("The manufacturer", 80), "description": ("The description", 2000),
                   "material": ("The material", 80), "finish": ("The finish", 80), "colour": ("The colour", 60)}
 COMPONENT_UNITS = ("mm", "cm", "m", "in")
+# Phase 5: how a component's 3D model may be sized in an assembly, and how the component attaches.
+MODEL_FITS = ("fixed", "uniform", "stretch")
+CONNECTIONS = ("bolt", "clamp", "bracket", "cutout", "clip", "freestanding")
+MOUNTINGS = ("floor", "on-frame", "top-edge", "under-top", "in-top", "on-screen")
 MODEL_HISTORY = 10
 
 
@@ -804,6 +835,32 @@ def check_component(db, pid, body, old_info):
     image = asset_hash(db, body.get("image") or None, "The picture")
     if image:
         out["image"] = image
+    # Assembly (Phase 5): how its model is sized, a turn for a model drawn facing another way, how it attaches.
+    if body.get("modelFit") not in (None, ""):
+        if body["modelFit"] not in MODEL_FITS:
+            raise ValueError("The model sizing is fixed, uniform or stretch.")
+        out["modelFit"] = body["modelFit"]
+    if body.get("modelTurn") not in (None, "", 0):
+        if body["modelTurn"] not in (90, 180, 270):
+            raise ValueError("The model turn is 0, 90, 180 or 270 degrees.")
+        out["modelTurn"] = body["modelTurn"]
+    if body.get("connection") not in (None, ""):
+        if body["connection"] not in CONNECTIONS:
+            raise ValueError("Choose how the component connects.")
+        out["connection"] = body["connection"]
+    if body.get("mounting") not in (None, ""):
+        if body["mounting"] not in MOUNTINGS:
+            raise ValueError("Choose where the component mounts.")
+        out["mounting"] = body["mounting"]
+    fits = body.get("fitsWith")
+    if fits not in (None, []):
+        if not isinstance(fits, list) or len(fits) > 50 or not all(isinstance(f, str) for f in fits):
+            raise ValueError("Compatible components are a list of up to 50 part codes.")
+        known = {r[0] for r in db.execute("SELECT id FROM parts")}
+        unknown = [f for f in fits if f not in known or f == pid]
+        if unknown:
+            raise ValueError(f"Compatible components must be other components ({unknown[0]} is not).")
+        out["fitsWith"] = sorted(set(fits))
     # The model: kept, replaced (next version, the old one into the history) or removed (history kept).
     model = check_model(db, body.get("model"), "The 3D model")
     old_model, version = old_info.get("model"), old_info.get("modelVersion") or 0
@@ -843,6 +900,56 @@ def update_component(pid, body):
         row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
         record(db, "update", "component", pid, part_row(old), row)
         return row
+
+
+def component_id(db, name):
+    """A part code from a name: lower-case words joined (tabletop-oak-1400), unique among parts."""
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "component"
+    pid, n = base, 1
+    while db.execute("SELECT 1 FROM parts WHERE id = ?", (pid,)).fetchone():
+        n += 1
+        pid = f"{base}-{n}"
+    return pid
+
+
+def add_component(body):
+    """A new component: the part (bought in at a price, or not costed), the standard size the designer lays it out
+    at (a piece of a part kind) and its library description, in one change. Cost-sheet (made) parts and their
+    recipes stay with the sheet."""
+    if not isinstance(body, dict):
+        raise ValueError("Send {name, kind, w, d, h, make, price?, info?}.")
+    name = text(body.get("name"), "The component name", 120)
+    kind = body.get("kind")
+    if kind not in PART_KINDS:
+        raise ValueError("Choose what the designer lays the component out as.")
+    make = body.get("make") or "bought"
+    if make not in ("bought", "uncosted"):
+        raise ValueError("A new component is bought in or not costed separately.")
+    price = None
+    if make == "bought":
+        price = number(body.get("price"), 0, 1e8, "The price") if body.get("price") not in (None, "") else None
+        if price is None:
+            raise ValueError("Give the price of a bought-in component.")
+    dims = {k: number(body.get(k), 0.1, 2000, f"The {label} (cm)") for k, label in (("w", "length"), ("d", "depth"), ("h", "height"))}
+    mm = lambda v: f"{round(v * 10):g}"
+    with _lock, connect() as db:
+        pid = component_id(db, name)
+        info = check_component(db, pid, body.get("info") or {}, {})
+        if not info.get("category"):
+            top, sub = kind_category(db, [kind])
+            if top:
+                info["category"] = top
+                if sub:
+                    info["subcategory"] = sub
+        part = {"id": pid, "name": name, "size": f"{mm(dims['w'])} × {mm(dims['d'])} × {mm(dims['h'])}", "kind": make, "recipe": None,
+                "labour": None, "other": None, "priceDouble": price, "priceSingle": price, "basedOn": None}
+        insert_part(db, part, "library", info)
+        db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES (?,?,?,?,?)", (pid, kind, dims["w"], dims["d"], dims["h"]))
+        row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
+        record(db, "add", "component", pid, None, {**row, "piece": {"kind": kind, **dims}})
+        out = catalog(db)
+        out["added"] = pid
+        return out
 
 
 def set_component_status(pid, status):
@@ -1216,6 +1323,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.write(lambda: self.send(200, add_asset(self.raw_body(MAX_ASSET))), PROJECT_WRITES_PER_IP_HOUR)
         if path == "/parts":
             return self.write(lambda: self.send(200, add_parts(self.body())))
+        if path == "/components":
+            return self.write(lambda: self.send(200, add_component(self.body())))
         if path == "/products":
             return self.write(lambda: self.send(200, save_product(self.body())))
         if path == "/items":

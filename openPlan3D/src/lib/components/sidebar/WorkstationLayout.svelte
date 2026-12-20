@@ -12,8 +12,10 @@
     DRAG_TYPE, frameRect, partAt, snapMove, snapTargets, stretchEdges, stretchTo, type Edge, type Frame, type Guides,
   } from '$lib/workstation/workstationLayout';
 
-  let { parts, frame, selected, colors, privacy, onbegin, onedit, onselect, onframe, ondrop }: {
+  let { parts, frame, selected, colors, privacy, flags = {}, onbegin, onedit, onselect, onframe, ondrop }: {
     parts: FreePart[]; frame: Frame; selected: string | null; colors: WorkstationColors; privacy: 'glass' | 'fabric';
+    /** Parts the assembly checks found a problem with (Phase 5): outlined red (error) or amber (warning). */
+    flags?: Record<string, 'error' | 'warn'>;
     /** Before a change (for undo). */ onbegin: () => void;
     onedit: (parts: FreePart[]) => void; onselect: (id: string | null) => void;
     onframe: (frame: Frame) => void; ondrop: (kind: PartKind, piece: number, x: number, y: number) => void;
@@ -61,7 +63,7 @@
   $effect(() => {
     const c = canvas, { w, h } = box, v = view;
     // Read what the picture depends on.
-    const list = parts, sel = selected, hov = hover, g = guides, f = frame, cols = colors, drop = dropAt;
+    const list = parts, sel = selected, hov = hover, g = guides, f = frame, cols = colors, drop = dropAt, flagged = flags;
     if (!c || !w || !h) return;
     const ctx = c.getContext('2d'); if (!ctx) return;
     const ratio = devicePixelRatio || 1;
@@ -95,6 +97,17 @@
     for (const p of ordered) drawPart(ctx, p, v.k, { privacy }, cols, '#7c6a55');
     drawSeats(ctx, ordered, v.k);
     ctx.restore();
+
+    // Parts with a problem: a dashed outline and a mark.
+    for (const p of list) {
+      const level = flagged[p.id];
+      if (!level) continue;
+      const r = grow(px(partBox(p)), 3), color = level === 'error' ? '#c62828' : '#d99a12';
+      ctx.setLineDash([5, 3]); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.strokeRect(...r); ctx.setLineDash([]);
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(r[0] + r[2], r[1], 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('!', r[0] + r[2], r[1] + 0.5);
+    }
 
     // Hover and selection.
     const hp = list.find(p => p.id === hov && p.id !== sel);

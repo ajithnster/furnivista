@@ -101,6 +101,16 @@ describe('components', () => {
     expect(infoOf(draftOf(fixing))).toEqual({});
   });
 
+  it('keeps the assembly description (sizing, turn, fixing, mounting, compatible list) through an edit', () => {
+    const info = { ...comp().info, modelFit: 'uniform' as const, modelTurn: 90 as const, connection: 'clamp' as const, mounting: 'top-edge' as const, fitsWith: ['tabletop'] };
+    const d = draftOf(comp({ info }));
+    expect(d).toMatchObject({ modelFit: 'uniform', modelTurn: 90, connection: 'clamp', mounting: 'top-edge', fitsWith: ['tabletop'] });
+    expect(infoOf(d)).toMatchObject({ modelFit: 'uniform', modelTurn: 90, connection: 'clamp', mounting: 'top-edge', fitsWith: ['tabletop'] });
+    // Not given: nothing sent, so the server stores nothing.
+    const blank = infoOf({ ...d, modelFit: '', modelTurn: 0, connection: '', mounting: '', fitsWith: [] });
+    for (const k of ['modelFit', 'modelTurn', 'connection', 'mounting', 'fitsWith']) expect(blank).not.toHaveProperty(k);
+  });
+
   it('tells a placed part apart from a newer model of its component', () => {
     const c = comp({ info: { model: { hash: 'h', filename: 'a.glb', bytes: 9 }, modelVersion: 3 } });
     const part: FreePart = { id: 'p1', kind: 'top', x: 0, y: 0, w: 120, d: 60, h: 2.5, rot: 0 };
@@ -121,16 +131,16 @@ describe('components', () => {
 });
 
 describe('designs and component identity', () => {
-  it('names each saved part the way the BOM prices it, and no component once stretched', () => {
+  it('keeps a saved part\'s component through stretching, and names the component of an exact size', () => {
     const top = placePiece([], 'top', 0, 0, 0);
     const stretched = resizePart({ ...top, id: 'p2' }, 'w', 157);
-    const plain: FreePart = { id: 'p3', kind: 'b1Leg', x: 0, y: 0, w: 6, d: 108, h: 72.5, rot: 0 };   // from a standard build
-    const [a, b, c] = stampParts([top, stretched, { ...plain, partId: 'stale', partVersion: 9 }]);
-    expect(a.partId).toBe(pieceOf(top).piece.part);
-    expect(b.partId).toBeUndefined();                                            // 157 cm is no piece's size
-    expect(b.partVersion).toBeUndefined();
-    expect(c.partId).toBe(pieceOf(plain).piece.part);
-    expect(c.partVersion).toBeUndefined();
+    const plain: FreePart = { id: 'p3', kind: 'b1Leg', x: 0, y: 0, w: 6, d: 108, h: 72.5, rot: 0 };   // an older design's part
+    const [a, b, c, d] = stampParts([top, stretched, plain, { ...plain, id: 'p4', partId: 'stale', partVersion: 9 }]);
+    expect(a).toEqual(top);                                                    // unchanged
+    expect(b.partId).toBe('tabletop');                                         // stretched from the tabletop (Phase 5: kept)
+    expect(c.partId).toBe(pieceOf(plain).piece.part);                          // an exact size names its component
+    expect(d.partId).toBe(pieceOf(plain).piece.part);                          // a name that is not this size is corrected
+    expect(d.partVersion).toBeUndefined();
   });
   it('places a piece with its component id and the model version it was placed with', () => {
     const before = placePiece([], 'top', 0, 0, 0);

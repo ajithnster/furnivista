@@ -153,6 +153,8 @@ export function readProject(value: unknown): Project {
             if (![0, 90, 180, 270].includes(part.rot)) fail(`${pp}.rot`, 'must be 0, 90, 180 or 270');
             if (part.partId !== undefined) text(part.partId, `${pp}.partId`, true);
             if (part.partVersion !== undefined && !(Number.isInteger(part.partVersion) && part.partVersion > 0)) fail(`${pp}.partVersion`, 'must be a whole number above 0');
+            if (part.sku !== undefined) text(part.sku, `${pp}.sku`, true);
+            if (part.slot !== undefined && !(typeof part.slot === 'string' && /^(top|seat):[fb]:\d{1,3}$|^end:[LR]$|^(mid|spine):\d{1,3}$/.test(part.slot))) fail(`${pp}.slot`, 'must be a standard frame slot');
           });
           if (!Number.isInteger(ws.seats) || ws.seats !== ws.parts.filter((p: any) => p.kind === 'top').length) fail(`${at}.seats`, 'must count the tops');
         } else if (!seats.includes(ws.seats)) fail(`${at}.seats`, `must be one of ${seats.join(', ')}`);

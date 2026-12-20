@@ -24,6 +24,10 @@
   import WorkstationSave from './WorkstationSave.svelte';
   import WorkstationPalette from './WorkstationPalette.svelte';
   import WorkstationLayout from './WorkstationLayout.svelte';
+  import WorkstationComponentInspector from './WorkstationComponentInspector.svelte';
+  import WorkstationAssemblyTree from './WorkstationAssemblyTree.svelte';
+  import { checkAssembly } from '$lib/workstation/workstationAssembly';
+  import type { PartModelStatus } from '$lib/workstation/componentModels3d';
 
   /** standalone: opened on its own page, without a plan (nothing to place it on; saved products are
    *  placed from a plan's Products stage). */
@@ -274,6 +278,19 @@
     return base === undefined ? undefined : base * (chosen.kind === 'pedestal' ? 1 : ratio);
   });
 
+  // ---- The layout as an assembly of components (Phase 5) ----
+  /** How each part is drawn in 3D (its component's model, or generic and why), from the 3D view. */
+  let modelStatus = $state<Record<string, PartModelStatus>>({});
+  /** The checks: with the parts database loaded, a component it does not have is missing. */
+  let issues = $derived.by(() => { void $catalogVersion; return mode === 'parts' ? checkAssembly(parts, !!catalogEndpoint() && $catalogVersion > 0) : []; });
+  let flags = $derived(issues.reduce<Record<string, 'error' | 'warn'>>((m, i) => {
+    if (i.level === 'error') m[i.id] = 'error'; else if (i.level === 'warn' && !m[i.id]) m[i.id] = 'warn';
+    return m;
+  }, {}));
+  /** What the last component action did (replaced, aligned), shown until another part is chosen. */
+  let notice = $state('');
+  $effect(() => { void selected; notice = ''; });
+
   function keydown(e: KeyboardEvent) {
     if (mode !== 'parts' || view !== 'plan') return;
     const el = e.target as HTMLElement;
@@ -297,15 +314,18 @@
 
   // 3D: loaded when the designer opens.
   let host = $state<HTMLDivElement>();
-  let preview: { update: (b: typeof $workstationDraft, c: typeof colors) => void; reset: () => void; dispose: () => void } | null = $state(null);
+  let preview: { update: (b: typeof $workstationDraft, c: typeof colors) => void; reset: () => void; select: (id: string | null) => void; dispose: () => void } | null = $state(null);
   let failed = $state(false);
   $effect(() => {
     if (!host || preview) return;
     const el = host;
-    import('$lib/workstation/workstationPreview3d').then(m => { preview = m.createWorkstationPreview(el); })
+    import('$lib/workstation/workstationPreview3d').then(m => {
+      preview = m.createWorkstationPreview(el, { onstatus: s => { modelStatus = s; }, onpick: id => { if (mode === 'parts') selected = id; } });
+    })
       .catch(() => { failed = true; view = 'plan'; });
   });
   $effect(() => { preview?.update($workstationDraft, colors); });
+  $effect(() => { preview?.select(mode === 'parts' ? selected : null); });
   onDestroy(() => preview?.dispose());
 
   // Plan (standard build): the symbol with its overall dimensions, on the same plain backdrop.
@@ -455,6 +475,9 @@
           <WorkstationPalette {colors} {counts} privacy={$workstationDraft.privacy} onadd={(kind, piece) => { view = 'plan'; addPiece(kind, piece); }}
             onremove={removePiece} onpick={pickPiece} />
         </section>
+        {#if parts.length}
+          <WorkstationAssemblyTree {parts} {issues} status={modelStatus} {selected} onselect={(id) => selected = id} />
+        {/if}
       {/if}
       <WorkstationBuilder build={$workstationDraft} onchange={(b) => setDraft(changeBuild($workstationDraft, b))} />
       <WorkstationColors build={$workstationDraft} partColors={$workstationDraftColors}
@@ -487,7 +510,7 @@
         </div>
       {:else if view === 'plan'}
         <div class="wd-view wd-layout">
-          <WorkstationLayout {parts} {frame} {selected} {colors} privacy={$workstationDraft.privacy}
+          <WorkstationLayout {parts} {frame} {selected} {colors} {flags} privacy={$workstationDraft.privacy}
             onbegin={begin} onedit={edit} onselect={(id) => selected = id} onframe={(f) => frame = f}
             ondrop={(kind, piece, x, y) => addPiece(kind, piece, x, y)} />
         </div>
@@ -495,6 +518,8 @@
           <button type="button" disabled={!undoStack.length} onclick={undo} title="{$t('workstation.undo')} (Ctrl+Z)">↶ {$t('workstation.undo')}</button>
           <button type="button" disabled={!redoStack.length} onclick={redo} title="{$t('workstation.redo')} (Ctrl+Shift+Z)">↷ {$t('workstation.redo')}</button>
         </div>
+      {/if}
+      {#if mode === 'parts'}
         <div class="wd-inspect" aria-label={chosen ? $t(`workstation.kind.${chosen.kind}`) : undefined}>
           {#if chosen}
             {@const stretch = STRETCH[chosen.kind]}
@@ -515,6 +540,9 @@
               <button type="button" onclick={duplicate} title="{$t('workstation.duplicate')} (Ctrl+D)">{$t('workstation.duplicate')}</button>
               <button type="button" class="wd-danger" onclick={remove} title="{$t('workstation.deletePart')} (Delete)">{$t('workstation.deletePart')}</button>
             </div>
+            {#if notice}<p class="wd-notice" role="status">{notice}</p>{/if}
+            <WorkstationComponentInspector part={chosen} {parts} status={modelStatus[chosen.id]} issues={issues.filter(i => i.id === chosen!.id)}
+              catalogue={!!catalogEndpoint() && $catalogVersion > 0} onchange={(next, note) => { update(next); notice = note ?? ''; }} />
           {:else}
             <p>{$t('workstation.noPartSelected')}</p>
           {/if}
@@ -594,7 +622,8 @@
   .wd-tools button { height: 2rem; padding: 0 0.625rem; border-radius: 8px; font-size: 0.8125rem; color: var(--rw-charcoal, #252925); }
   .wd-tools button:hover:not(:disabled) { background: var(--rw-ivory-deep, #efeadf); }
   .wd-tools button:disabled { opacity: 0.35; }
-  .wd-inspect { position: absolute; right: 1.25rem; top: 4.5rem; z-index: 1; width: 15.5rem; padding: 0.75rem; border-radius: 12px; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / 0.1); font-size: 0.8125rem; color: var(--rw-charcoal, #252925); }
+  .wd-notice { margin-top: 0.5rem; font-size: 0.75rem; color: #166534 !important; }
+  .wd-inspect { position: absolute; right: 1.25rem; top: 4.5rem; z-index: 1; width: 17.5rem; max-height: calc(100% - 7rem); overflow-y: auto; padding: 0.75rem; border-radius: 12px; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / 0.1); font-size: 0.8125rem; color: var(--rw-charcoal, #252925); }
   .wd-inspect p { color: var(--rw-muted, #6e6a60); }
   .wd-inspect-head { display: flex; flex-direction: column; margin-bottom: 0.5rem; }
   .wd-inspect-head span { font-size: 0.75rem; color: var(--rw-muted, #6e6a60); }
