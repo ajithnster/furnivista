@@ -152,6 +152,11 @@ export interface WorkstationBuild {
   /** Laid out freely in the designer: each part's centre, size (cm) and quarter turn (workstationBom.ts
    *  FreePart). Then `sides` follows from the tops and `seats` counts them. */
   parts?: { id: string; kind: NonNullable<WorkstationBuild['assembly']>[number]['kind']; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 | 180 | 270; partId?: string; partVersion?: number }[];
+  /** Phase 6 parameters, component choices and configuration identity (workstationBom.ts WorkstationConfig). */
+  dims?: { seatW?: number; seatD?: number; height?: number; screenH?: number; pedestal?: 'right' | 'left' };
+  components?: Partial<Record<NonNullable<WorkstationBuild['assembly']>[number]['kind'], string>>;
+  config?: { id: string; family?: string; familyVersion?: number; preset?: string; basedOn?: string; use?: 'standard' | 'customer'; customer?: string;
+    snapshot?: { of: string; parts: NonNullable<WorkstationBuild['parts']> }; priced?: { price: number; at: number } };
 }
 
 export interface ElementGroup {

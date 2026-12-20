@@ -79,7 +79,8 @@
       out.push({ key: `b:${f.id}`, source: 'builtin', name: furnitureName(f.id, $locale), category: `b:${f.category}`, categoryName: builtinLabel(f.category),
         size: cmText(f.width, f.depth, f.height), hasModel: !!getModelFile(f.id), def: f });
     }
-    for (const p of $workstationProducts) {
+    // A customer's design (Phase 6) is that customer's, not the general catalogue's: it is not listed here.
+    for (const p of $workstationProducts.filter(p => p.build.config?.use !== 'customer')) {
       const s = workstationSize(p.build);
       out.push({ key: `w:${p.id}`, source: 'workstation', name: p.build.name, category: 'b:workstations', categoryName: $t('shell.lib.workstations'),
         size: cmText(s.width, s.depth, s.height), hasModel: true, ws: p });

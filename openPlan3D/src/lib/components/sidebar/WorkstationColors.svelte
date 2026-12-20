@@ -5,7 +5,9 @@
   import type { WorkstationBuild } from '$lib/models/types';
   import { WORKSTATION_PARTS, partPalette, workstationColors, type FinishGroup, type WorkstationPart } from '$lib/workstation/workstationItem';
 
-  let { build, partColors, onpick }: { build: WorkstationBuild; partColors?: Record<string, string>; onpick: (part: WorkstationPart, color: string) => void } = $props();
+  let { build, partColors, onpick, onreset }: { build: WorkstationBuild; partColors?: Record<string, string>; onpick: (part: WorkstationPart, color: string) => void;
+    /** Back to the default finish (Phase 6): a component with its own 3D model shows the model's own finish again. */
+    onreset?: (part: WorkstationPart) => void } = $props();
 
   let colors = $derived(workstationColors(build, partColors));
   const label: Record<WorkstationPart, TranslationKey> = {
@@ -33,7 +35,8 @@
     {@const palette = partPalette(part, build)}
     {@const current = palette.find(([v]) => v === colors[part])}
     <div class="wcol-row">
-      <span class="wcol-name">{$t(label[part])}{#if current}<span class="wcol-value"> · {$t(current[1])}</span>{/if}</span>
+      <span class="wcol-name">{$t(label[part])}{#if current}<span class="wcol-value"> · {$t(current[1])}</span>{/if}
+        {#if onreset && partColors?.[part]}<button type="button" class="wcol-reset" onclick={() => onreset(part)} aria-label={$t('config.finishDefaultFor', { part: $t(label[part]) })}>{$t('config.finishDefault')}</button>{/if}</span>
       {#each grouped(palette) as group (group.key)}
         <div class="wcol-group">
           <span class="wcol-kind">{$t(group.key)}</span>
@@ -56,6 +59,7 @@
   .wcol-row { display: flex; flex-direction: column; gap: 0.2rem; }
   .wcol-name { font-weight: 500; }
   .wcol-value { font-weight: 400; color: var(--rw-muted, #6e6a60); }
+  .wcol-reset { margin-left: 0.4rem; font-size: 0.66rem; text-decoration: underline; color: var(--rw-muted, #6e6a60); }
   .wcol-group { display: flex; align-items: center; gap: 0.5rem; }
   .wcol-kind { width: 3.6rem; flex: none; font-size: 0.68rem; color: var(--rw-muted, #6e6a60); }
   .wcol-swatches { display: flex; flex-wrap: wrap; gap: 5px; }

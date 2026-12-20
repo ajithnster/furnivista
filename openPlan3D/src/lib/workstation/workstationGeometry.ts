@@ -7,9 +7,10 @@
  * A part's front faces +y at rot 0; rot turns it clockwise on the plan in quarter turns.
  */
 import {
-  PARTS, PIECES, assemblyOf, componentIdentity, freeFlags, freeSides, pieceOf,
+  PARTS, PIECES, assemblyOf, componentIdentity, freeFlags, freeSides, pieceOf, snapshotKey, useParametricLayout,
   type FreePart, type PartKind, type SlotType, type WorkstationConfig, type Sides,
 } from './workstationBom';
+import { SIZE_RULES, dimsOf, isParametric, sizedPart, type ConfigChange } from './workstationParams';
 
 export const SEAT_W = 120, SEAT_D = 60, TOP_H = 75, TOP_T = 2.5, END_PANEL = 2.5, PEDESTAL = { w: 45, d: 45, h: 65 };
 /** Height of the privacy screen above the top: the sheet's 350 mm (double) and 300 mm (single) glass. */
@@ -21,21 +22,23 @@ export const SEAT_OFF = 35;
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
+type FrameOf = Pick<WorkstationConfig, 'sides' | 'seats' | 'dims'>;
 /** The spine (screen line) of a standard frame: the middle (double) or the back edge (single). */
-export const spineY = (c: Pick<WorkstationConfig, 'sides'>) => c.sides === 'double' ? 0 : -SEAT_D / 2;
+export const spineY = (c: Pick<WorkstationConfig, 'sides' | 'dims'>) => c.sides === 'double' ? 0 : -dimsOf(c).seatD / 2;
 
-/** A slot's area in a standard frame (cm from its centre). */
-export function slotRect(slot: string, c: Pick<WorkstationConfig, 'sides' | 'seats'>): Rect {
-  const run = seatsAlong(c) * SEAT_W, x0 = -run / 2, depth = c.sides === 'double' ? 2 * SEAT_D : SEAT_D, sy = spineY(c);
+/** A slot's area in a standard frame (cm from its centre), at the build's tabletop size (Phase 6 dims). */
+export function slotRect(slot: string, c: FrameOf): Rect {
+  const { seatW, seatD } = dimsOf(c);
+  const run = seatsAlong(c) * seatW, x0 = -run / 2, depth = c.sides === 'double' ? 2 * seatD : seatD, sy = spineY(c);
   const [type, a, b] = slot.split(':');
   switch (type as SlotType) {
     case 'top': case 'seat': {
-      const i = Number(b), y = c.sides === 'single' ? -SEAT_D / 2 : a === 'f' ? 0 : -SEAT_D;
-      return { x: x0 + i * SEAT_W, y, w: SEAT_W, h: SEAT_D };
+      const i = Number(b), y = c.sides === 'single' ? -seatD / 2 : a === 'f' ? 0 : -seatD;
+      return { x: x0 + i * seatW, y, w: seatW, h: seatD };
     }
     case 'end': return { x: a === 'L' ? x0 - END_PANEL : x0 + run, y: -depth / 2, w: END_PANEL, h: depth };
-    case 'mid': return { x: x0 + Number(a) * SEAT_W - 4, y: c.sides === 'double' ? -25 : sy, w: 8, h: 50 };
-    case 'spine': return { x: x0 + Number(a) * SEAT_W + 4, y: sy - 4, w: SEAT_W - 8, h: 8 };
+    case 'mid': return { x: x0 + Number(a) * seatW - 4, y: c.sides === 'double' ? -(seatD - 35) : sy, w: 8, h: c.sides === 'double' ? 2 * (seatD - 35) : 50 };
+    case 'spine': return { x: x0 + Number(a) * seatW + 4, y: sy - 4, w: seatW - 8, h: 8 };
   }
 }
 
@@ -47,33 +50,77 @@ export function newPart(kind: PartKind, id: string, x = 0, y = 0, rot: FreePart[
   return { id, kind, x: r1(x), y: r1(y), w: p.w, d: p.d, h: p.h, rot };
 }
 
-/** A standard or slot-assembled build as parts put down where its slots put them. */
-export function assemblyToFree(c: WorkstationConfig): FreePart[] {
+/** A standard or slot-assembled build as parts put down where its slots put them. A parametric build (Phase 6:
+ *  its own dimensions or component choices) sizes each part by the dependency rules (workstationParams
+ *  SIZE_RULES: frames span the depth, screens the tabletop width, legs reach the work surface, ...), as the
+ *  component that meets that size (its own, resized or scaled where it may be, else a variant of that size);
+ *  places follow from the sizes. `changes`: collects the variants swapped in and the sizes nothing meets. */
+export function assemblyToFree(c: WorkstationConfig, changes?: Map<string, ConfigChange>): FreePart[] {
+  // A saved design, still at the parameters it was saved with: as it was saved.
+  const snap = c.config?.snapshot;
+  if (snap && !changes && snap.of === snapshotKey(c)) return snap.parts.map(p => ({ ...p }));
   const double = c.sides === 'double', sy = spineY(c), v = double ? 0 : 1;
+  const parametric = isParametric(c), dims = dimsOf(c), left = dims.pedestal === 'left';
   let n = 0;
   return assemblyOf(c).map(({ kind, slot }) => {
     const r = slotRect(slot, c), cx = r.x + r.w / 2, front = !double || slot.includes(':f:');
+    // The standard piece of the kind for the sides, and the component the build uses for it.
+    const own = PIECES[kind][Math.min(kind === 'pedestal' || kind === 'top' || kind === 'flipbox' || kind === 'namePlate' ? 0 : v, PIECES[kind].length - 1)];
+    const preferred = c.components?.[kind] ?? own.part;
+    // (One component may come in several sizes, a B1 leg for both sides: the one for these sides where it is.)
+    const base = preferred === own.part ? own : PIECES[kind].find(q => q.part === preferred) ?? own;
+    const size = parametric ? SIZE_RULES[kind](dims, c.sides, base) : base;
     // Each part as its component, as it is now (a standard build names no versions of its own), in its slot.
-    const at = (x: number, y: number, rot: FreePart['rot'] = 0, piece = 0) => {
-      const part = PIECES[kind][Math.min(piece, PIECES[kind].length - 1)].part;
-      return { ...newPart(kind, `p${++n}`, x, y, rot, piece), ...(PARTS[part] ? componentIdentity(part) : {}), slot };
+    const at = (x: number, y: number, rot: FreePart['rot'] = 0) => {
+      const fresh: FreePart = { id: `p${++n}`, kind, x: r1(x), y: r1(y), w: base.w, d: base.d, h: base.h, rot };
+      const part = parametric ? sizedPart(fresh, kind, size, preferred, changes, base) : { ...fresh, ...(PARTS[base.part] ? componentIdentity(base.part) : {}) };
+      return { ...part, slot };
     };
     switch (kind) {
       case 'top': return at(cx, r.y + r.h / 2, front ? 0 : 180);
-      case 'endPanel': return at(cx, r.y + r.h / 2, 0, v);
-      case 'b1Leg': return at(slot === 'end:L' ? r.x + r.w + 7 : r.x - 7, r.y + r.h / 2, 0, v);
-      case 'midLeg': return at(r.x + 4, 0, 0, v);
+      case 'endPanel': return at(cx, r.y + r.h / 2, 0);
+      case 'b1Leg': return at(slot === 'end:L' ? r.x + r.w + 7 : r.x - 7, r.y + r.h / 2, 0);
+      case 'midLeg': return at(r.x + 4, 0, 0);
       // Single-sided, the screen stands just inside the back edge.
-      case 'glass': case 'fabric': return at(cx, double ? sy : sy + PIECES[kind][v].d / 2, 0, v);
-      case 'modesty': return at(cx, sy + (double ? 0 : 1), 0, v);
-      case 'wireTray': return at(cx, double ? 0 : sy + 8, 0, v);
-      case 'pedestal': return front
-        ? at(r.x + r.w - 3 - PEDESTAL.w / 2, r.y + 3 + PEDESTAL.d / 2, 0)
-        : at(r.x + 3 + PEDESTAL.w / 2, r.y + r.h - 3 - PEDESTAL.d / 2, 180);
+      case 'glass': case 'fabric': return at(cx, double ? sy : sy + size.d / 2, 0);
+      case 'modesty': return at(cx, sy + (double ? 0 : 1), 0);
+      case 'wireTray': return at(cx, double ? 0 : sy + 8, 0);
+      // At the back of the seat, on the side the build puts it (seen from the seat: the front row looks along -y).
+      case 'pedestal': return front !== left
+        ? at(r.x + r.w - 3 - size.w / 2, front ? r.y + 3 + size.d / 2 : r.y + r.h - 3 - size.d / 2, front ? 0 : 180)
+        : at(r.x + 3 + size.w / 2, front ? r.y + 3 + size.d / 2 : r.y + r.h - 3 - size.d / 2, front ? 0 : 180);
       case 'flipbox': return at(cx, !double ? sy + 9 : front ? 9 : -9, front ? 0 : 180);
       case 'namePlate': return at(r.x + r.w - 20, sy + (front ? 2.25 : -2.25), front ? 0 : 180);
     }
   });
+}
+
+useParametricLayout(c => assemblyToFree(c));
+
+/** A saved design whose Parts Library or family has changed since: laid out afresh it would differ from how it
+ *  was saved (it is still drawn as saved until a parameter is changed or it is updated on purpose). */
+export function snapshotStale(c: WorkstationConfig): boolean {
+  const snap = c.config?.snapshot;
+  if (!snap || c.parts || snap.of !== snapshotKey(c)) return false;
+  const fresh = assemblyToFree({ ...c, config: { ...c.config!, snapshot: undefined } });
+  const sig = (l: FreePart[]) => JSON.stringify(l.map(p => [p.kind, p.partId ?? '', p.partVersion ?? 0, p.w, p.d, p.h, p.x, p.y, p.rot]));
+  return sig(fresh) !== sig(snap.parts);
+}
+/** The build with its parts as they are now kept as its snapshot (saving it). */
+export function withSnapshot(c: WorkstationConfig, record: WorkstationConfig['config']): WorkstationConfig {
+  if (c.parts) return { ...c, config: record };
+  const bare = { ...c, config: record ? { ...record, snapshot: undefined } : undefined };
+  return { ...bare, config: { ...record!, snapshot: { of: snapshotKey(bare), parts: assemblyToFree(bare).map(p => ({ ...p })) } } };
+}
+
+/** The changes a parametric build makes to its component choices (variants swapped in, sizes nothing meets). */
+export function configChanges(c: WorkstationConfig): ConfigChange[] {
+  if (c.parts || !isParametric(c)) return [];
+  // A saved design shown as saved: its parts are what they were (snapshotStale says whether the library moved on).
+  if (c.config?.snapshot && c.config.snapshot.of === snapshotKey(c)) return [];
+  const changes = new Map<string, ConfigChange>();
+  assemblyToFree(c, changes);
+  return [...changes.values()];
 }
 
 /** The parts a build is drawn and seated with. */
@@ -103,18 +150,26 @@ export function partsBounds(parts: FreePart[]): Rect {
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** The work-surface height of a layout (cm): what its frame reaches (an end panel's height; a leg's and the top
+ *  on it), else the standard 75 cm. A parametric build's frame is sized to its height (Phase 6). */
+export function surfaceHeight(parts: FreePart[]): number {
+  const panel = parts.find(p => p.kind === 'endPanel');
+  if (panel) return panel.h;
+  const leg = parts.find(p => p.kind === 'b1Leg' || p.kind === 'midLeg');
+  return leg ? leg.h + TOP_T : TOP_H;
+}
 /** How high a part sits: its foot (z) and its height (cm). Screens and things on the top start at the
- *  top; a name plate goes on a screen it is against, else stands on the top. */
-export function partLevel(p: FreePart, parts: FreePart[]): { z: number; h: number } {
+ *  top; a name plate goes on a screen it is against, else stands on the top. `top`: the work surface's height. */
+export function partLevel(p: FreePart, parts: FreePart[], top = surfaceHeight(parts)): { z: number; h: number } {
   switch (p.kind) {
-    case 'top': return { z: TOP_H - p.h, h: p.h };
-    case 'glass': case 'fabric': case 'flipbox': return { z: TOP_H, h: p.h };
-    case 'modesty': return { z: TOP_H - TOP_T - 2.5 - p.h, h: p.h };
-    case 'wireTray': return { z: TOP_H - TOP_T - 13, h: p.h };
+    case 'top': return { z: top - p.h, h: p.h };
+    case 'glass': case 'fabric': case 'flipbox': return { z: top, h: p.h };
+    case 'modesty': return { z: top - TOP_T - 2.5 - p.h, h: p.h };
+    case 'wireTray': return { z: top - TOP_T - 13, h: p.h };
     case 'namePlate': {
       const box = partBox(p), pad = { x: box.x - 1.5, y: box.y - 1.5, w: box.w + 3, h: box.h + 3 };
       const screen = parts.find(s => (s.kind === 'glass' || s.kind === 'fabric') && overlaps(pad, partBox(s)));
-      return { z: screen ? TOP_H + screen.h - 9 : TOP_H, h: p.h };
+      return { z: screen ? top + screen.h - 9 : top, h: p.h };
     }
     default: return { z: 0, h: p.h };
   }
@@ -122,8 +177,8 @@ export function partLevel(p: FreePart, parts: FreePart[]): { z: number; h: numbe
 
 /** Overall size of a laid-out piece: its parts' box, and its tallest part. */
 export function freeSize(parts: FreePart[]) {
-  const b = partsBounds(parts);
-  const height = Math.max(TOP_H, ...parts.map(p => { const l = partLevel(p, parts); return l.z + l.h; }));
+  const b = partsBounds(parts), top = surfaceHeight(parts);
+  const height = Math.max(top, ...parts.map(p => { const l = partLevel(p, parts, top); return l.z + l.h; }));
   return { width: r1(b.w) || SEAT_W, depth: r1(b.h) || SEAT_D, height: r1(height) };
 }
 

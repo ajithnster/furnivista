@@ -16,6 +16,13 @@ what it became) so any edit can be looked up and undone.
                              updated, and renamed to name; a name another product has is refused (409).
                              200 → the product
     DELETE /products/<id>    take a product out of the catalogue
+    POST   /families         {name, description?, rules}: a product family (Phase 6): related workstation
+                             configurations sharing permitted sides, seats, dimension ranges (mm), presets
+                             and component choices. 200 → the family
+    PUT    /families/<id>    {name?, description?, rules?, version}: change it; version is the one edited (a family
+                             changed elsewhere since is refused, 409). Each change makes the next version, so a
+                             saved configuration can tell its family changed after it was configured
+    POST   /families/<id>/(archive|restore)
     GET    /changes          the latest changes (newest first)
 
 The furniture catalogue (the Furniture Library: products of any manufacturer, with their picture and 3D model).
@@ -104,6 +111,9 @@ CREATE TABLE IF NOT EXISTS pieces (
 CREATE TABLE IF NOT EXISTS products (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, build TEXT NOT NULL, part_colors TEXT NOT NULL,
   created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS families (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, description TEXT, rules TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active', version INTEGER NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS changes (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
   before TEXT, after TEXT);
@@ -186,6 +196,7 @@ def init():
             record(db, "seed", "categories", "default", None, {"names": DEFAULT_CATEGORIES})
         seed_component_categories(db)
         seed_pedestal_component(db)
+        seed_b1_family(db)
 
 
 def migrate(db):
@@ -266,6 +277,38 @@ def seed_pedestal_component(db):
         added = True
     db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES ('pedestal', 'pedestal', 45, 45, 65)")
     record(db, "seed", "pedestal-component", "pedestal", None, {"added": added})
+
+
+B1_FAMILY = {
+    "name": "B1 linear workstation",
+    "description": "The cost sheet's B1 leg workstation: tabletop sizes it can be made at, and its usual sizes.",
+    "rules": {
+        "sides": ["double", "single"],
+        "seats": {"double": [2, 4, 6, 8, 10, 12, 14, 16], "single": [1, 2, 3, 4, 5, 6, 7, 8]},
+        "width": {"min": 900, "max": 1800, "step": 100}, "depth": {"min": 600, "max": 800, "step": 50},
+        "height": {"min": 720, "max": 760, "step": 10}, "screenHeight": {"min": 300, "max": 450, "step": 50},
+        "presets": [
+            {"id": "1200x600", "name": "1200 × 600", "width": 1200, "depth": 600},
+            {"id": "1400x700", "name": "1400 × 700", "width": 1400, "depth": 700},
+            {"id": "1600x750", "name": "1600 × 750", "width": 1600, "depth": 750},
+        ],
+    },
+}
+
+
+def seed_b1_family(db):
+    """Once, on a catalogue with parts: a family for the cost sheet's own B1 build (editable like any other)."""
+    if db.execute("SELECT 1 FROM changes WHERE action = 'seed' AND entity = 'families'").fetchone():
+        return
+    if not db.execute("SELECT 1 FROM parts").fetchone():
+        return
+    added = None
+    if not db.execute("SELECT 1 FROM families WHERE name_key = ?", (B1_FAMILY["name"].lower(),)).fetchone():
+        added = f"fam-{secrets.token_hex(5)}"
+        now = time.time()
+        db.execute("INSERT INTO families VALUES (?,?,?,?,?,?,?,?,?)", (added, B1_FAMILY["name"], B1_FAMILY["name"].lower(),
+                   B1_FAMILY["description"], json.dumps(B1_FAMILY["rules"]), "active", 1, now, now))
+    record(db, "seed", "families", added or "", None, {"added": added})
 
 
 def known_materials(db):
@@ -369,6 +412,7 @@ def catalog(db):
         "pieces": [{"part": r["part"], "kind": r["kind"], "w": r["w"], "d": r["d"], "h": r["h"]}
                    for r in db.execute("SELECT * FROM pieces ORDER BY id")],
         "products": [product_row(r) for r in db.execute("SELECT * FROM products ORDER BY created_at, rowid")],
+        "families": [family_row(r) for r in db.execute("SELECT * FROM families ORDER BY created_at, rowid")],
     }
 
 
@@ -412,9 +456,178 @@ def check_build(build):
     parts = build.get("parts")
     if parts is not None and (not isinstance(parts, list) or len(parts) > 400):
         raise ValueError("A build has at most 400 parts.")
+    check_build_params(build)
     if len(json.dumps(build)) > 200 * 1024:
         raise ValueError("The build is too large.")
     return {k: v for k, v in build.items() if k != "name"}
+
+
+BUILD_DIMS = {"seatW": (30, 240), "seatD": (30, 120), "height": (40, 130), "screenH": (0, 100)}
+
+
+def check_build_params(build):
+    """Phase 6: a build's parameters (cm), component choices and configuration record, where it has them."""
+    dims = build.get("dims")
+    if dims is not None:
+        if not isinstance(dims, dict) or any(k not in (*BUILD_DIMS, "pedestal") for k in dims):
+            raise ValueError("A build's dimensions are seatW, seatD, height, screenH and pedestal.")
+        for k, (lo, hi) in BUILD_DIMS.items():
+            if dims.get(k) is not None:
+                number(dims[k], lo, hi, f"The build's {k}")
+        if dims.get("pedestal") not in (None, "right", "left"):
+            raise ValueError("A pedestal stands right or left.")
+    comps = build.get("components")
+    if comps is not None and (not isinstance(comps, dict) or any(k not in PART_KINDS or not isinstance(v, str) or len(v) > 80 for k, v in comps.items())):
+        raise ValueError("A build's components are a part code for a kind of part.")
+    cfg = build.get("config")
+    if cfg is not None:
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("id"), str) or not 0 < len(cfg["id"]) <= 60:
+            raise ValueError("A configuration has an id.")
+        for k in ("family", "preset", "basedOn", "customer"):
+            if cfg.get(k) is not None and (not isinstance(cfg[k], str) or len(cfg[k]) > 80):
+                raise ValueError(f"A configuration's {k} is text.")
+        if cfg.get("familyVersion") is not None and (isinstance(cfg["familyVersion"], bool) or not isinstance(cfg["familyVersion"], int)):
+            raise ValueError("A configuration's family version is a whole number.")
+        if cfg.get("use") not in (None, "standard", "customer"):
+            raise ValueError("A configuration is a standard product or a customer's design.")
+        snap = cfg.get("snapshot")
+        if snap is not None and (not isinstance(snap, dict) or not isinstance(snap.get("of"), str) or len(snap["of"]) > 20000
+                                 or not isinstance(snap.get("parts"), list) or len(snap["parts"]) > 400
+                                 or not all(isinstance(p, dict) and p.get("kind") in PART_KINDS for p in snap["parts"])):
+            raise ValueError("A configuration's snapshot is its parts as saved.")
+        priced = cfg.get("priced")
+        if priced is not None and (not isinstance(priced, dict) or any(isinstance(priced.get(k), bool) or not isinstance(priced.get(k), (int, float)) for k in ("price", "at"))):
+            raise ValueError("A configuration's saved price is a price and when.")
+
+
+# ---- Product families (Phase 6) ----
+
+def family_row(r):
+    return {"id": r["id"], "name": r["name"], "description": r["description"] or "", "rules": json.loads(r["rules"]),
+            "status": r["status"], "version": r["version"], "updatedAt": r["updated_at"]}
+
+
+# The same as any workstation can be (workstationParams HARD_LIMITS, mm): a family narrows them.
+FAMILY_RANGES = {"width": (600, 2400), "depth": (450, 1200), "height": (600, 1250), "screenHeight": (0, 1000)}
+
+
+def check_family_rules(db, rules):
+    if not isinstance(rules, dict):
+        raise ValueError("A family's rules are sides, seats, ranges, presets and components.")
+    out = {}
+    if rules.get("sides") is not None:
+        sides = rules["sides"]
+        if not isinstance(sides, list) or not sides or any(x not in ("double", "single") for x in sides):
+            raise ValueError("A family's sides are double, single or both.")
+        out["sides"] = sorted(set(sides), key=["double", "single"].index)
+    if rules.get("seats") is not None:
+        seats = rules["seats"]
+        if not isinstance(seats, dict) or any(k not in ("double", "single") for k in seats):
+            raise ValueError("A family's seats are listed for double and single.")
+        out["seats"] = {}
+        for k, v in seats.items():
+            if not isinstance(v, list) or not v or len(v) > 40 or any(isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 40 for n in v):
+                raise ValueError("Seats are whole numbers from 1 to 40.")
+            if k == "double" and any(n % 2 for n in v):
+                raise ValueError("A double-sided workstation has an even number of seats.")
+            out["seats"][k] = sorted(set(v))
+    for key, (lo, hi) in FAMILY_RANGES.items():
+        r = rules.get(key)
+        if r is None:
+            continue
+        if not isinstance(r, dict):
+            raise ValueError(f"The {key} range is a minimum and maximum (mm).")
+        a, b = number(r.get("min"), lo, hi, f"The {key} minimum (mm)"), number(r.get("max"), lo, hi, f"The {key} maximum (mm)")
+        if a > b:
+            raise ValueError(f"The {key} minimum is more than its maximum.")
+        out[key] = {"min": round(a), "max": round(b)}
+        if r.get("step") not in (None, "", 0):
+            out[key]["step"] = round(number(r["step"], 1, 1000, f"The {key} step (mm)"))
+    presets = rules.get("presets")
+    if presets is not None:
+        if not isinstance(presets, list) or len(presets) > 20:
+            raise ValueError("A family has at most 20 presets.")
+        out["presets"], ids = [], set()
+        for p in presets:
+            if not isinstance(p, dict):
+                raise ValueError("A preset is a name, width and depth (mm).")
+            pid = text(p.get("id"), "A preset's id", 40)
+            if pid in ids:
+                raise ValueError("Each preset has its own id.")
+            ids.add(pid)
+            q = {"id": pid, "name": text(p.get("name"), "A preset's name", 60)}
+            for key, src in (("width", "width"), ("depth", "depth"), ("height", "height"), ("screenHeight", "screenHeight")):
+                if p.get(key) in (None, "") and key in ("height", "screenHeight"):
+                    continue
+                lo, hi = FAMILY_RANGES[src]
+                q[key] = round(number(p.get(key), lo, hi, f"A preset's {key} (mm)"))
+                rng = out.get(src)
+                if rng and not rng["min"] <= q[key] <= rng["max"]:
+                    raise ValueError(f"The preset {q['name']} is outside the family's {key} range.")
+            out["presets"].append(q)
+    comps = rules.get("components")
+    if comps is not None:
+        if not isinstance(comps, dict) or any(k not in PART_KINDS for k in comps):
+            raise ValueError("A family's components are a part code for a kind of part.")
+        known = {r[0] for r in db.execute("SELECT id FROM parts")}
+        out["components"] = {}
+        for k, v in comps.items():
+            if v in (None, ""):
+                continue
+            if v not in known:
+                raise ValueError(f"No component {v} in the Parts Library.")
+            out["components"][k] = v
+    return out
+
+
+def add_family(body):
+    if not isinstance(body, dict):
+        raise ValueError("Send {name, description?, rules}.")
+    name = text(body.get("name"), "The family's name", 80)
+    desc = text(body.get("description"), "The description", 400, optional=True) if body.get("description") else None
+    now = time.time()
+    with _lock, connect() as db:
+        rules = check_family_rules(db, body.get("rules") or {})
+        if db.execute("SELECT 1 FROM families WHERE name_key = ?", (name.lower(),)).fetchone():
+            raise Conflict(f"Another family is already called {name}.")
+        fid = f"fam-{secrets.token_hex(5)}"
+        db.execute("INSERT INTO families VALUES (?,?,?,?,?,?,?,?,?)", (fid, name, name.lower(), desc, json.dumps(rules), "active", 1, now, now))
+        row = family_row(db.execute("SELECT * FROM families WHERE id = ?", (fid,)).fetchone())
+        record(db, "add", "family", fid, None, row)
+        return row
+
+
+def update_family(fid, body):
+    if not isinstance(body, dict) or isinstance(body.get("version"), bool) or not isinstance(body.get("version"), int):
+        raise ValueError("Send {name?, description?, rules?, version}.")
+    with _lock, connect() as db:
+        old = db.execute("SELECT * FROM families WHERE id = ?", (fid,)).fetchone()
+        if not old:
+            raise NotFound("No such family.")
+        if old["version"] != body["version"]:
+            raise Conflict(f"The family {old['name']} was changed elsewhere since; open it again.")
+        name = text(body["name"], "The family's name", 80) if "name" in body else old["name"]
+        clash = db.execute("SELECT id FROM families WHERE name_key = ? AND id != ?", (name.lower(), fid)).fetchone()
+        if clash:
+            raise Conflict(f"Another family is already called {name}.")
+        desc = (text(body["description"], "The description", 400) if body["description"] else None) if "description" in body else old["description"]
+        rules = check_family_rules(db, body["rules"]) if "rules" in body else json.loads(old["rules"])
+        db.execute("UPDATE families SET name = ?, name_key = ?, description = ?, rules = ?, version = ?, updated_at = ? WHERE id = ?",
+                   (name, name.lower(), desc, json.dumps(rules), old["version"] + 1, time.time(), fid))
+        row = family_row(db.execute("SELECT * FROM families WHERE id = ?", (fid,)).fetchone())
+        record(db, "update", "family", fid, family_row(old), row)
+        return row
+
+
+def set_family_status(fid, status):
+    with _lock, connect() as db:
+        old = db.execute("SELECT * FROM families WHERE id = ?", (fid,)).fetchone()
+        if not old:
+            raise NotFound("No such family.")
+        db.execute("UPDATE families SET status = ?, version = ?, updated_at = ? WHERE id = ?", (status, old["version"] + 1, time.time(), fid))
+        row = family_row(db.execute("SELECT * FROM families WHERE id = ?", (fid,)).fetchone())
+        record(db, "archive" if status == "archived" else "restore", "family", fid, family_row(old), row)
+        return row
 
 
 def save_product(body):
@@ -776,6 +989,8 @@ MODEL_FITS = ("fixed", "uniform", "stretch")
 CONNECTIONS = ("bolt", "clamp", "bracket", "cutout", "clip", "freestanding")
 MOUNTINGS = ("floor", "on-frame", "top-edge", "under-top", "in-top", "on-screen")
 MODEL_HISTORY = 10
+RESIZES = ("parametric", "scale", "variants")
+FINISH_GROUPS = ("wood", "solid", "metal", "glass", "fabric")
 
 
 def existing_part(db, pid):
@@ -861,6 +1076,26 @@ def check_component(db, pid, body, old_info):
         if unknown:
             raise ValueError(f"Compatible components must be other components ({unknown[0]} is not).")
         out["fitsWith"] = sorted(set(fits))
+    # Parametric workstations (Phase 6): how it meets another size, and which of its model's materials take a finish.
+    if body.get("resize") not in (None, ""):
+        if body["resize"] not in RESIZES:
+            raise ValueError("A component resizes parametrically, by scaling or by variants.")
+        out["resize"] = body["resize"]
+    rng = body.get("scaleRange")
+    if rng not in (None, []):
+        if not isinstance(rng, list) or len(rng) != 2:
+            raise ValueError("The scaling range is a least and a most ratio.")
+        lo, hi = number(rng[0], 0.1, 1, "The least scale"), number(rng[1], 1, 10, "The most scale")
+        out["scaleRange"] = [lo, hi]
+    slots = body.get("finishSlots")
+    if slots not in (None, []):
+        if not isinstance(slots, list) or len(slots) > 12:
+            raise ValueError("A component has at most 12 finishable materials.")
+        out["finishSlots"] = []
+        for f in slots:
+            if not isinstance(f, dict) or f.get("group") not in FINISH_GROUPS:
+                raise ValueError("A finishable material is a material name of its model and a finish group.")
+            out["finishSlots"].append({"material": text(f.get("material"), "A material name", 80), "group": f["group"]})
     # The model: kept, replaced (next version, the old one into the history) or removed (history kept).
     model = check_model(db, body.get("model"), "The 3D model")
     old_model, version = old_info.get("model"), old_info.get("modelVersion") or 0
@@ -1303,6 +1538,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/categories/([^/]+)$", path)
         if m:
             return self.write(lambda: self.send(200, update_category(m.group(1), self.body())))
+        m = re.match(r"^/families/([A-Za-z0-9-]{1,40})$", path)
+        if m:
+            return self.write(lambda: self.send(200, update_family(m.group(1), self.body())))
         m = re.match(r"^/projects/([^/]+)/meta$", path)
         if m:
             return self.write(lambda: self.send(200, save_meta(project_id(m.group(1)), self.body())), PROJECT_WRITES_PER_IP_HOUR)
@@ -1327,6 +1565,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.write(lambda: self.send(200, add_component(self.body())))
         if path == "/products":
             return self.write(lambda: self.send(200, save_product(self.body())))
+        if path == "/families":
+            return self.write(lambda: self.send(200, add_family(self.body())))
+        m = re.match(r"^/families/([A-Za-z0-9-]{1,40})/(archive|restore)$", path)
+        if m:
+            return self.write(lambda: self.send(200, set_family_status(m.group(1), "archived" if m.group(2) == "archive" else "active")))
         if path == "/items":
             return self.write(lambda: self.send(200, add_item(self.body())))
         m = re.match(r"^/items/([^/]+)/(archive|restore)$", path)

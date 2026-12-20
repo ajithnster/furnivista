@@ -5,15 +5,16 @@
  * their own. Without an endpoint (or while it cannot be reached) the built-in catalogue is used as is.
  */
 import { env } from '$env/dynamic/public';
-import { writable } from 'svelte/store';
+import { derived, writable } from 'svelte/store';
 import { applyCatalog, type Catalog, type StretchedPart } from './workstationBom';
 import type { WorkstationBuild } from '$lib/models/types';
+import type { FamilyRules, ProductFamily } from './workstationParams';
 
 export const catalogEndpoint = (): string => (env.PUBLIC_CATALOG_ENDPOINT ?? '').replace(/\/+$/, '');
 
 /** A finished product as the database holds it. */
 export interface StoredProduct { id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string> }
-export type CatalogResponse = Catalog & { products: StoredProduct[] };
+export type CatalogResponse = Catalog & { products: StoredProduct[]; families?: ProductFamily[] };
 
 /** The catalogue as last loaded, parts with their Parts Library description (see componentLibrary). */
 export const catalogData = writable<CatalogResponse | null>(null);
@@ -80,3 +81,24 @@ export async function addComponent(c: NewComponent): Promise<string> {
 export const saveProductRemote = (p: { id?: string; name: string; build: WorkstationBuild; partColors: Record<string, string> }): Promise<StoredProduct> =>
   request('/products', { method: 'POST', body: JSON.stringify(p) });
 export const deleteProductRemote = (id: string): Promise<unknown> => request(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+// ---- Product families (Phase 6) ----
+
+/** The product families in the database (archived ones too; none without a database). */
+export const productFamilies = derived(catalogData, c => c?.families ?? []);
+function takeFamily(f: ProductFamily) {
+  catalogData.update(c => c && { ...c, families: (c.families ?? []).some(q => q.id === f.id) ? c.families!.map(q => q.id === f.id ? f : q) : [...(c.families ?? []), f] });
+}
+/** Add a family, or change one (version: the one edited; changed elsewhere since is refused). */
+export async function saveFamily(f: { id?: string; name: string; description?: string; rules: FamilyRules; version?: number }): Promise<ProductFamily> {
+  const saved: ProductFamily = f.id
+    ? await request(`/families/${encodeURIComponent(f.id)}`, { method: 'PUT', body: JSON.stringify({ name: f.name, description: f.description ?? '', rules: f.rules, version: f.version }) })
+    : await request('/families', { method: 'POST', body: JSON.stringify({ name: f.name, description: f.description, rules: f.rules }) });
+  takeFamily(saved);
+  return saved;
+}
+export async function setFamilyStatus(id: string, status: 'active' | 'archived'): Promise<ProductFamily> {
+  const saved: ProductFamily = await request(`/families/${encodeURIComponent(id)}/${status === 'archived' ? 'archive' : 'restore'}`, { method: 'POST' });
+  takeFamily(saved);
+  return saved;
+}

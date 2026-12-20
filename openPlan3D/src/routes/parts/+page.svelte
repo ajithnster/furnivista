@@ -14,6 +14,7 @@
   import ComponentPanel from '$lib/components/catalog/ComponentPanel.svelte';
   import CategoryManager from '$lib/components/catalog/CategoryManager.svelte';
   import NewComponentDialog from '$lib/components/catalog/NewComponentDialog.svelte';
+  import FamilyManager from '$lib/components/catalog/FamilyManager.svelte';
   import { componentCategories, componentCategoryApi, componentPieces, componentProducts, components, componentsAvailable, loadComponents } from '$lib/catalog/componentLibrary';
   import { categoryTree, filterComponents, piecesOf, sizeMm, sizeText, type Component, type ComponentStatus } from '$lib/catalog/componentQuery';
   import { catalogVersion } from '$lib/workstation/workstationCatalog';
@@ -22,7 +23,7 @@
 
   let query = $state(''), status = $state<ComponentStatus | 'all'>('active'), category = $state(''), subcategory = $state(''), withModel = $state(false);
   let view = $state<'list' | 'grid'>('list');
-  let selectedId = $state<string | null>(null), categoriesOpen = $state(false), newOpen = $state(false);
+  let selectedId = $state<string | null>(null), categoriesOpen = $state(false), newOpen = $state(false), familiesOpen = $state(false);
   let loadState = $state<'loading' | 'ready' | 'error'>('loading'), loadError = $state(''), message = $state('');
 
   function load(force = false) {
@@ -73,6 +74,7 @@
       <a class="sh-btn sh-btn-sm" href="{base}/designer" title={$t('parts.openDesignerHint')}><Icon name="workstation" size={15} />{$t('parts.openDesigner')}</a>
       <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick={() => newOpen = true} disabled={!componentsAvailable() || loadState !== 'ready'}><Icon name="plus" size={15} />{$t('parts.new')}</button>
       <button type="button" class="sh-btn sh-btn-sm" onclick={() => categoriesOpen = true} disabled={!componentsAvailable() || loadState !== 'ready'}><Icon name="list" size={15} />{$t('parts.categories')}</button>
+      <button type="button" class="sh-btn sh-btn-sm" onclick={() => familiesOpen = true} disabled={!componentsAvailable() || loadState !== 'ready'}><Icon name="workstation" size={15} />{$t('family.title')}</button>
     </div>
   </div>
 
@@ -169,6 +171,7 @@
   {/if}
 
   {#if newOpen}<NewComponentDialog onclose={() => newOpen = false} oncreated={(id, text) => { newOpen = false; status = 'active'; message = text; selectedId = id; }} />{/if}
+  {#if familiesOpen}<FamilyManager onclose={() => familiesOpen = false} />{/if}
   {#if categoriesOpen}<CategoryManager components categories={componentCategories} api={componentCategoryApi} usedBy={usedByCategory} onclose={() => categoriesOpen = false} />{/if}
 </AppShell>
 

@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import type { WorkstationConfig } from './workstationBom';
 import { finishGroup, type WorkstationColors, type WorkstationPart } from './workstationItem';
-import { TOP_H, TOP_T, freePartsOf, partLevel } from './workstationGeometry';
+import { TOP_T, freePartsOf, partLevel, surfaceHeight } from './workstationGeometry';
 import { screenColor } from './workstationPlan';
 
 /** A pedestal's castors (cm): the body starts this high; the wheels touch the floor. */
@@ -92,13 +92,15 @@ function realSizeUv(geometry: THREE.BoxGeometry, w: number, h: number, d: number
   uv.needsUpdate = true;
 }
 
-export function createWorkstationModel(c: WorkstationConfig, colors: WorkstationColors): THREE.Group {
+export function createWorkstationModel(c: WorkstationConfig, colors: WorkstationColors, chosen: Partial<WorkstationColors> = {}): THREE.Group {
   const group = new THREE.Group();
   group.name = 'workstation_b1';
+  // The finishes chosen (chosenFinishes), for a component's own model to take where its materials may (componentModels3d).
+  group.userData.finishes = chosen;
   const top = finishMaterial('top', colors.top, 0.55), panel = finishMaterial('panel', colors.panel, 0.7), metal = finishMaterial('frame', colors.frame, 0.35);
   const pedestalBody = finishMaterial('pedestal', colors.pedestal, 0.6), dark = material('#3f4650', 0.6, 0.2);
   const glass = material(screenColor('glass', c, colors), 0.05, 0.1, 0.4), fabric = material(screenColor('fabric', c, colors), 0.95);
-  const parts = freePartsOf(c);
+  const parts = freePartsOf(c), surface = surfaceHeight(parts);
 
   for (const p of parts) {
     const node = new THREE.Group();
@@ -113,7 +115,8 @@ export function createWorkstationModel(c: WorkstationConfig, colors: Workstation
       mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true;
       node.add(mesh); return mesh;
     };
-    const { z, h } = partLevel(p, parts), legH = TOP_H - TOP_T;
+    // A leg reaches the underside of the top: its own height (a parametric build's legs follow its height).
+    const { z, h } = partLevel(p, parts, surface), legH = p.kind === 'b1Leg' || p.kind === 'midLeg' ? p.h : surface - TOP_T;
     // For componentModels3d: the part, and the height its foot is at (its component's model stands there).
     node.userData.workstationPart = p; node.userData.level = z;
     switch (p.kind) {

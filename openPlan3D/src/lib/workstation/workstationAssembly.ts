@@ -13,10 +13,10 @@
  * faces +y in its own frame at rot 0.
  */
 import {
-  KIND_GROUP, PARTS, PIECES, componentIdentity, partInfo,
+  KIND_GROUP, PARTS, PIECES, STRETCH, STRETCH_LIMITS, componentIdentity, partInfo,
   type Connection, type FreePart, type Mounting, type PartKind, type Piece,
 } from './workstationBom';
-import { TOP_H, TOP_T, partBox, toPlan, type Rect } from './workstationGeometry';
+import { TOP_H, TOP_T, partBox, surfaceHeight, toPlan, type Rect } from './workstationGeometry';
 
 export type AssemblyGroup = 'surface' | 'frame' | 'screen' | 'storage' | 'cable' | 'accessory';
 export const GROUP_ORDER: AssemblyGroup[] = ['surface', 'frame', 'screen', 'storage', 'cable', 'accessory'];
@@ -121,6 +121,42 @@ export function alignToParent(p: FreePart, parts: FreePart[]): FreePart | null {
   return { ...p, x: r1(pos.x), y: r1(pos.y), rot };
 }
 
+/** Phase 6, the parts attached to a top following it when its size changes (the designer's Parts mode): screens,
+ *  modesty panels and trays along it take its change of length, legs and end panels across it its change of depth
+ *  (each within its kind's stretching limits, and only along the axes its kind stretches), and each is put back at
+ *  its attachment point on the top. Parts that attach to something else, or stand on their own, are left as they are. */
+export function followTops(prev: FreePart[], next: FreePart[]): FreePart[] {
+  const before = new Map(prev.map(p => [p.id, p]));
+  const resized = next.filter(t => {
+    const p = before.get(t.id);
+    return t.kind === 'top' && p && (Math.abs(p.w - t.w) > 0.001 || Math.abs(p.d - t.d) > 0.001);
+  });
+  if (!resized.length) return next;
+  let out = next;
+  for (const top of resized) {
+    const old = before.get(top.id)!, dw = top.w - old.w, dd = top.d - old.d;
+    const children = prev.filter(q => q.kind !== 'top' && parentOf(q, prev)?.id === top.id);
+    for (const child of children) {
+      const cur = out.find(q => q.id === child.id);
+      if (!cur || cur.w !== child.w || cur.d !== child.d) continue;              // changed by this edit itself
+      const parallel = (child.rot - top.rot) % 180 === 0;
+      let sized: FreePart = { ...cur };
+      const grow = (dim: 'w' | 'd', by: number) => {
+        if (!by || !STRETCH[child.kind].includes(dim)) return;
+        const [lo, hi] = STRETCH_LIMITS[dim];
+        sized = { ...sized, [dim]: r1(Math.min(hi, Math.max(lo, sized[dim] + by))) };
+      };
+      if (['glass', 'fabric', 'modesty', 'wireTray'].includes(child.kind)) grow(parallel ? 'w' : 'd', parallel ? dw : dd);
+      if (['endPanel', 'b1Leg', 'midLeg'].includes(child.kind)) grow(parallel ? 'd' : 'w', parallel ? dd : dw);
+      const list = out.map(q => q.id === sized.id ? sized : q);
+      const at = attachPoint(sized, top, list);
+      if (at) { const pos = toPlan(top, at.x, at.y); sized = { ...sized, x: r1(pos.x), y: r1(pos.y) }; }
+      out = out.map(q => q.id === sized.id ? sized : q);
+    }
+  }
+  return out;
+}
+
 // ---- The assembly as a tree ----
 
 export interface AssemblyEntry { part: FreePart; parent: FreePart | null }
@@ -144,8 +180,9 @@ const LEVEL: Record<IssueCode, Issue['level']> = {
   'outside-zone': 'warn', 'unsupported-end': 'warn', missing: 'warn', unattached: 'info', archived: 'info',
 };
 const mm = (cm: number) => Math.round(cm * 10);
-/** Room under a top for a pedestal (cm). */
+/** Room under a standard top for a pedestal (cm); a layout's own is underTop(parts). */
 export const UNDER_TOP = TOP_H - TOP_T - 1;
+export const underTop = (parts: FreePart[]) => surfaceHeight(parts) - TOP_T - 1;
 
 /** What is wrong with an assembly, or worth knowing, part by part. Only clear cases are errors; a part placed
  *  on its own, or a component without compatibility information, is placed by hand and not validated.
@@ -180,7 +217,8 @@ export function checkAssembly(parts: FreePart[], catalogue = true): Issue[] {
         break;
       }
       case 'pedestal': {
-        if (p.h > UNDER_TOP) add(p, 'too-tall', { height: mm(p.h), room: mm(UNDER_TOP) });
+        const room = underTop(parts);
+        if (p.h > room) add(p, 'too-tall', { height: mm(p.h), room: mm(room) });
         if (parent && overlapArea(partBox(p), grow(partBox(parent), 2)) < partBox(p).w * partBox(p).h - 1) add(p, 'outside-zone');
         break;
       }
