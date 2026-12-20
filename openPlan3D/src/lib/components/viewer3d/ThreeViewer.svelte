@@ -14,6 +14,7 @@
   import OpenAIModelPicker from '$lib/components/ai/OpenAIModelPicker.svelte';
   import { activeFloor, currentProject, selectedElementId } from '$lib/stores/project';
   import { walkthroughPanelRequest } from '$lib/stores/editorUi';
+  import { budgetFittingLights } from '$lib/utils/lightBudget';
   import { triggerTip } from '$lib/stores/onboarding.svelte';
   import type { Floor, Wall, Door, Window as Win, Stair, Point } from '$lib/models/types';
   import { getWallStartHeight, getWallEndHeight } from '$lib/models/types';
@@ -74,6 +75,8 @@
 
   // Dirty flag — only render when scene changes or camera moves
   let sceneDirty = true;
+  /** Re-check the light fittings' budget (budgetFittingLights) before the next draw: models load after a rebuild. */
+  let lightBudgetDirty = true;
   let renderExportMessage = $state('');
   const renderExportLabels: Record<string, TranslationKey> = {
     "Exported neutral geometry for the local Blender worker. Textures and photo cameras are omitted.": "viewerExport.success",
@@ -91,6 +94,7 @@
   /** The scene or its lighting changed: redraw, shadows included. */
   function markSceneDirty() {
     sceneDirty = true;
+    lightBudgetDirty = true;
     if (renderer) renderer.shadowMap.needsUpdate = true;
     requestRender();
   }
@@ -2507,6 +2511,7 @@
       walkthroughMotion.advance(timestamp, camera, { moveSpeed, sprintSpeed, eyeHeight, floorElevation: activeFloorElevation });
       if (sceneDirty || moving) {
         sceneDirty = false;
+        if (lightBudgetDirty) { budgetFittingLights(scene); lightBudgetDirty = false; }
         renderer.render(scene, camera);
         renderer.domElement.dataset.rendered = 'true';
       }
@@ -2526,6 +2531,7 @@
       lastOrbitFrame = animId === undefined ? undefined : timestamp;
       if (sceneDirty) {
         sceneDirty = false;
+        if (lightBudgetDirty) { budgetFittingLights(scene); lightBudgetDirty = false; }
         renderer.render(scene, camera);
         renderer.domElement.dataset.rendered = 'true';
       }
