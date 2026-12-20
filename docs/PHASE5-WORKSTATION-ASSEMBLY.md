@@ -223,7 +223,7 @@ work across a replacement.
   - how the part is drawn: "3D model, version 1", or "Drawn generic: …" with the reason;
   - what it is attached to, its issues, and actions (Replace, Align, Parts Library ↗).
 - **Assembly tree:** a collapsible section under the palette. Parts are grouped (work surfaces, frame, screens and panels, storage, cable management, accessories). Each row shows the size, what the part is attached to, a dot that is green when the part is drawn with its model, and a flag ("Problem" or "Check"). The section opens by itself when there are problems.
-- **3D selection:** the selected part has a blue outline. A click in the 3D view selects the part under the pointer; dragging still orbits the view.
+- **3D selection:** the selected part is tinted soft blue. Each of its meshes gets a temporary copy of its material with the colour moved towards blue and a faint blue glow; texture, roughness, metalness and transparency are kept. The component's shared material is never changed, so other copies of the same component stay as they are. Deselecting puts the original materials back and frees the copies; in the browser check, the image after deselecting was pixel-identical to the one before selecting. This works for component models and generic parts. A click in the 3D view selects the part under the pointer; dragging still orbits the view. (This replaced a bounding-box outline.)
 - **Layout flags:** parts with problems get a dashed red or amber outline and a "!" badge on the plan.
 - **Parts Library:**
   - "New component": a bought-in or uncosted part laid out as one of the designer's kinds, at a given size.
@@ -237,7 +237,8 @@ Screenshots: `docs/phase5-screenshots/`
 |---|---|
 | `p5-04-standard-build-3d.png` | A 4-seat standard build with component models: tops with edge band and grommet, leg frames, glass screens with clamps, pedestals with drawers, handles and castors. |
 | `p5-05-eight-seat-3d.png` | An 8-seat build with the same 4 models reused. |
-| `p5-06-tree-selection-3d.png` | The assembly tree, the selected top outlined in 3D, and the inspector. |
+| `p5-06-tree-selection-3d.png` | The assembly tree, the selected top tinted in 3D, and the inspector. |
+| `tint-1-pedestal.png` | One pedestal selected: only that copy is tinted. |
 | `p5-12-replace-preview.png` | Alternatives with a compatible oak top and its 3D preview. |
 | `p5-13-replaced-3d.png` | The oak top in place, with the price updated. |
 | `p5-14-incompatible.png` | A 1400 top refused: "Overlaps another top". |

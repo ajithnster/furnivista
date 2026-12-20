@@ -47,20 +47,35 @@ export function createWorkstationPreview(host: HTMLElement, opts: { onstatus?: (
   let framedFor = '';
   let frame = 0, disposed = false;
 
-  // The chosen part, outlined (its visible drawing: the component's model where it has one).
-  let selectedId: string | null = null, outline: THREE.Box3Helper | null = null;
+  // The chosen part, tinted blue (its visible drawing: the component's model where it has one). Each of its
+  // meshes gets a tinted copy of its material for as long as it is chosen, so a component model's material,
+  // shared with its other copies, is never changed.
+  let selectedId: string | null = null;
+  const tinted = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  const TINT = new THREE.Color('#3b7bf0');
+  function tint(m: THREE.Material): THREE.Material {
+    const c = m.clone() as THREE.Material & { color?: THREE.Color; emissive?: THREE.Color; emissiveIntensity?: number };
+    c.color?.lerp(TINT, 0.45);
+    if (c.emissive) { c.emissive.copy(TINT); c.emissiveIntensity = 0.22; }
+    return c;
+  }
+  function clearTint() {
+    for (const [mesh, original] of tinted) {
+      for (const m of [mesh.material].flat()) m.dispose();
+      mesh.material = original;
+    }
+    tinted.clear();
+  }
   function placeOutline() {
-    if (outline) { scene.remove(outline); outline.geometry.dispose(); (outline.material as THREE.Material).dispose(); outline = null; }
+    clearTint();
     const node = selectedId && model ? model.getObjectByName(`part_${selectedId}`) : null;
     if (!node) return;
-    node.updateWorldMatrix(true, true);
-    const box = new THREE.Box3();
-    node.traverseVisible(o => { if ((o as THREE.Mesh).isMesh) box.expandByObject(o); });
-    if (box.isEmpty()) return;
-    box.expandByScalar(0.6);
-    outline = new THREE.Box3Helper(box, new THREE.Color('#2f6fde'));
-    outline.name = 'selection';
-    scene.add(outline);
+    node.traverseVisible(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || tinted.has(mesh)) return;
+      tinted.set(mesh, mesh.material);
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(tint) : tint(mesh.material);
+    });
   }
   // A click (not a drag of the view) on a part picks it.
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
@@ -96,6 +111,7 @@ export function createWorkstationPreview(host: HTMLElement, opts: { onstatus?: (
   }
 
   function update(build: WorkstationConfig, colors: WorkstationColors) {
+    clearTint();
     if (model) { scene.remove(model); disposeModel(model); }
     const built = model = createWorkstationModel(build, colors);
     scene.add(model);
@@ -133,12 +149,12 @@ export function createWorkstationPreview(host: HTMLElement, opts: { onstatus?: (
     update,
     /** Back to the starting view. */
     reset: () => frameModel(),
-    /** Outline a part (null: none). */
+    /** Show a part as chosen (null: none). */
     select(id: string | null) { selectedId = id; placeOutline(); },
     dispose() {
       disposed = true; cancelAnimationFrame(frame); observer.disconnect(); controls.dispose();
+      selectedId = null; clearTint();
       if (model) disposeModel(model);
-      selectedId = null; placeOutline();
       floor.geometry.dispose(); (floor.material as THREE.Material).dispose();
       renderer.dispose(); renderer.domElement.remove();
     },
