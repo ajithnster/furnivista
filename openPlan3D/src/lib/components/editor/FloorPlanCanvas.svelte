@@ -9,6 +9,7 @@
   import { get } from 'svelte/store';
   import { canvasGrid, canvasFit } from '$lib/stores/editorUi';
   import EdIcon from './EdIcon.svelte';
+  import { NEW_WALL_THICKNESS, NEW_WALL_HEIGHT } from '$lib/stores/project';
   import { isWorkplace } from '$lib/utils/siteMode';
   import { removeRoom, reorderFurniture } from '$lib/stores/project';
   import { placeCustomModelAt, customPlacingId, CUSTOM_PLACING } from '$lib/services/customModelPlacement';
@@ -4811,8 +4812,17 @@
     {/if}
   {/if}
   {#if currentTool === 'wall' && wallStart}
-    <div class="absolute top-2 left-1/2 -translate-x-1/2 bg-blue-600 text-white px-3 py-1 rounded-full text-xs shadow">
+    <div class="absolute top-2 left-1/2 -translate-x-1/2 bg-blue-600 text-white px-3 py-1 rounded-full text-xs shadow" class:wall-hint-sized={compactChrome}>
       {$t('canvasHints.wall')}
+      {#if compactChrome}<span class="wall-hint-size">{$t('editor.newWall', { thickness: formatLength(NEW_WALL_THICKNESS, $projectSettings.units), height: formatLength(NEW_WALL_HEIGHT, $projectSettings.units) })}</span>{/if}
+    </div>
+  {/if}
+  {#if compactChrome && currentTool === 'wall' && !wallStart}
+    <!-- Office editor: new walls' size, so a designer does not miss that they start at the default thickness. -->
+    <div class="wall-default" role="status">
+      <span class="wall-default-swatch" aria-hidden="true"></span>
+      {$t('editor.newWall', { thickness: formatLength(NEW_WALL_THICKNESS, $projectSettings.units), height: formatLength(NEW_WALL_HEIGHT, $projectSettings.units) })}
+      <span class="wall-default-note">{$t('editor.newWallNote')}</span>
     </div>
   {/if}
   {#if currentPlacingId && currentTool === 'furniture'}
@@ -4914,4 +4924,11 @@
   .status-compact { white-space: nowrap; max-width: calc(100% - 1rem); overflow: hidden; justify-content: flex-end;
     background: rgb(255 255 255 / .88); border: 1px solid #e6e2d8; border-radius: 8px; }
   .status-compact > :global(*) { flex-shrink: 0; }
+  .wall-default { position: absolute; top: 30px; left: 34px; z-index: 20; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 3rem);
+    padding: 6px 12px 6px 10px; border-radius: 9px; background: #1f2421; color: #f2efe8; font-size: 12.5px; font-weight: 600;
+    box-shadow: 0 6px 16px -6px rgb(20 24 22 / .45); pointer-events: none; }
+  .wall-default-swatch { flex: none; width: 22px; height: 7px; border-radius: 2px; background: #9db46a; }
+  .wall-default-note { font-weight: 450; color: #a9b0a5; }
+  .wall-hint-sized { border-radius: 10px; text-align: center; max-width: calc(100% - 2rem); }
+  .wall-hint-size { display: block; font-weight: 700; }
 </style>

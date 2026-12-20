@@ -511,7 +511,7 @@
         <input use:focusInlineEditor={{ select: true }} type="text" aria-label={$t('projectToolbar.name')} bind:value={projectName}
           onblur={onNameBlur} onkeydown={onNameKeydown} class="ed-name-input" />
       {:else}
-        <button class="ed-name" onclick={() => editingName = true} title={$t('projectToolbar.rename')}>{projectName}</button>
+        <button class="ed-name" onclick={() => editingName = true} title={`${projectName} · ${$t('projectToolbar.rename')}`} aria-label={`${$t('projectToolbar.rename')}: ${projectName}`}>{projectName}</button>
       {/if}
     </nav>
     <div class="ed-floor">{@render floorControls()}</div>
@@ -523,8 +523,8 @@
       <button class="ed-icon-btn" onclick={redo} title={$t('projectToolbar.redoHint')} aria-label={$t('projectToolbar.redo')}><EdIcon name="redo" /></button>
     </div>
     <span class="ed-sep" aria-hidden="true"></span>
-    <button class="ed-save" data-state={$saveError ? 'failed' : $saveState} onclick={save}
-      title={$saveError ? $t('editor.saveRetry') : `${$t('editor.lastSaved', { when: lastSavedText })} · ${$t('editor.saveNow')}`}>
+    <button class="ed-save" aria-live="polite" data-state={$saveError ? 'failed' : $saveState} onclick={save}
+      title={$saveError ? $t('editor.saveRetry') : `${lastSavedText} · ${$t('editor.saveNow')}`}>
       {#if $saveError}<EdIcon name="alert" size={15} /><span>{$t('editor.saveFailed')}</span>
       {:else if $saveState === 'saving'}<span class="ed-spinner" aria-hidden="true"></span><span>{$t('saveControls.saving')}</span>
       {:else if $saveState === 'saved'}<EdIcon name="check" size={15} /><span>{$t('editor.saved')}</span>
@@ -536,11 +536,11 @@
         <button class="ed-icon-btn" onclick={() => canvasZoom.update(z => Math.max($canvasMinimumZoom, z / 1.25))} title={$t('canvasZoom.outHint')} aria-label={$t('canvasZoom.out')}><EdIcon name="minus" /></button>
         <button class="ed-zoom-value" onclick={() => canvasZoom.set(1)} title={$t('canvasZoom.resetHint')} aria-label={$t('canvasZoom.reset')}>{$canvasZoom < 0.01 ? ($canvasZoom * 100).toPrecision(2) : Math.round($canvasZoom * 100)}%</button>
         <button class="ed-icon-btn" onclick={() => canvasZoom.update(z => Math.min(10, z * 1.25))} title={$t('canvasZoom.inHint')} aria-label={$t('canvasZoom.in')}><EdIcon name="plus" /></button>
-        <button class="ed-icon-btn" onclick={() => requestFit('plan')} title={`${$t('canvasZoom.fitHint')} (F)`} aria-label={$t('canvasZoom.fit')}><EdIcon name="fit" /></button>
+        <button class="ed-icon-btn" onclick={() => requestFit('plan')} title={$t('canvasZoom.fitHint')} aria-label={$t('canvasZoom.fit')}><EdIcon name="fit" /></button>
       </div>
       <span class="ed-sep" aria-hidden="true"></span>
       <div class="ed-group">
-        <button class="ed-icon-btn" aria-pressed={$canvasGrid} onclick={() => canvasGrid.update(v => !v)} title={`${$t('canvasDisplay.gridHint')} (G)`} aria-label={$t('canvasDisplay.grid')}><EdIcon name="grid" /></button>
+        <button class="ed-icon-btn" aria-pressed={$canvasGrid} onclick={() => canvasGrid.update(v => !v)} title={$t('canvasDisplay.gridHint')} aria-label={$t('canvasDisplay.grid')}><EdIcon name="grid" /></button>
         <button class="ed-icon-btn" aria-pressed={$snapEnabled} onclick={() => snapEnabled.update(v => !v)}
           title={`${$t('toolbarView.snap')} (${$snapEnabled ? $t('toolbarView.on') : $t('toolbarView.off')})`} aria-label={$t('toolbarView.snap')}><EdIcon name="magnet" /></button>
       </div>
@@ -555,7 +555,7 @@
 
     <div class="ed-menu-wrap" bind:this={aiRef}>
       <button class="ed-btn" aria-expanded={aiOpen} aria-haspopup="menu" onclick={() => { aiOpen = !aiOpen; shareOpen = exportOpen = moreOpen = false; }} title={$t('editor.aiHelp')} aria-label={$t('editor.ai')}>
-        <EdIcon name="sparkles" /><span class="ed-label">{$t('editor.ai')}</span><EdIcon name="chevronDown" size={14} />
+        <EdIcon name="sparkles" /><span class="ed-label"><span class="ed-long">{$t('editor.ai')}</span><span class="ed-short">{$t('editor.aiShort')}</span></span><EdIcon name="chevronDown" size={14} />
       </button>
       {#if aiOpen}
         <div data-popup="menu" class="ed-menu" role="menu">
@@ -617,7 +617,7 @@
       <button class="ed-quote" onclick={() => { const counts = quoteItems($currentProject, $shopProducts); if (Object.keys(counts).length) openQuote(counts); else quoteHint = true; }}
         onmouseenter={() => { loadShopProducts(); quoteHint = false; }} onfocus={loadShopProducts}
         title={quoteHint ? $t('quote.empty') : $t('quote.tooltip')} aria-label={$t('quote.button')}>
-        <EdIcon name="quote" size={16} /><span class="ed-label-quote">{quoteHint ? $t('quote.empty') : $t('quote.button')}</span>
+        <EdIcon name="quote" size={16} /><span class="ed-label-quote"><span class="ed-long">{quoteHint ? $t('quote.empty') : $t('quote.button')}</span><span class="ed-short">{$t('editor.quoteShort')}</span></span>
       </button>
     {/if}
 
@@ -1113,8 +1113,10 @@
     flex: none; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 8px; background: #1f2421; color: var(--ink);
     border-bottom: 1px solid #141816; position: relative; z-index: 30; }
   .ed-left { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .ed-short { display: none; }
   .ed-center { flex: none; display: flex; align-items: center; gap: 6px; }
-  .ed-right { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+  /* The actions keep their natural width at every size; the left side (project name) gives way first. */
+  .ed-right { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
   .ed-logo { width: 34px; height: 34px; border-radius: 9px; background: var(--olive); color: #fff; display: grid; place-items: center; flex: none; }
   .ed-logo:hover { background: #71893f; }
   .ed-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -1180,15 +1182,22 @@
   .ed-item kbd { font: 11px ui-monospace, monospace; color: #8b877c; border: 1px solid #e3dfd6; border-radius: 4px; padding: 1px 5px; align-self: center; }
   .ed-bar :focus-visible { outline: 2px solid var(--olive-2); outline-offset: 2px; }
   .ed-menu :focus-visible { outline: 2px solid var(--olive); outline-offset: -2px; }
-  /* Laptops: labels give way to icons (tooltips and screen-reader names stay). */
-  @media (max-width: 1500px) {
-    .ed-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    .ed-btn { padding: 0 8px; gap: 2px; }
+  /* Short labels ("AI", "Quote") below 1700 px, the "Projects ›" crumb from 1800 px, compact buttons below 1600 px. Below 1180 px only icons
+     remain; tooltips and accessible names stay at every width. */
+  @media (max-width: 1799px) { .ed-crumb, .ed-crumb-sep { display: none; } }
+  @media (max-width: 1699px) { .ed-long { display: none; } .ed-short { display: inline; } }
+  @media (max-width: 1599px) {
+    .ed-bar { gap: 8px; }
+    .ed-btn { padding: 0 7px; gap: 4px; }
+    .ed-btn :global(svg:last-child:not(:first-child)) { display: none; }
     .ed-name { max-width: 11rem; }
     .ed-floor :global(.tb-floor select) { width: 7rem; }
+    .ed-quote { padding: 0 11px; }
+  }
+  @media (max-width: 1179px) {
+    .ed-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   }
   @media (max-width: 1400px) {
-    .ed-crumb, .ed-crumb-sep { display: none; }
     .ed-save { min-width: 0; }
   }
   @media (max-width: 1180px) {

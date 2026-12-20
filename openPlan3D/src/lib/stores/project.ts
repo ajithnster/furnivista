@@ -343,12 +343,16 @@ function mutate(fn: (floor: Floor) => void, description?: string, coalesceKey?: 
 
 const samePoint = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
 
+/** Size of a newly drawn wall (cm); change one wall's in its properties. */
+export const NEW_WALL_THICKNESS = 15;
+export const NEW_WALL_HEIGHT = 280;
+
 export function addWall(start: Point, end: Point): string {
   const id = uid();
   mutate((f) => {
     // Copy the coordinates: the canvas passes magnet-snap results (with snappedTo* flags) and
     // reuses one point for the next wall's start; the model keeps plain, independent points.
-    f.walls.push({ id, start: { x: start.x, y: start.y }, end: { x: end.x, y: end.y }, thickness: 15, height: 280, startHeight: 280, endHeight: 280, color: '#444444' });
+    f.walls.push({ id, start: { x: start.x, y: start.y }, end: { x: end.x, y: end.y }, thickness: NEW_WALL_THICKNESS, height: NEW_WALL_HEIGHT, startHeight: NEW_WALL_HEIGHT, endHeight: NEW_WALL_HEIGHT, color: '#444444' });
   }, 'Added wall');
   if (typeof window !== 'undefined') {
     import('$lib/stores/onboarding.svelte').then(m => m.triggerTip('first-wall', end.x > 400 ? 300 : end.x + 20, 120)).catch(() => {});

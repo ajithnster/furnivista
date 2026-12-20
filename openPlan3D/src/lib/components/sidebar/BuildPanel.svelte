@@ -40,7 +40,8 @@
   import { orderedFloors } from '$lib/utils/floors';
   import { selectableContentIds, type AddedContent } from '$lib/utils/roomplanMerge';
   import { interchangeProjectName } from '$lib/utils/interchange';
-  import { panMode, layersListOpen } from '$lib/stores/project';
+  import { panMode, layersListOpen, NEW_WALL_THICKNESS, NEW_WALL_HEIGHT } from '$lib/stores/project';
+  import { projectSettings, formatLength } from '$lib/stores/settings';
   import { EDITOR_SECTIONS, type EditorSection } from '$lib/stores/editorUi';
   import EdIcon, { type EdIconName } from '$lib/components/editor/EdIcon.svelte';
 
@@ -732,6 +733,14 @@
   </button>
 {/snippet}
 
+{#snippet wallDefaults()}
+  <p class="ed-wall-default">
+    <span class="ed-wall-swatch" aria-hidden="true"></span>
+    <span><b>{$t('editor.newWall', { thickness: formatLength(NEW_WALL_THICKNESS, $projectSettings.units), height: formatLength(NEW_WALL_HEIGHT, $projectSettings.units) })}</b>
+    {$t('editor.newWallNote')}</span>
+  </p>
+{/snippet}
+
 {#snippet catalogueCards(items: FurnitureDef[])}
   <div class="grid grid-cols-2 gap-3">
     {#each items as item (item.id)}
@@ -807,6 +816,7 @@
     {:else if section === 'draw'}
       <div class="ed-tools">
         {@render toolRow('wall', $t('buildTools.wall'), $t('buildTools.wallHelp'), 'W', currentTool === 'wall', () => setTool('wall'))}
+        {@render wallDefaults()}
         {@render toolRow('dimension', $t('buildTools.dimension'), $t('buildTools.dimensionHelp'), 'N', currentTool === 'annotate', () => setTool('annotate'))}
         {@render toolRow('text', $t('buildTools.text'), $t('buildTools.textHelp'), 'T', currentTool === 'text', () => setTool('text'))}
         {@render toolRow('ruler', $t('buildTools.measure'), $t('buildTools.measureHelp'), 'M', currentTool === 'measure', () => setTool('measure'))}
@@ -845,6 +855,7 @@
     {:else if section === 'walls'}
       <div class="ed-tools">
         {@render toolRow('wall', $t('buildTools.wall'), $t('buildTools.wallHelp'), 'W', currentTool === 'wall', () => setTool('wall'))}
+        {@render wallDefaults()}
       </div>
       <h3 class="rw-label mt-5 mb-2">{$t('editor.columns')}</h3>
       <div class="ed-tools">
@@ -1552,4 +1563,8 @@
   .ed-empty b { font-size: 13px; color: #3d413c; font-weight: 600; }
   .ed-empty small { font-size: 12px; line-height: 1.4; }
   .rw-card-cat { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #8b877c; }
+  .ed-wall-default { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 6px 10px; padding: 7px 10px; border-radius: 8px; background: #fff;
+    border: 1px solid #e3dfd6; font-size: 11.5px; line-height: 1.4; color: #6e6a60; }
+  .ed-wall-default b { color: #252925; font-weight: 600; }
+  .ed-wall-swatch { flex: none; width: 18px; height: 6px; margin-top: 5px; border-radius: 2px; background: #3d413c; }
 </style>

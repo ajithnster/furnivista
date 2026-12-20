@@ -60,7 +60,8 @@
 
   {#if !is3D}
     <section>
-      <h3>{$t('editor.inspector.canvas')}</h3>
+      <h3 class="ov-head">{$t('editor.inspector.canvas')}<span class="ov-scope">{$t('editor.inspector.allProjects')}</span></h3>
+      <p class="ov-scope-note">{$t('editor.inspector.globalNote')}</p>
       <label class="ov-row"><span>{$t('editor.inspector.grid')}</span>
         <input type="checkbox" role="switch" checked={$canvasGrid} onchange={(e) => canvasGrid.set(e.currentTarget.checked)} /></label>
       <label class="ov-row"><span>{$t('editor.inspector.snap')}</span>
@@ -77,7 +78,7 @@
         </select></label>
     </section>
     <section>
-      <h3>{$t('editor.inspector.display')}</h3>
+      <h3 class="ov-head">{$t('editor.inspector.display')}<span class="ov-scope">{$t('editor.inspector.allProjects')}</span></h3>
       <label class="ov-row"><span>{$t('editor.inspector.dimensions')}</span>
         <input type="checkbox" role="switch" checked={$projectSettings.showDimensions} onchange={(e) => projectSettings.update(s => ({ ...s, showDimensions: e.currentTarget.checked }))} /></label>
       <label class="ov-row"><span>{$t('editor.inspector.showFurniture')}</span>
@@ -95,6 +96,9 @@
   section { display: flex; flex-direction: column; gap: 8px; }
   section + section { padding-top: 16px; border-top: 1px solid #efece5; }
   h3 { font-size: 11px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: #8b877c; }
+  .ov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ov-scope { font-size: 10.5px; font-weight: 600; letter-spacing: .02em; text-transform: none; color: #4f6131; background: #eef2e4; border-radius: 999px; padding: 2px 8px; }
+  .ov-scope-note { margin-top: -2px; font-size: 11.5px; line-height: 1.4; color: #8b877c; }
   .ov-name { font-size: 15px; font-weight: 600; line-height: 1.3; word-break: break-word; }
   .ov-meta { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; }
   .ov-meta dt { color: #8b877c; }
