@@ -7,6 +7,9 @@
   import { multiSelectionBounds } from '$lib/utils/multiSelectionBounds';
   import { onMount, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
+  import { canvasGrid, canvasFit } from '$lib/stores/editorUi';
+  import EdIcon from './EdIcon.svelte';
+  import { isWorkplace } from '$lib/utils/siteMode';
   import { removeRoom, reorderFurniture } from '$lib/stores/project';
   import { placeCustomModelAt, customPlacingId, CUSTOM_PLACING } from '$lib/services/customModelPlacement';
   import { selectionContentBounds } from '$lib/utils/selectionContentBounds';
@@ -176,8 +179,15 @@
   let draggingTextAnnotationId: string | null = $state(null);
   let textAnnotationDragOffset: Point = { x: 0, y: 0 };
 
-  // Grid toggle
-  let showGrid = $state(true);
+  // Grid toggle (shared with the Workplace top bar through canvasGrid)
+  let showGrid = $state(get(canvasGrid));
+  onDestroy(canvasGrid.subscribe(v => { showGrid = v; }));
+  $effect(() => { canvasGrid.set(showGrid); });
+  /** Workplace plan: zoom, fit, grid and snap are in the top bar, so the canvas leaves out its own. */
+  const compactChrome = isWorkplace();
+  // Fit requests from the top bar (each new number fits once).
+  let fitSeen = get(canvasFit).n;
+  onDestroy(canvasFit.subscribe(f => { if (f.n > fitSeen) { fitSeen = f.n; zoomToFit(f.target === 'selection'); } }));
 
   // Ruler toggle
   let showRulers = $state(true);
@@ -4569,7 +4579,8 @@
     ></canvas>
   {/if}
   <!-- Keep controls above classic horizontal scrollbars, which consume height on Linux. -->
-  <div style:--visible-bottom={`${zoomControlsBottom}px`} class="absolute bottom-2 right-2 max-md:bottom-[calc(var(--visible-bottom)+3rem)] max-md:left-2 max-md:overflow-x-auto max-md:min-h-12 max-md:items-center max-md:whitespace-nowrap max-md:[&>*]:shrink-0 bg-white/80 rounded px-2 py-1 text-xs text-gray-500 flex gap-3">
+  <div style:--visible-bottom={`${zoomControlsBottom}px`} class="absolute bottom-2 right-2 max-md:bottom-[calc(var(--visible-bottom)+3rem)] max-md:left-2 max-md:overflow-x-auto max-md:min-h-12 max-md:items-center max-md:whitespace-nowrap max-md:[&>*]:shrink-0 bg-white/80 rounded px-2 py-1 text-xs text-gray-500 flex gap-3"
+    class:status-compact={compactChrome}>
     {#if detectedRooms.length > 0}
       <span>{$t(detectedRooms.length === 1 ? 'canvasStatus.roomsOne' : 'canvasStatus.roomsMany', { count: detectedRooms.length })}</span>
       <span>{formatArea(detectedRooms.reduce((s, r) => s + r.area, 0), $projectSettings.units)}</span>
@@ -4592,6 +4603,7 @@
       <span class="text-blue-600 font-medium">{$t('canvasStatus.selected', { count: currentSelectedIds.size })}</span>
       <span class="text-gray-300">|</span>
     {/if}
+    {#if !compactChrome}
     <span>{$t('canvasStatus.zoom', { value: Math.round(zoom * 100) })}</span>
     <button class="hover:text-gray-700" onclick={() => zoomToFit()} title={$t('canvasZoom.fitHint')}>⊞ {$t('canvasDisplay.fit')}</button>
     <button class="hover:text-gray-700" onclick={() => showGrid = !showGrid} title={$t('canvasDisplay.gridHint')} aria-pressed={showGrid}>
@@ -4601,6 +4613,7 @@
     <button class="hover:text-gray-700" onclick={() => projectSettings.update(s => ({ ...s, snapToGrid: !s.snapToGrid }))} title={snapControl.title} aria-pressed={snapControl.pressed}>
       <span class:opacity-40={!currentSnapEnabled}>🧲</span> {snapControl.label}
     </button>
+    {/if}
     <button class="hover:text-gray-700" onclick={() => layerVisibility.update(v => ({ ...v, furniture: !v.furniture }))} title={$t('canvasDisplay.furnitureHint')} aria-pressed={showFurniture}>
       {showFurniture ? '🪑' : '👻'} {$t('canvasDisplay.furniture')}
     </button>
@@ -4698,6 +4711,37 @@
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
         </button>
+        {#if compactChrome}
+          <!-- Office editor: rotate, lock and group from the toolbar too (the same as R, Ctrl+L, Ctrl+G and Ctrl+Shift+G). -->
+          {@const ids = currentSelectedIds.size ? currentSelectedIds : new Set([currentSelectedId!])}
+          {@const lockable = [...currentFloor.furniture, ...currentFloor.entourage ?? []].filter(item => ids.has(item.id))}
+          {@const grouped = [...ids].some(id => !!currentFloor && !!findGroupForElement(currentFloor, id))}
+          {#if el.type === 'furniture' || el.type === 'object' || currentSelectedIds.size > 1}
+            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700"
+              title={$t('editor.rotate90')} aria-label={$t('editor.rotate90')} onclick={() => rotateSelection(ids, 90)}>
+              <EdIcon name="rotate" size={15} stroke={2} />
+            </button>
+          {/if}
+          {#if lockable.length}
+            {@const allLocked = lockable.every(item => item.locked)}
+            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 {allLocked ? 'text-amber-600' : 'text-gray-500 hover:text-gray-700'}"
+              title={`${$t(allLocked ? 'editor.unlock' : 'editor.lock')} (Ctrl+L)`} aria-label={$t(allLocked ? 'editor.unlock' : 'editor.lock')} aria-pressed={allLocked}
+              onclick={() => toggleSelectionLock(ids)}>
+              <EdIcon name={allLocked ? 'lock' : 'unlock'} size={15} stroke={2} />
+            </button>
+          {/if}
+          {#if currentSelectedIds.size >= 2 && !grouped}
+            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700"
+              title={`${$t('editor.group')} (Ctrl+G)`} aria-label={$t('editor.group')} onclick={() => createGroup([...currentSelectedIds])}>
+              <EdIcon name="group" size={15} stroke={2} />
+            </button>
+          {:else if grouped}
+            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700"
+              title={`${$t('editor.ungroup')} (Ctrl+Shift+G)`} aria-label={$t('editor.ungroup')} onclick={() => ungroupElements([...ids])}>
+              <EdIcon name="ungroup" size={15} stroke={2} />
+            </button>
+          {/if}
+        {/if}
         {#if el.type === 'door' && el.door}
           <button
             class="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700"
@@ -4792,7 +4836,8 @@
     </div>
   {/if}
 
-  <!-- Zoom Controls (bottom-left) -->
+  <!-- Zoom Controls (bottom-left; in the top bar on the Workplace plan) -->
+  {#if !compactChrome}
   <div style:bottom={`${zoomControlsBottom}px`} class="absolute left-3 max-md:left-20 z-20 flex items-center gap-1 bg-white rounded-lg shadow-lg border border-gray-200 px-1 py-0.5">
     <button
       class="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-gray-600 hover:text-gray-800 font-bold text-lg"
@@ -4838,6 +4883,7 @@
       onclick={() => zoomToFit(true)}
     >⊡</button>
   </div>
+  {/if}
 
   {#if splitBlocked}
     <div role="status" class="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-md max-w-[90%]">
@@ -4861,3 +4907,11 @@
     onaction={handleContextMenuAction}
   />
 </div>
+
+<style>
+  /* Workplace plan: the status line stays on one line at any panel width; what does not fit is clipped
+     from the left (the counts), so the view switches on the right stay reachable. */
+  .status-compact { white-space: nowrap; max-width: calc(100% - 1rem); overflow: hidden; justify-content: flex-end;
+    background: rgb(255 255 255 / .88); border: 1px solid #e6e2d8; border-radius: 8px; }
+  .status-compact > :global(*) { flex-shrink: 0; }
+</style>

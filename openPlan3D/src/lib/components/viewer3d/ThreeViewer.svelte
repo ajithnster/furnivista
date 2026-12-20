@@ -13,6 +13,7 @@
   import { generateOpenAIRenderImage, validateOpenAIConfig, getEffectiveModel, normalizeBaseUrl } from '$lib/utils/openaiClient';
   import OpenAIModelPicker from '$lib/components/ai/OpenAIModelPicker.svelte';
   import { activeFloor, currentProject, selectedElementId } from '$lib/stores/project';
+  import { walkthroughPanelRequest } from '$lib/stores/editorUi';
   import { triggerTip } from '$lib/stores/onboarding.svelte';
   import type { Floor, Wall, Door, Window as Win, Stair, Point } from '$lib/models/types';
   import { getWallStartHeight, getWallEndHeight } from '$lib/models/types';
@@ -153,6 +154,14 @@
   let eyeHeight = $state(160); // cm
   /** The walkthrough video panel. */
   let videoPanelOpen = $state(false);
+  // The editor's AI menu asks for the walkthrough panel. The request waits in the store until a viewer takes it,
+  // because the viewer may still be loading when it is made.
+  $effect(() => walkthroughPanelRequest.subscribe((n) => {
+    if (!n) return;
+    walkthroughPanelRequest.set(0);
+    videoPanelOpen = true;
+    if (walkthroughMode) exitWalkthroughMode();
+  }));
   /** Recessed LED panels under room ceilings (seen from inside only). */
   let ceilingLightsOn = $state(true);
   const CEILING_GLOW = 0x8a8a86;

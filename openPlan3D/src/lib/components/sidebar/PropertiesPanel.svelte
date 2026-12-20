@@ -8,7 +8,7 @@
   const furnitureFinishLabels: Record<string, TranslationKey> = {"Wood": "furnitureFinish.Wood", "Metal": "furnitureFinish.Metal", "Fabric": "furnitureFinish.Fabric", "Leather": "furnitureFinish.Leather", "Glass": "furnitureFinish.Glass", "Plastic": "furnitureFinish.Plastic", "Stone": "furnitureFinish.Stone", "Ceramic": "furnitureFinish.Ceramic"};
   import { furnitureFinishes } from '$lib/utils/furnitureFinishes';
   import { resolveRooms } from '$lib/utils/roomDetection';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import ItemDetailsPanel from './ItemDetailsPanel.svelte';
   import FurnitureColorDialog from './FurnitureColorDialog.svelte';
   import ProductFinishes from './ProductFinishes.svelte';
@@ -56,7 +56,8 @@
     return settings.units === 'imperial' ? 'in' : 'cm';
   }
 
-  let { is3D = false }: { is3D?: boolean } = $props();
+  /** `embedded` (office editor): the panel fills the inspector column, stays visible with nothing selected and shows `empty` then. */
+  let { is3D = false, embedded = false, empty }: { is3D?: boolean; embedded?: boolean; empty?: Snippet } = $props();
   let wallSideTab = $state<'interior' | 'exterior'>('interior');
   let selectedWall = $derived(floor?.walls?.find(w => w.id === selId) ?? null);
   let selectedDoor = $derived(floor?.doors?.find(d => d.id === selId) ?? null);
@@ -247,6 +248,16 @@
     dimensionInput(e, furnitureElevation(selectedFurniture),
       value => updateFurniture(selectedFurniture!.id, { elevation: storedFurnitureElevation(selectedFurniture!, value) }), true, MAX_FURNITURE_ELEVATION);
   }
+  /** Plan position (cm from the plan's origin); one undo step per edit, like a drag. */
+  function onFurniturePosition(e: Event, axis: 'x' | 'y') {
+    const item = selectedFurniture;
+    if (!item || item.locked) return;
+    const input = e.target as HTMLInputElement;
+    const value = inputToCm(input.valueAsNumber);
+    const valid = input.value.trim() !== '' && Number.isFinite(value);
+    if (valid && input.valueAsNumber !== displayValue(item.position[axis])) updateFurniture(item.id, { position: { ...item.position, [axis]: value } });
+    else if (!valid && e.type === 'blur') input.value = String(displayValue(item.position[axis]));
+  }
   function onFurnitureMaterial(e: Event) {
     if (!selectedFurniture) return;
     updateFurniture(selectedFurniture.id, { material: (e.target as HTMLSelectElement).value || undefined });
@@ -416,7 +427,8 @@
 </script>
 
 <!-- Right sidebar on md+; slides up as a bottom sheet on phones -->
-<div data-plan-properties class="{is3D ? 'w-80' : 'w-64'} shrink-0 bg-white border-l border-gray-200 flex flex-col overflow-y-auto p-3 fixed md:static right-0 top-12 bottom-9 z-40 shadow-lg max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:max-h-[45vh] max-md:border-l-0 max-md:border-t max-md:rounded-t-xl max-md:shadow-2xl" class:hidden={!hasSelection}>
+<div data-plan-properties class={embedded ? `ed-inspector-body ${hasSelection ? '' : 'max-md:hidden'}` : `${is3D ? 'w-80' : 'w-64'} shrink-0 bg-white border-l border-gray-200 flex flex-col overflow-y-auto p-3 fixed md:static right-0 top-12 bottom-9 z-40 shadow-lg max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:max-h-[45vh] max-md:border-l-0 max-md:border-t max-md:rounded-t-xl max-md:shadow-2xl`} class:hidden={!embedded && !hasSelection}>
+  {#if embedded && !hasSelection}{@render empty?.()}{/if}
   {#if selectedWall}
     <h3 class="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
       <span class="w-6 h-6 bg-gray-200 rounded flex items-center justify-center text-xs">▭</span>
@@ -770,6 +782,20 @@
           class="w-full py-2 text-sm font-medium rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors">
           {desks.length > 1 ? $t('workstation.makeMany', { count: desks.length }) : $t('workstation.makeOne')}</button>
         <p class="text-xs text-gray-500">{$t('workstation.makeHelp')}</p>
+      {/if}
+      {#if embedded}
+        <!-- Plan position (X across, Y down the plan); height above the floor is Elevation below. -->
+        <div class="grid grid-cols-2 gap-2">
+          {#each ['x', 'y'] as const as axis (axis)}
+            <label class="block">
+              <span class="text-xs text-gray-500">{$t(axis === 'x' ? 'editor.posX' : 'editor.posY')} ({unitLabel()})</span>
+              <input type="number" step="any" value={displayValue(Math.round(selectedFurniture.position[axis] * 10) / 10)} disabled={selectedFurniture.locked}
+                title={selectedFurniture.locked ? $t('furnitureProperties.unlock') : undefined}
+                oninput={(e) => onFurniturePosition(e, axis)} onblur={(e) => onFurniturePosition(e, axis)} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                class="w-full px-2 py-1 border border-gray-200 rounded text-sm disabled:bg-gray-50 disabled:text-gray-400" />
+            </label>
+          {/each}
+        </div>
       {/if}
       {#if selectedFurniture.workstation}
         <!-- A B1 workstation: its build from parts sets its size, price and bill of materials. -->
@@ -1217,3 +1243,12 @@
   {/if}
 </div>
 {#if colorDialogFor}<FurnitureColorDialog itemId={colorDialogFor} onClose={() => colorDialogFor = null} />{/if}
+
+<style>
+  /* Office editor inspector column (Phase 2): the column itself is laid out by the editor page. */
+  .ed-inspector-body { height: 100%; display: flex; flex-direction: column; overflow-y: auto; padding: 14px 16px 24px; background: #fff; }
+  @media (max-width: 767px) {
+    .ed-inspector-body { position: fixed; left: 0; right: 0; bottom: 0; height: auto; max-height: 45vh; z-index: 40; border-top: 1px solid #e5e7eb;
+      border-radius: 12px 12px 0 0; box-shadow: 0 -12px 30px -10px rgb(0 0 0 / .25); }
+  }
+</style>
