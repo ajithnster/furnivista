@@ -16,6 +16,21 @@ what it became) so any edit can be looked up and undone.
     DELETE /products/<id>    take a product out of the catalogue
     GET    /changes          the latest changes (newest first)
 
+The furniture catalogue (the Furniture Library: products of any manufacturer, with their picture and 3D model).
+Pictures and GLB models are kept in the plan assets below (sent there first; an item names them by hash).
+
+    GET    /items                    {items, categories}: every catalogue product (archived ones too)
+    POST   /items                    {item}: add a product. 409 when its SKU (or a variant's) is taken
+    PUT    /items/<id>               {item, updatedAt}: change it; updatedAt is the version edited, so a product
+                                     changed elsewhere since is refused (409) instead of overwritten
+    POST   /items/<id>/archive       take it out of the library and the editor (plans placed with it still work)
+    POST   /items/<id>/restore       bring an archived product back
+    DELETE /items/<id>               delete it; refused (409) while any plan (the bin too) uses it: archive it then
+    GET    /categories               [{id, name, parent, sort}]
+    POST   /categories               {name, parent?}: add one (a parent makes it a subcategory)
+    PUT    /categories/<id>          {name?, parent?, sort?}
+    DELETE /categories/<id>          refused (409) while products or subcategories use it
+
 Saved plans (the editor's project library, shared by everyone behind the /officein login; nginx proxies
 /officein/api/projects/ to /projects/ here). Each save carries the revision it was based on, so a plan
 changed elsewhere since (another tab or person) is refused (409) instead of overwritten. Large images
@@ -96,7 +111,18 @@ CREATE TABLE IF NOT EXISTS project_meta (
   id TEXT PRIMARY KEY, customer TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '',
   updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS project_assets (hash TEXT PRIMARY KEY, data TEXT NOT NULL, size INTEGER NOT NULL, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS catalog_categories (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT, sort INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS catalog_items (
+  id TEXT PRIMARY KEY, sku_key TEXT NOT NULL UNIQUE, data TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+  created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS catalog_skus (sku_key TEXT PRIMARY KEY, item TEXT NOT NULL);
 """
+
+# The categories a new catalogue starts with (editable data: renamed, added to or removed in the library).
+DEFAULT_CATEGORIES = ["Workstations", "Office desks", "Executive desks", "Meeting tables", "Conference tables", "Office chairs",
+                      "Visitor chairs", "Sofas and lounge furniture", "Storage cabinets", "Pedestals", "Partitions and screens",
+                      "Accessories"]
 
 _lock = threading.Lock()
 
@@ -132,6 +158,12 @@ def init():
                 db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES (?,?,?,?,?)",
                            (piece["part"], piece["kind"], piece["w"], piece["d"], piece["h"]))
             record(db, "seed", "catalog", os.path.basename(SEED_FILE), None, {"parts": len(seed["parts"]), "pieces": len(seed["pieces"])})
+        seeded = db.execute("SELECT 1 FROM changes WHERE action = 'seed' AND entity = 'categories'").fetchone()
+        if not seeded and db.execute("SELECT COUNT(*) FROM catalog_categories").fetchone()[0] == 0:
+            now = time.time()
+            for i, name in enumerate(DEFAULT_CATEGORIES):
+                db.execute("INSERT INTO catalog_categories VALUES (?,?,?,?,?,?)", (f"cat-{secrets.token_hex(5)}", name, None, i, now, now))
+            record(db, "seed", "categories", "default", None, {"names": DEFAULT_CATEGORIES})
 
 
 def known_materials(db):
@@ -461,6 +493,282 @@ def save_thumbnail(pid, body):
         db.execute("UPDATE projects SET thumbnail = ? WHERE id = ? AND rev = ? AND deleted_at IS NULL", (url, pid, rev))
 
 
+# ---- The furniture catalogue ----
+
+SKU = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._/#-]{0,47}$")
+UNITS = {"mm": 0.1, "cm": 1.0, "m": 100.0, "in": 2.54}   # → cm
+ITEM_ID = re.compile(r"^cp-[0-9a-f]{12}$")
+CAT_ID = re.compile(r"^cat-[0-9a-f]{10}$")
+VARIANT_ID = re.compile(r"^v-[0-9a-f]{8}$")
+MAX_VARIANTS = 50
+
+
+def sku(v, what):
+    if not isinstance(v, str) or not SKU.match(v.strip()):
+        raise ValueError(f"{what} must be 1 to 48 letters, digits, spaces or . _ / # - (starting with a letter or digit).")
+    return v.strip()
+
+
+def asset_hash(db, v, what):
+    if v is None:
+        return None
+    if not isinstance(v, str) or not HASH.match(v):
+        raise ValueError(f"{what} is not an uploaded file.")
+    if not db.execute("SELECT 1 FROM project_assets WHERE hash = ?", (v,)).fetchone():
+        raise ValueError(f"{what} has not been uploaded. Upload it again.")
+    return v
+
+
+def check_model(db, m, what):
+    if m is None:
+        return None
+    if not isinstance(m, dict):
+        raise ValueError(f"{what} must describe an uploaded GLB.")
+    filename = text(m.get("filename"), f"{what}: file name", 256)
+    if not filename.lower().endswith(".glb"):
+        raise ValueError(f"{what} must be a GLB file.")
+    out = {"hash": asset_hash(db, m.get("hash"), what), "filename": filename,
+           "bytes": int(number(m.get("bytes"), 20, 16 * 1024 * 1024, f"{what}: size in bytes"))}
+    for k in ("width", "depth", "height"):   # the model's own size in cm, as measured when it was checked
+        if m.get(k) is not None:
+            out[k] = number(m[k], 0.01, 100000, f"{what}: {k}")
+    return out
+
+
+def optional_text(body, key, what, most=80):
+    v = body.get(key)
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    return text(v, what, most)
+
+
+def size(body, key, what, required):
+    v = body.get(key)
+    if v is None and not required:
+        return None
+    if v is None:
+        raise ValueError(f"{what} is required.")
+    return number(v, 0.001, 100000, what)
+
+
+def check_item(db, body):
+    if not isinstance(body, dict):
+        raise ValueError("Send {item}.")
+    out = {"name": text(body.get("name"), "The product name", 120), "sku": sku(body.get("sku"), "The SKU / product code")}
+    cats = {r["id"]: r["parent"] for r in db.execute("SELECT id, parent FROM catalog_categories")}
+    cat = body.get("category")
+    if cat not in cats or cats[cat] is not None:
+        raise ValueError("Choose a category.")
+    out["category"] = cat
+    sub = body.get("subcategory") or None
+    if sub is not None and (sub not in cats or cats[sub] != cat):
+        raise ValueError("The subcategory must belong to the category.")
+    out["subcategory"] = sub
+    for key, what, most in (("brand", "The manufacturer / brand", 80), ("type", "The product type", 60), ("material", "The material", 80),
+                            ("finish", "The finish", 80), ("colour", "The colour", 80)):
+        out[key] = optional_text(body, key, what, most)
+    out["description"] = optional_text(body, "description", "The description", 4000)
+    symbol = body.get("symbol") or None   # the editor's furniture type drawn for it on the plan (e.g. office_chair)
+    if symbol is not None and (not isinstance(symbol, str) or not ID.match(symbol)):
+        raise ValueError("The plan symbol is not a furniture type.")
+    out["symbol"] = symbol
+    unit = body.get("unit", "cm")
+    if unit not in UNITS:
+        raise ValueError("The unit must be mm, cm, m or in.")
+    out["unit"] = unit
+    for key, what in (("width", "Width"), ("depth", "Depth"), ("height", "Height")):
+        out[key] = size(body, key, what, True)
+    w = body.get("weight")
+    out["weight"] = None if w is None else number(w, 0, 100000, "Weight (kg)")
+    out["image"] = asset_hash(db, body.get("image"), "The product image")
+    out["model"] = check_model(db, body.get("model"), "The 3D model")
+    variants = body.get("variants") or []
+    if not isinstance(variants, list) or len(variants) > MAX_VARIANTS:
+        raise ValueError(f"A product has at most {MAX_VARIANTS} variants.")
+    seen_ids, out["variants"] = set(), []
+    for i, v in enumerate(variants, 1):
+        if not isinstance(v, dict):
+            raise ValueError(f"Variant {i} must be an object.")
+        vid = v.get("id")
+        if not isinstance(vid, str) or not VARIANT_ID.match(vid) or vid in seen_ids:
+            vid = f"v-{secrets.token_hex(4)}"
+        seen_ids.add(vid)
+        variant = {"id": vid, "name": text(v.get("name"), f"Variant {i}: name", 80), "sku": sku(v.get("sku"), f"Variant {i}: SKU")}
+        for key in ("colour", "finish", "material", "upholstery"):
+            variant[key] = optional_text(v, key, f"Variant {i}: {key}")
+        for key in ("width", "depth", "height"):
+            variant[key] = size(v, key, f"Variant {i}: {key}", False)
+        variant["image"] = asset_hash(db, v.get("image"), f"Variant {i}: image")
+        variant["model"] = check_model(db, v.get("model"), f"Variant {i}: 3D model")
+        out["variants"].append(variant)
+    keys = [out["sku"].lower()] + [v["sku"].lower() for v in out["variants"]]
+    if len(set(keys)) != len(keys):
+        raise ValueError("Each variant needs its own SKU, different from the product's.")
+    return out
+
+
+def item_row(r):
+    return {**json.loads(r["data"]), "id": r["id"], "status": r["status"], "createdAt": r["created_at"], "updatedAt": r["updated_at"]}
+
+
+def category_row(r):
+    return {"id": r["id"], "name": r["name"], "parent": r["parent"], "sort": r["sort"]}
+
+
+def list_categories(db):
+    return [category_row(r) for r in db.execute("SELECT * FROM catalog_categories ORDER BY sort, name")]
+
+
+def list_items():
+    with connect() as db:
+        return {"items": [item_row(r) for r in db.execute("SELECT * FROM catalog_items ORDER BY created_at, rowid")],
+                "categories": list_categories(db)}
+
+
+def claim_skus(db, item_id, item):
+    """Reserve the product's SKU and its variants' (case ignored) for item_id; a code another product has is refused."""
+    keys = [item["sku"]] + [v["sku"] for v in item["variants"]]
+    for code in keys:
+        other = db.execute("SELECT item FROM catalog_skus WHERE sku_key = ?", (code.lower(),)).fetchone()
+        if other and other["item"] != item_id:
+            name = db.execute("SELECT data FROM catalog_items WHERE id = ?", (other["item"],)).fetchone()
+            owner = json.loads(name["data"])["name"] if name else "another product"
+            raise Conflict(f"The SKU {code} is already used by {owner}.")
+    db.execute("DELETE FROM catalog_skus WHERE item = ?", (item_id,))
+    db.executemany("INSERT INTO catalog_skus VALUES (?,?)", [(code.lower(), item_id) for code in keys])
+
+
+def add_item(body):
+    with _lock, connect() as db:
+        item = check_item(db, body.get("item") if isinstance(body, dict) else None)
+        iid, now = f"cp-{secrets.token_hex(6)}", time.time()
+        claim_skus(db, iid, item)
+        db.execute("INSERT INTO catalog_items VALUES (?,?,?,?,?,?)", (iid, item["sku"].lower(), json.dumps(item), "active", now, now))
+        row = item_row(db.execute("SELECT * FROM catalog_items WHERE id = ?", (iid,)).fetchone())
+        record(db, "add", "item", iid, None, row)
+        return row
+
+
+def existing_item(db, iid):
+    if not isinstance(iid, str) or not ITEM_ID.match(iid):
+        raise NotFound("No such product.")
+    r = db.execute("SELECT * FROM catalog_items WHERE id = ?", (iid,)).fetchone()
+    if not r:
+        raise NotFound("No such product.")
+    return r
+
+
+def update_item(iid, body):
+    if not isinstance(body, dict):
+        raise ValueError("Send {item, updatedAt}.")
+    with _lock, connect() as db:
+        old = existing_item(db, iid)
+        if body.get("updatedAt") != old["updated_at"]:
+            raise Conflict("This product was changed elsewhere since you opened it. Reload it and make your change again.")
+        item = check_item(db, body.get("item"))
+        claim_skus(db, iid, item)
+        now = max(time.time(), old["updated_at"] + 0.001)
+        db.execute("UPDATE catalog_items SET sku_key = ?, data = ?, updated_at = ? WHERE id = ?", (item["sku"].lower(), json.dumps(item), now, iid))
+        row = item_row(db.execute("SELECT * FROM catalog_items WHERE id = ?", (iid,)).fetchone())
+        record(db, "update", "item", iid, item_row(old), row)
+        return row
+
+
+def set_item_status(iid, status):
+    with _lock, connect() as db:
+        old = existing_item(db, iid)
+        db.execute("UPDATE catalog_items SET status = ?, updated_at = ? WHERE id = ?", (status, max(time.time(), old["updated_at"] + 0.001), iid))
+        row = item_row(db.execute("SELECT * FROM catalog_items WHERE id = ?", (iid,)).fetchone())
+        record(db, "archive" if status == "archived" else "restore", "item", iid, item_row(old), row)
+        return row
+
+
+def plans_using(db, iid):
+    """How many saved plans (those in the bin too, which can be restored) have this product placed or imported."""
+    return db.execute("SELECT COUNT(*) FROM projects WHERE instr(data, ?) > 0", (f'"{iid}"',)).fetchone()[0]
+
+
+def delete_item(iid):
+    with _lock, connect() as db:
+        old = existing_item(db, iid)
+        n = plans_using(db, iid)
+        if n:
+            raise Conflict(f"{n} saved plan{'s use' if n != 1 else ' uses'} this product, so it cannot be deleted. Archive it instead.")
+        db.execute("DELETE FROM catalog_items WHERE id = ?", (iid,))
+        db.execute("DELETE FROM catalog_skus WHERE item = ?", (iid,))
+        record(db, "delete", "item", iid, item_row(old), None)
+
+
+def check_category(db, body, cid=None):
+    if not isinstance(body, dict):
+        raise ValueError("Send {name, parent?}.")
+    old = db.execute("SELECT * FROM catalog_categories WHERE id = ?", (cid,)).fetchone() if cid else None
+    name = text(body.get("name"), "The category name", 60) if "name" in body or not old else old["name"]
+    parent = (body.get("parent") or None) if "parent" in body or not old else old["parent"]
+    if parent is not None:
+        p = db.execute("SELECT parent FROM catalog_categories WHERE id = ?", (parent,)).fetchone()
+        if not p or p["parent"] is not None or parent == cid:
+            raise ValueError("A subcategory belongs to a top-level category.")
+        if cid and db.execute("SELECT 1 FROM catalog_categories WHERE parent = ?", (cid,)).fetchone():
+            raise ValueError("A category with subcategories cannot become a subcategory.")
+    clash = db.execute("SELECT id FROM catalog_categories WHERE lower(name) = ? AND parent IS ? AND id IS NOT ?",
+                       (name.lower(), parent, cid)).fetchone()
+    if clash:
+        raise Conflict(f"There is already a category called {name} there.")
+    sort = body.get("sort", old["sort"] if old else None)
+    if sort is None:
+        sort = (db.execute("SELECT MAX(sort) FROM catalog_categories").fetchone()[0] or 0) + 1
+    return name, parent, int(number(sort, -100000, 100000, "The order"))
+
+
+def add_category(body):
+    with _lock, connect() as db:
+        name, parent, sort = check_category(db, body)
+        cid, now = f"cat-{secrets.token_hex(5)}", time.time()
+        db.execute("INSERT INTO catalog_categories VALUES (?,?,?,?,?,?)", (cid, name, parent, sort, now, now))
+        row = category_row(db.execute("SELECT * FROM catalog_categories WHERE id = ?", (cid,)).fetchone())
+        record(db, "add", "category", cid, None, row)
+        return list_categories(db)
+
+
+def existing_category(db, cid):
+    if not isinstance(cid, str) or not CAT_ID.match(cid):
+        raise NotFound("No such category.")
+    r = db.execute("SELECT * FROM catalog_categories WHERE id = ?", (cid,)).fetchone()
+    if not r:
+        raise NotFound("No such category.")
+    return r
+
+
+def category_users(db, cid):
+    return sum(1 for r in db.execute("SELECT data FROM catalog_items")
+               if cid in (json.loads(r["data"]).get("category"), json.loads(r["data"]).get("subcategory")))
+
+
+def update_category(cid, body):
+    with _lock, connect() as db:
+        old = existing_category(db, cid)
+        name, parent, sort = check_category(db, body, cid)
+        if parent != old["parent"] and category_users(db, cid):
+            raise Conflict("Products use this category; move them to another before changing where it sits.")
+        db.execute("UPDATE catalog_categories SET name = ?, parent = ?, sort = ?, updated_at = ? WHERE id = ?", (name, parent, sort, time.time(), cid))
+        record(db, "update", "category", cid, category_row(old), category_row(db.execute("SELECT * FROM catalog_categories WHERE id = ?", (cid,)).fetchone()))
+        return list_categories(db)
+
+
+def delete_category(cid):
+    with _lock, connect() as db:
+        old = existing_category(db, cid)
+        if db.execute("SELECT 1 FROM catalog_categories WHERE parent = ?", (cid,)).fetchone():
+            raise Conflict("Delete or move its subcategories first.")
+        n = category_users(db, cid)
+        if n:
+            raise Conflict(f"{n} product{'s are' if n != 1 else ' is'} in this category; move {'them' if n != 1 else 'it'} to another first.")
+        db.execute("DELETE FROM catalog_categories WHERE id = ?", (cid,))
+        record(db, "delete", "category", cid, category_row(old), None)
+        return list_categories(db)
+
+
 def missing_assets(body):
     hashes = body.get("hashes") if isinstance(body, dict) else None
     if not isinstance(hashes, list) or len(hashes) > 500 or not all(isinstance(h, str) and HASH.match(h) for h in hashes):
@@ -550,6 +858,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, catalog(db))
         if path == "/changes":
             return self.send(200, changes())
+        if path == "/items":
+            return self.send(200, list_items())
+        if path == "/categories":
+            with connect() as db:
+                return self.send(200, list_categories(db))
         return self.error(404, "not found")
 
     def write(self, fn, limit=None):
@@ -614,6 +927,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         path = self.path.partition("?")[0].rstrip("/")
+        m = re.match(r"^/items/([^/]+)$", path)
+        if m:
+            return self.write(lambda: self.send(200, update_item(m.group(1), self.body())))
+        m = re.match(r"^/categories/([^/]+)$", path)
+        if m:
+            return self.write(lambda: self.send(200, update_category(m.group(1), self.body())))
         m = re.match(r"^/projects/([^/]+)/meta$", path)
         if m:
             return self.write(lambda: self.send(200, save_meta(project_id(m.group(1)), self.body())), PROJECT_WRITES_PER_IP_HOUR)
@@ -636,6 +955,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.write(lambda: self.send(200, add_parts(self.body())))
         if path == "/products":
             return self.write(lambda: self.send(200, save_product(self.body())))
+        if path == "/items":
+            return self.write(lambda: self.send(200, add_item(self.body())))
+        m = re.match(r"^/items/([^/]+)/(archive|restore)$", path)
+        if m:
+            return self.write(lambda: self.send(200, set_item_status(m.group(1), "archived" if m.group(2) == "archive" else "active")))
+        if path == "/categories":
+            return self.write(lambda: self.send(200, add_category(self.body())))
         return self.error(404, "not found")
 
     def do_DELETE(self):
@@ -646,6 +972,12 @@ class Handler(BaseHTTPRequestHandler):
             q = re.search(r"(?:^|&)rev=(\d+)", query)
             return self.write(lambda: (delete_project(project_id(m.group(1)), int(q.group(1)) if q else None),
                                        self.send(200, {"deleted": m.group(1)}))[1], PROJECT_WRITES_PER_IP_HOUR)
+        m = re.match(r"^/items/([^/]+)$", path)
+        if m:
+            return self.write(lambda: (delete_item(m.group(1)), self.send(200, {"deleted": m.group(1)}))[1])
+        m = re.match(r"^/categories/([^/]+)$", path)
+        if m:
+            return self.write(lambda: self.send(200, delete_category(m.group(1))))
         m = re.match(r"^/products/([A-Za-z0-9-]{1,40})$", path)
         if not m:
             return self.error(404, "not found")

@@ -47,6 +47,7 @@ const keys: Extract<TranslationKey, `undoAction.${string}`>[] = [
   'undoAction.deleteAttachment',
   'undoAction.importCustomModel',
   'undoAction.addAiWorkstation',
+  'undoAction.addCatalogueProduct',
   'undoAction.placeCustomModel',
   'undoAction.removeCustomModel',
   'undoAction.retypeCustomModel',

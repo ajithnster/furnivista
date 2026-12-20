@@ -31,6 +31,7 @@
   import WorkstationCard from './WorkstationCard.svelte';
   import WorkstationProducts from './WorkstationProducts.svelte';
   import AiWorkstationProducts from './AiWorkstationProducts.svelte';
+  import CatalogueProducts from './CatalogueProducts.svelte';
   import WorkstationDesigner from './WorkstationDesigner.svelte';
   import CustomModelThumbnail from './CustomModelThumbnail.svelte';
   import { CUSTOM_PLACING } from '$lib/services/customModelPlacement';
@@ -644,6 +645,8 @@
 
         <!-- GLB models (from a manufacturer or a 3D tool) come in here as products, listed under Imported. -->
         <CustomModelPanel glbOnly />
+        <!-- The furniture catalogue's products (Furniture Library), shared by everyone. -->
+        <CatalogueProducts {search} />
         <WorkstationProducts {search} />
         <!-- Workstations made with AI and added to products (shared, like the saved workstations above). -->
         <AiWorkstationProducts {search} />

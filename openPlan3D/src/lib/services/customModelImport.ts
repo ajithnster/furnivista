@@ -1,4 +1,4 @@
-import type { CustomModelDef, Project } from '$lib/models/types';
+import type { CatalogProductRef, CustomModelDef, Project } from '$lib/models/types';
 import { LOCAL_GLB_FILE_LIMIT } from '$lib/utils/localGLB';
 import { validateCustomModelDefinitions } from '$lib/utils/customModelDefinitions';
 import { readProject } from '$lib/utils/projectValidation';
@@ -11,7 +11,11 @@ type LoadedModel = Awaited<ReturnType<typeof loadLocalGLBModel>>;
 export type PreparedCustomModel = LoadedModel & { readonly sourceFilename: string };
 /** `width` (cm) optionally rescales the model proportionally, for generated
  * models whose file units are arbitrary (TRELLIS fits everything in a unit cube). */
-export type CustomModelMetadata = Pick<CustomModelDef, 'name' | 'attribution' | 'license' | 'sourceUrl' | 'catalogId'> & { width?: number };
+export type CustomModelMetadata = Pick<CustomModelDef, 'name' | 'attribution' | 'license' | 'sourceUrl' | 'catalogId' | 'catalogProduct'> & { width?: number };
+
+/** One model per catalogue product and variant: the same GLB placed as two products (or imported directly)
+ *  stays two definitions, sharing one attachment, so each placed piece names its own product. */
+const sameProduct = (a?: CatalogProductRef, b?: CatalogProductRef) => (a?.id ?? '') === (b?.id ?? '') && (a?.variantId ?? '') === (b?.variantId ?? '');
 // Admission reads private immutable source data, never the editable preview scene.
 const sources = new WeakMap<PreparedCustomModel, { data: string; definition: CustomModelDef }>();
 function canceled(signal?: AbortSignal) {
@@ -61,10 +65,12 @@ export function attachCustomModel(project: Project, prepared: PreparedCustomMode
   const definition = { ...source.definition, name: metadata.name,
     attribution: metadata.attribution, license: metadata.license, sourceUrl: metadata.sourceUrl,
     ...(metadata.catalogId ? { catalogId: metadata.catalogId } : {}),
+    ...(metadata.catalogProduct ? { catalogProduct: { ...metadata.catalogProduct },
+      id: `model-${source.definition.sha256.slice(0, 32)}-${metadata.catalogProduct.id}${metadata.catalogProduct.variantId ? `-${metadata.catalogProduct.variantId}` : ''}`.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 128) } : {}),
     width: source.definition.width * scale, depth: source.definition.depth * scale, height: source.definition.height * scale };
   validateCustomModelDefinitions([definition]);
   const next = readProject(project);
-  const existing = next.customModels?.find(model => model.sha256 === definition.sha256);
+  const existing = next.customModels?.find(model => model.sha256 === definition.sha256 && sameProduct(model.catalogProduct, definition.catalogProduct));
   if (existing) {
     if (next.projectPackage?.assets[`assets/${existing.assetName}`] !== source.data) throw new Error('The existing model source is missing or damaged.');
     return { project: next, model: structuredClone(existing), reused: true };

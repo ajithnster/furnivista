@@ -761,6 +761,15 @@
         title={selectedFurniture.locked ? $t('furnitureProperties.unlock') : $t('furnitureProperties.lock')}
       >{selectedFurniture.locked ? `🔒 ${$t('furnitureProperties.locked')}` : '🔓'}</button>
     </h3>
+    {@const catalogueRef = selectedFurniture.customModelId ? $currentProject?.customModels?.find(m => m.id === selectedFurniture!.customModelId)?.catalogProduct : undefined}
+    {#if catalogueRef}
+      <!-- Placed from the furniture catalogue: the product (and variant) it is, as a bill of materials maps it. -->
+      <div class="mb-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-800" data-catalogue-product={catalogueRef.id}>
+        <div class="font-semibold">{$t('cat.placedFrom')}</div>
+        <div class="break-words">{catalogueRef.name ?? catalogueRef.sku}</div>
+        <div class="font-mono text-stone-600">{$t('cat.sku')} {catalogueRef.sku}</div>
+      </div>
+    {/if}
     {#if shop}
       <!-- Store product: id and price for quotes -->
       <div class="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">

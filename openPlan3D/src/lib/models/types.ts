@@ -284,6 +284,18 @@ export interface CustomModelDef {
   /** Catalog furniture type (e.g. 'sofa') used for the plan symbol and as the
    * procedural fallback of placed copies. Absent means a generic object. */
   catalogId?: string;
+  /** The furniture catalogue product (and variant) this model was placed from (Furniture Library,
+   *  server/officein_catalog.py /items). Every piece placed with this model is that product: what a
+   *  bill of materials maps it by. Absent for models imported into the plan directly. */
+  catalogProduct?: CatalogProductRef;
+}
+
+/** A placed model's catalogue product: its id never changes; sku and name are as they were when placed. */
+export interface CatalogProductRef {
+  id: string;
+  sku: string;
+  name?: string;
+  variantId?: string;
 }
 
 /** Sibling planner blocks retained through import and export. Apple capture keys never qualify. */
