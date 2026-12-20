@@ -153,3 +153,33 @@ export function doorPanelPose(wall: Wall, door: Door): { x: number; z: number; y
     yaw: angle + (hingeSide === 1 ? Math.PI : 0) - hingeSide * face * DOOR_OPEN_ANGLE,
   };
 }
+
+/** The doors (or windows) of `wall` plus those of every other straight wall lying on the same line and
+ *  overlapping or touching it, re-expressed as positions along `wall`. A wall drawn over another (or a
+ *  door wider than its own segment) then has the opening cut through every wall in that place, so a
+ *  doorway is never blocked by a duplicate wall. Openings outside `wall` are clipped by openingOnWall. */
+export function openingsAlongWall<T extends { wallId: string; position: number; width: number }>(wall: Wall, walls: readonly Wall[], items: readonly T[]): T[] {
+  const own = items.filter(item => item.wallId === wall.id);
+  if (wall.curvePoint) return own;
+  const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return own;
+  const ux = dx / length, uy = dy / length;
+  const offLine = (x: number, y: number) => Math.abs((x - wall.start.x) * uy - (y - wall.start.y) * ux);
+  const along = (x: number, y: number) => (x - wall.start.x) * ux + (y - wall.start.y) * uy;
+  const result = [...own];
+  for (const item of items) {
+    if (item.wallId === wall.id) continue;
+    const other = walls.find(w => w.id === item.wallId);
+    if (!other || other.curvePoint) continue;
+    const tolerance = Math.max(wall.thickness, other.thickness) / 2;
+    if (offLine(other.start.x, other.start.y) > tolerance || offLine(other.end.x, other.end.y) > tolerance) continue;
+    const cx = other.start.x + (other.end.x - other.start.x) * item.position;
+    const cy = other.start.y + (other.end.y - other.start.y) * item.position;
+    const centre = along(cx, cy);
+    if (centre + item.width / 2 <= 0 || centre - item.width / 2 >= length) continue;
+    result.push({ ...item, position: centre / length });
+  }
+  return result;
+}
+

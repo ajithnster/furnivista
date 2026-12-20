@@ -23,7 +23,7 @@
   import { createRoomSlabGeometry } from '$lib/utils/roomSlabGeometry';
   import { roomHoles } from '$lib/utils/roomNesting';
   import { createSlopedBoxGeometry, groupFacesByMaterial, mapWallUVs } from '$lib/utils/slopedWallGeometry';
-  import { buildWallSegments, baseboardSegment, roomCeilingHeight, wallProfileSpans, wallPathProfile, pathOpening } from '$lib/utils/wallProfiles';
+  import { buildWallSegments, baseboardSegment, roomCeilingHeight, wallProfileSpans, wallPathProfile, pathOpening, openingsAlongWall } from '$lib/utils/wallProfiles';
   import { doorFrameColor, doorOpeningSide, isDoorFrameColor, isGlazedDoor, pocketDoorTravel, swingLeaves } from '$lib/utils/doorStyle';
   import { assembleFloorStack, pickedWallId, stackedFloorMaterial, stackedFloorOccludes, type StackedFloorsStyle } from '$lib/utils/floorStack';
   import { setFloorCameraPose } from '$lib/utils/floorCamera';
@@ -1631,8 +1631,9 @@
         const cx = (wall.start.x + wall.end.x) / 2;
         const cy = (wall.start.y + wall.end.y) / 2;
 
-        const doorOpenings = floor.doors.filter((d) => d.wallId === wall.id);
-        const winOpenings = floor.windows.filter((w) => w.wallId === wall.id);
+        // Openings of walls drawn on the same line cut this wall too, so a doubled wall never blocks a door.
+        const doorOpenings = openingsAlongWall(wall, floor.walls, floor.doors);
+        const winOpenings = openingsAlongWall(wall, floor.walls, floor.windows);
         const segments = buildWallSegments(len, startH, endH, doorOpenings, winOpenings);
 
         for (const seg of segments) {
