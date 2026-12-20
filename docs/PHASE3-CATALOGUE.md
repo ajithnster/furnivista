@@ -105,6 +105,10 @@ archived or its model replaced.
   128 MB in all, so a plan holds roughly 9 MB of distinct models. Catalogue models should stay near 1.5–2 MB (the
   imported Rockworth models are 1.4–2.0 MB); larger ones are refused when placed ("saved versions too large").
 - **Prices** are entered by hand (or imported) and are not refreshed from any shop.
+- **Built-in products replaced by catalogue products**: a built-in product (e.g. a built-in Rockworth chair) is hidden
+  from the library and the editor's Products list once an active catalogue product with a 3D model has one of its
+  shop SKUs (from the site's `products.json`). Plans already using the built-in piece are unchanged. Clutch GT and
+  Ergion Mid Back keep their built-in pieces, because their catalogue products have no 3D model yet.
 - **Existing sources stay where they are**: built-in furniture (including the Rockworth chairs already in the code),
   designer workstations and AI workstations are listed in the library but still managed where they were. They
   are not catalogue records.

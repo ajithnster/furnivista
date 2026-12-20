@@ -22,7 +22,8 @@
   import { loadCatalog } from '$lib/workstation/workstationCatalog';
   import { workstationSize } from '$lib/workstation/workstationItem';
   import { aiWorkstations, loadAiWorkstations, aiWorkstationThumbnail, workstationAiUrl, type AiWorkstation } from '$lib/workstation/aiWorkstations';
-  import { catalogueAvailable, catalogueCategories, catalogueProducts, catalogueState, loadCatalogue } from '$lib/catalog/furnitureCatalogue';
+  import { catalogueAvailable, catalogueCategories, catalogueProducts, catalogueState, loadCatalogue, replacedBuiltinIds } from '$lib/catalog/furnitureCatalogue';
+  import { loadShopProducts } from '$lib/services/shopQuote';
   import { distinct, fold, formatMoney, priceOf, productMatches, sizeCm, sortProducts, type CatalogueProduct, type SortKey } from '$lib/catalog/catalogueQuery';
   import type { FurnitureDef } from '$lib/utils/furnitureCatalog';
 
@@ -46,6 +47,7 @@
     try { if (localStorage.getItem(VIEW_KEY) === 'list') view = 'list'; } catch { /* storage blocked: grid */ }
     void loadCatalog().catch(() => {});
     void loadAiWorkstations().catch(() => { aiError = true; });
+    loadShopProducts();
     void loadCatalogue().catch(e => { catalogueError = e instanceof Error ? e.message : String(e); });
   });
   function setView(v: 'grid' | 'list') { view = v; try { localStorage.setItem(VIEW_KEY, v); } catch { /* this visit only */ } }
@@ -72,7 +74,8 @@
         category: `c:${p.category}`, subcategory: p.subcategory, categoryName: cats.get(p.category)?.name ?? '', size: cmText(s.width, s.depth, s.height),
         hasModel: !!(p.model || p.variants.some(v => v.model)), createdAt: p.createdAt, product: p, price: priceLabel(p) });
     }
-    for (const f of furnitureCatalog.filter(offeredInCatalog)) {
+    // A built-in product a catalogue product now stands for (same SKU) is listed once, as the catalogue product.
+    for (const f of furnitureCatalog.filter(f => offeredInCatalog(f) && !$replacedBuiltinIds.has(f.id))) {
       out.push({ key: `b:${f.id}`, source: 'builtin', name: furnitureName(f.id, $locale), category: `b:${f.category}`, categoryName: builtinLabel(f.category),
         size: cmText(f.width, f.depth, f.height), hasModel: !!getModelFile(f.id), def: f });
     }

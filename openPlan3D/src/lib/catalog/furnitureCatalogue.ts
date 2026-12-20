@@ -10,7 +10,8 @@
  * is changed or archived, and the model names the product (CustomModelDef.catalogProduct) for a bill of
  * materials.
  */
-import { get, writable } from 'svelte/store';
+import { derived, get, writable } from 'svelte/store';
+import { shopProducts } from '$lib/services/shopQuote';
 import type { Project } from '$lib/models/types';
 import { isCustomModelType } from '$lib/utils/furnitureCatalog';
 import { catalogEndpoint } from '$lib/workstation/workstationCatalog';
@@ -18,11 +19,16 @@ import { projectsEndpoint } from '$lib/services/datastore';
 import { commitItemDetails, currentProject } from '$lib/stores/project';
 import { getSnapshots } from '$lib/stores/versionHistory';
 import type { PreparedCustomModel } from '$lib/services/customModelImport';
-import { modelOf, placementWidth, variantOf, type CatalogueCategory, type CatalogueDraft, type CatalogueModel, type CatalogueProduct } from './catalogueQuery';
+import { modelOf, placementWidth, replacedBuiltins, variantOf, type CatalogueCategory, type CatalogueDraft, type CatalogueModel, type CatalogueProduct } from './catalogueQuery';
 
 export const catalogueProducts = writable<CatalogueProduct[]>([]);
 export const catalogueCategories = writable<CatalogueCategory[]>([]);
 /** off: this site has no catalogue service. */
+/** Built-in products a catalogue product now stands for (same SKU): hidden from the library and the editor's lists,
+ *  so a product is offered once. Plans already using the built-in piece keep it unchanged. */
+export const replacedBuiltinIds = derived([catalogueProducts, shopProducts], ([products, shop]) =>
+  replacedBuiltins(products, Object.fromEntries(Object.entries(shop).map(([id, p]) => [id, [p.code, ...(p.variants ?? []).flatMap(v => [v.sku ?? '', v.id])]]))));
+
 export const catalogueState = writable<'idle' | 'loading' | 'ready' | 'offline' | 'off'>('idle');
 
 export const catalogueAvailable = (): boolean => !!catalogEndpoint() && !!projectsEndpoint();

@@ -5,7 +5,7 @@ import { attachCustomModel, prepareCustomModel } from '$lib/services/customModel
 import { placeCustomModel } from '$lib/services/customModels';
 import { validateCustomModelDefinitions } from '$lib/utils/customModelDefinitions';
 import { readProject } from '$lib/utils/projectValidation';
-import { checkDraft, copySku, distinct, filterProducts, formatMoney, placementWidth, priceOf, productMatches, proportionMismatch, sizeCm, sortProducts, toCm,
+import { checkDraft, copySku, distinct, filterProducts, formatMoney, placementWidth, priceOf, replacedBuiltins, productMatches, proportionMismatch, sizeCm, sortProducts, toCm,
   type CatalogueCategory, type CatalogueProduct } from '$lib/catalog/catalogueQuery';
 import { roomProject } from './fixtures/project';
 
@@ -56,6 +56,17 @@ describe('catalogue prices and shop link', () => {
     expect(fields({ swatch: 'grey' })).toEqual(['swatch']);
     expect(fields({ variants: [{ name: 'A', sku: 'AC-100-A', swatch: 'grey', price: 9, listPrice: 1 }] })).toEqual(['variants', 'variants']);
     expect(checkDraft(product({ currency: null }), cats, [])).toEqual([]);   // no prices: no currency needed
+  });
+});
+
+describe('built-in products a catalogue product stands for', () => {
+  it('matches by any shared SKU (case ignored), only for active products that can be placed', () => {
+    const shop = { builtin_a: ['X-1', 'X-1-BLK'], builtin_b: ['Y-9'], builtin_c: [''] };
+    const active = product({ sku: 'Z-1', variants: [{ id: 'v-00000001', name: 'Black', sku: 'x-1-blk', model: { hash: 'b'.repeat(64), filename: 'b.glb', bytes: 1 } }] });
+    expect(replacedBuiltins([product({ sku: 'Y-9' })], shop).size).toBe(0);   // no 3D model: the built-in stays
+    expect([...replacedBuiltins([active], shop)]).toEqual(['builtin_a']);
+    expect(replacedBuiltins([{ ...active, status: 'archived' }], shop).size).toBe(0);
+    expect(replacedBuiltins([], shop).size).toBe(0);
   });
 });
 

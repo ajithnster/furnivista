@@ -226,6 +226,15 @@ export function placementWidth(p: CatalogueDraft, variantId?: string | null): nu
   return size.width;
 }
 
+/** Built-in products (by furniture id) that an active catalogue product now stands for: one of the built-in's shop
+ *  codes (its product code or a variant's SKU, from the site's products list) is a catalogue product's or variant's
+ *  SKU, case ignored, and that catalogue product has a 3D model (so it can be placed instead). `shop` maps a built-in
+ *  furniture id to its codes. */
+export function replacedBuiltins(products: CatalogueProduct[], shop: Record<string, string[]>): Set<string> {
+  const skus = new Set(products.filter(p => p.status === 'active' && (p.model || p.variants.some(v => v.model))).flatMap(p => [p.sku, ...p.variants.map(v => v.sku)]).map(s => s.trim().toLowerCase()));
+  return new Set(Object.entries(shop).filter(([, codes]) => codes.some(c => c && skus.has(c.trim().toLowerCase()))).map(([id]) => id));
+}
+
 /** A free SKU for a duplicated product: "<sku>-COPY", then "-COPY-2"… */
 export function copySku(sku: string, taken: Set<string>): string {
   const base = `${sku.slice(0, 40)}-COPY`;
