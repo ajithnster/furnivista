@@ -155,7 +155,7 @@ export interface WorkstationBuild {
   /** Phase 6 parameters, component choices and configuration identity (workstationBom.ts WorkstationConfig). */
   dims?: { seatW?: number; seatD?: number; height?: number; screenH?: number; pedestal?: 'right' | 'left' };
   components?: Partial<Record<NonNullable<WorkstationBuild['assembly']>[number]['kind'], string>>;
-  config?: { id: string; family?: string; familyVersion?: number; preset?: string; basedOn?: string; use?: 'standard' | 'customer'; customer?: string;
+  config?: { id: string; family?: string; familyVersion?: number; preset?: string; basedOn?: string; use?: 'standard' | 'customer'; customer?: string; project?: string;
     snapshot?: { of: string; parts: NonNullable<WorkstationBuild['parts']> }; priced?: { price: number; at: number } };
 }
 

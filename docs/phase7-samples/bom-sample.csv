@@ -1,0 +1,22 @@
+﻿No.,Line ID,Parent assembly,Component ID,SKU,Component,Category,Qty,Unit,Length (mm),Depth (mm),Height (mm),Size (mm),Material,Finish,Model version,Instances,Unit cost (₹),Counted,Notes
+1,worksurface:oak-tabletop-1200:1400x600x25:v1,Work surface,oak-tabletop-1200,WS-TOP-OAK-1200,Oak tabletop 1200,Work surfaces,4,pcs,1400,600,25,1400 × 600 × 25,,Walnut,1,top:f:0 top:f:1 top:b:0 top:b:1,1691.67,Component,
+2,worksurface:woodSupport:-:v0,Work surface,woodSupport,T-WOODSUPPORT,"MS wood support, 18 mm OSL",Uncategorised,8,pcs,,,,1200 × 200,"18 mm OSL board (E2), Edge banding",,,,286,Component,
+3,frame-ends:endPanel1200:25x1200x740:v0,Frame › End frames,endPanel1200,T-ENDPANEL1200,"End hanging panel, 18 mm, fabric",Structural components,2,pcs,25,1200,740,25 × 1200 × 740,"18 mm plain board (E2), Fabric",Frosty white,,end:L end:R,1232,Component,Cost sheet size: 1200 × 750
+4,frame-ends:b1LegDouble:60x1080x715:v1,Frame › End frames,b1LegDouble,WS-LEG-B1D,B1 leg double (2 aluminium legs with levellers),Structural components,2,pcs,60,1080,715,60 × 1080 × 715,Aluminium (B1 leg),Silver grey,1,end:L end:R,730.7,Component,
+5,frame-ends:endModesty:-:v0,Frame › End frames,endModesty,T-ENDMODESTY,MS end modesty,Uncategorised,2,pcs,,,,,,,,,,Component,
+6,frame-mid:midLegDouble:60x1100x715:v1,Frame › Middle legs,midLegDouble,T-MIDLEGDOUBLE,25 × 50 MS mid leg with fabric cover (double),Structural components,1,pcs,60,1100,715,60 × 1100 × 715,"MS, powder coated",Silver grey,1,mid:1,1126.71,Component,
+7,frame-rails:tieBar:-:v0,Frame › Rails and tie bars,tieBar,T-TIEBAR,MS tie bar,Uncategorised,4,pcs,,,,,,,,,,Component,
+8,frame-rails:accRail:-:v0,Frame › Rails and tie bars,accRail,T-ACCRAIL,Accessory rail,Uncategorised,2,pcs,,,,,"MS, powder coated",,,,145.22,Component,
+9,screens:glass350:1400x8x400:v1,Screens,glass350,WS-GLS-350,8 mm lacquered glass privacy panel,Screens and partitions,2,pcs,1400,8,400,1400 × 8 × 400,,Clear,1,spine:0 spine:1,1600,Component,
+10,screens:glassHolder:-:v0,Screens,glassHolder,T-GLASSHOLDER,Glass holder,Uncategorised,4,pcs,,,,,,,,,,Component,
+11,modesty:modestyDouble:1320x18x350:v0,Modesty panels,modestyDouble,T-MODESTYDOUBLE,"MS mid modesty, double",Screens and partitions,2,pcs,1320,18,350,1320 × 18 × 350,,Frosty white,,spine:0 spine:1,495,Component,
+12,cable:wireTrayDouble:1320x240x60:v0,Cable management,wireTrayDouble,T-WIRETRAYDOUBLE,"MS wire tray, double",Accessories,2,pcs,1320,240,60,1320 × 240 × 60,,,,spine:0 spine:1,506.79,Component,
+13,cable:flipbox:250x100x12:v0,Cable management,flipbox,T-FLIPBOX,Flipbox,Accessories,4,pcs,250,100,12,250 × 100 × 12,,,,seat:f:0 seat:f:1 seat:b:0 seat:b:1,810,Component,
+14,cable:grommetVertebrae:-:v0,Cable management,grommetVertebrae,T-GROMMETVERTEBRAE,Grommet / vertebrae,Uncategorised,4,pcs,,,,,,,,,,Component,
+15,cable:grommetCap:-:v0,Cable management,grommetCap,T-GROMMETCAP,Grommet cap,Uncategorised,4,pcs,,,,,,,,,25,Component,
+16,cable:endClamp:-:v0,Cable management,endClamp,T-ENDCLAMP,End clamp for wire tray hanging,Uncategorised,2,pcs,,,,,,,,,95,Component,
+17,cable:mastCover:-:v0,Cable management,mastCover,T-MASTCOVER,MS mast cover,Uncategorised,1,pcs,,,,,,,,,,Component,
+18,storage:pedestal:450x450x650:v1,Storage,pedestal,PED-2D,"Mobile pedestal, 2 drawer",Storage,4,pcs,450,450,650,450 × 450 × 650,,Frosty white,1,seat:f:0 seat:f:1 seat:b:0 seat:b:1,3803.84,Component,A product of its own: counted here with the workstation it stands under.
+19,accessories:namePlate:200x15x60:v0,Accessories and hardware,namePlate,T-NAMEPLATE,Name plate,Accessories,4,pcs,200,15,60,200 × 15 × 60,,,,seat:f:0 seat:f:1 seat:b:0 seat:b:1,100,Component,
+20,accessories:hardware:-:v0,Accessories and hardware,hardware,T-HARDWARE,Hardware (per seat),Uncategorised,4,set,,,,,,,,,200,Component,
+21,worksurface:scallopCut:-:v0,Work surface,scallopCut,T-SCALLOPCUT,Scallop cutting,Uncategorised,0,pcs,,,,,,,,,,Process,

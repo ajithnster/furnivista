@@ -102,17 +102,22 @@ export function resolvePiece(kind: PartKind, want: Size, preferred: string, from
   // The size it is resized or scaled from: the slot's piece (a component may come in several sizes).
   const own = from && from.part === preferred ? from : pieces.find(q => q.part === preferred) ?? pieces[0];
   const differs = (['w', 'd', 'h'] as const).filter(k => !same(own[k], want[k]));
-  const inLimits = differs.every(k => want[k] >= STRETCH_LIMITS[k][0] && want[k] <= STRETCH_LIMITS[k][1]);
-  const axesOk = differs.every(k => PARAM_AXES[kind].includes(k));
+  // Phase 7: the component's own permitted axes and size limits (Parts Library), within its kind's.
+  const info = partInfo(preferred), limits = info?.sizeLimits ?? {};
+  const inLimits = differs.every(k => want[k] >= STRETCH_LIMITS[k][0] && want[k] <= STRETCH_LIMITS[k][1]
+    && (!limits[k] || (want[k] >= limits[k]![0] - 1e-6 && want[k] <= limits[k]![1] + 1e-6)));
+  const axesOk = differs.every(k => PARAM_AXES[kind].includes(k) && (!info?.scaleAxes || info.scaleAxes.includes(k)));
   if (strategy === 'parametric' && axesOk && inLimits) return { part: preferred, size: want, how: 'resized', strategy };
-  if (strategy === 'scale' && axesOk) {
+  if (strategy === 'scale' && axesOk && inLimits) {
     const [lo, hi] = scaleRange(preferred);
     if (differs.every(k => want[k] / own[k] >= lo - 1e-6 && want[k] / own[k] <= hi + 1e-6)) return { part: preferred, size: want, how: 'resized', strategy };
   }
   const connection = partInfo(preferred)?.connection;
+  // Its own sizes first, then the variants its Parts Library entry names (Phase 7), then one of the same connection.
+  const named = partInfo(preferred)?.variants ?? [];
   const variants = pieces.filter(q => fits(q, want) && active(q.part))
     .sort((a, b) => rank(a.part) - rank(b.part));
-  function rank(id: string) { return id === preferred ? 0 : connection && partInfo(id)?.connection === connection ? 1 : 2; }
+  function rank(id: string) { return id === preferred ? 0 : named.includes(id) ? 1 : connection && partInfo(id)?.connection === connection ? 2 : 3; }
   if (variants.length) return { part: variants[0].part, size: want, how: variants[0].part === preferred ? 'same' : 'variant', strategy };
   const off = (q: Piece) => Math.abs(q.w - want.w) + Math.abs(q.d - want.d) + Math.abs(q.h - want.h);
   // The sizes it does come in, nearest first (each size once).

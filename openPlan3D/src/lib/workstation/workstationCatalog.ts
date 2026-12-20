@@ -5,7 +5,7 @@
  * their own. Without an endpoint (or while it cannot be reached) the built-in catalogue is used as is.
  */
 import { env } from '$env/dynamic/public';
-import { derived, writable } from 'svelte/store';
+import { derived, get, writable } from 'svelte/store';
 import { applyCatalog, type Catalog, type StretchedPart } from './workstationBom';
 import type { WorkstationBuild } from '$lib/models/types';
 import type { FamilyRules, ProductFamily } from './workstationParams';
@@ -13,7 +13,12 @@ import type { FamilyRules, ProductFamily } from './workstationParams';
 export const catalogEndpoint = (): string => (env.PUBLIC_CATALOG_ENDPOINT ?? '').replace(/\/+$/, '');
 
 /** A finished product as the database holds it. */
-export interface StoredProduct { id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string> }
+export interface StoredProduct {
+  id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string>;
+  /** Phase 7: its lifecycle status and the revision it is at (older databases: none, i.e. draft, revision 1). */
+  status?: ConfigStatus; revision?: number; createdAt?: number; updatedAt?: number;
+}
+export type ConfigStatus = 'draft' | 'submitted' | 'approved' | 'superseded' | 'archived';
 export type CatalogResponse = Catalog & { products: StoredProduct[]; families?: ProductFamily[] };
 
 /** The catalogue as last loaded, parts with their Parts Library description (see componentLibrary). */
@@ -78,7 +83,7 @@ export async function addComponent(c: NewComponent): Promise<string> {
   return added;
 }
 
-export const saveProductRemote = (p: { id?: string; name: string; build: WorkstationBuild; partColors: Record<string, string> }): Promise<StoredProduct> =>
+export const saveProductRemote = (p: { id?: string; name: string; build: WorkstationBuild; partColors: Record<string, string>; newRevision?: boolean }): Promise<StoredProduct> =>
   request('/products', { method: 'POST', body: JSON.stringify(p) });
 export const deleteProductRemote = (id: string): Promise<unknown> => request(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
@@ -101,4 +106,46 @@ export async function setFamilyStatus(id: string, status: 'active' | 'archived')
   const saved: ProductFamily = await request(`/families/${encodeURIComponent(id)}/${status === 'archived' ? 'archive' : 'restore'}`, { method: 'POST' });
   takeFamily(saved);
   return saved;
+}
+
+// ---- Configuration lifecycle and bills of materials (Phase 7) ----
+
+/** A revision kept when it was submitted for review (then approved or superseded). */
+export interface ProductRevision {
+  product: string; revision: number; name: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string>;
+  status: 'submitted' | 'approved' | 'superseded'; createdAt: number; decidedAt: number | null; decidedBy: string; note: string;
+}
+/** A kept bill of materials (data: the BOM as generated, manufacturingBom's Bom). */
+export interface StoredBom<T = unknown> {
+  id: string; product: string; productRevision: number; revision: number; status: 'draft' | 'final' | 'superseded';
+  buildSha: string; createdAt: number; finalAt: number | null; finalBy: string; data: T;
+}
+const id = (s: string) => encodeURIComponent(s);
+function takeProduct(p: StoredProduct) {
+  catalogData.update(c => c && { ...c, products: c.products.some(q => q.id === p.id) ? c.products.map(q => q.id === p.id ? p : q) : [...c.products, p] });
+  for (const fn of listeners) { const c = get(catalogData); if (c) fn(c); }
+}
+/** Move a configuration through its lifecycle (submit, approve, return to draft, supersede, archive, restore). */
+export async function setProductStatus(productId: string, status: ConfigStatus | 'restore', o: { by?: string; note?: string; revision?: number } = {}): Promise<StoredProduct> {
+  const p: StoredProduct = await request(`/products/${id(productId)}/status`, { method: 'POST', body: JSON.stringify({ status, ...o }) });
+  takeProduct(p);
+  return p;
+}
+/** A copy of a configuration as a new draft (new configuration id, based on the original). */
+export async function cloneProduct(productId: string, name: string, revision?: number,
+  as?: { use: 'standard' | 'customer'; customer?: string; project?: string }): Promise<StoredProduct> {
+  const p: StoredProduct = await request(`/products/${id(productId)}/clone`, { method: 'POST', body: JSON.stringify({ name, ...(revision ? { revision } : {}), ...(as ?? {}) }) });
+  takeProduct(p);
+  return p;
+}
+export const productRevisions = (productId: string): Promise<ProductRevision[]> => request(`/products/${id(productId)}/revisions`);
+export const listBoms = <T>(productId: string): Promise<StoredBom<T>[]> => request(`/boms?product=${id(productId)}`);
+export const saveBom = <T>(product: string, revision: number, data: T): Promise<StoredBom<T>> =>
+  request('/boms', { method: 'POST', body: JSON.stringify({ product, revision, data }) });
+export const finaliseBom = <T>(bomId: string, by?: string): Promise<StoredBom<T>> =>
+  request(`/boms/${id(bomId)}/final`, { method: 'POST', body: JSON.stringify(by ? { by } : {}) });
+
+/** Phase 7, predefined sizes: add a size a component is made at (cm), or take one away. */
+export async function changePiece(partId: string, piece: { kind: string; w: number; d: number; h: number }, remove = false): Promise<void> {
+  take(await request(`/parts/${encodeURIComponent(partId)}/pieces${remove ? '/remove' : ''}`, { method: 'POST', body: JSON.stringify(piece) }));
 }

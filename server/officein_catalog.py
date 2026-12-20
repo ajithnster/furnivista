@@ -16,6 +16,8 @@ what it became) so any edit can be looked up and undone.
                              updated, and renamed to name; a name another product has is refused (409).
                              200 → the product
     DELETE /products/<id>    take a product out of the catalogue
+    POST   /parts/<id>/pieces          {kind, w, d, h}: a size the component is made at (cm; Phase 7, predefined sizes)
+    POST   /parts/<id>/pieces/remove   {kind, w, d, h}: take a size away (a component keeps at least one)
     POST   /families         {name, description?, rules}: a product family (Phase 6): related workstation
                              configurations sharing permitted sides, seats, dimension ranges (mm), presets
                              and component choices. 200 → the family
@@ -23,6 +25,18 @@ what it became) so any edit can be looked up and undone.
                              changed elsewhere since is refused, 409). Each change makes the next version, so a
                              saved configuration can tell its family changed after it was configured
     POST   /families/<id>/(archive|restore)
+    POST   /products/<id>/status  {status, by?, note?, revision?}: the configuration's lifecycle (Phase 7): draft →
+                             submitted → approved (→ superseded by a later approved revision); submitted → draft (returned);
+                             any → archived; archived → restore. Submitting keeps the revision as it is; a submitted,
+                             approved or superseded configuration is changed only as its next revision (POST /products
+                             with newRevision: true), so an approved one is never overwritten. 200 → the product
+    GET    /products/<id>/revisions  the revisions kept (submitted, approved, superseded), with their builds
+    POST   /products/<id>/clone   {name, revision?}: a copy as a new draft configuration (new id, based on the original)
+    GET    /boms?product=<id>     the product's bills of materials, oldest first
+    GET    /boms/<id>             one, as generated
+    POST   /boms                  {product, revision, data}: keep a BOM generated from that configuration revision (never
+                             changed afterwards; the next BOM revision is a new one)
+    POST   /boms/<id>/final       {by?}: make it final (approved configuration revision, no blocking errors only)
     GET    /changes          the latest changes (newest first)
 
 The furniture catalogue (the Furniture Library: products of any manufacturer, with their picture and 3D model).
@@ -71,6 +85,7 @@ Environment:
     WRITES_PER_IP_HOUR  default 120
     PROJECT_WRITES_PER_IP_HOUR  default 20000 (autosaves; an office may share one address)
 """
+import base64
 import contextlib
 import hashlib
 import json
@@ -79,6 +94,7 @@ import os
 import re
 import secrets
 import sqlite3
+import struct
 import threading
 import time
 import urllib.parse
@@ -114,6 +130,12 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE TABLE IF NOT EXISTS families (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, description TEXT, rules TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active', version INTEGER NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS product_revisions (
+  product TEXT NOT NULL, revision INTEGER NOT NULL, name TEXT NOT NULL, build TEXT NOT NULL, part_colors TEXT NOT NULL,
+  status TEXT NOT NULL, created_at REAL NOT NULL, decided_at REAL, decided_by TEXT, note TEXT, PRIMARY KEY (product, revision));
+CREATE TABLE IF NOT EXISTS boms (
+  id TEXT PRIMARY KEY, product TEXT NOT NULL, product_revision INTEGER NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL,
+  data TEXT NOT NULL, build_sha TEXT NOT NULL, created_at REAL NOT NULL, final_at REAL, final_by TEXT, UNIQUE (product, revision));
 CREATE TABLE IF NOT EXISTS changes (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
   before TEXT, after TEXT);
@@ -208,6 +230,12 @@ def migrate(db):
         db.execute("ALTER TABLE parts ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
     if "scope" not in {r[1] for r in db.execute("PRAGMA table_info(catalog_categories)")}:
         db.execute("ALTER TABLE catalog_categories ADD COLUMN scope TEXT NOT NULL DEFAULT 'product'")
+    # Phase 7: a saved configuration's lifecycle status and the revision it is at (older products: draft, revision 1).
+    pcols = {r[1] for r in db.execute("PRAGMA table_info(products)")}
+    if "status" not in pcols:
+        db.execute("ALTER TABLE products ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'")
+    if "revision" not in pcols:
+        db.execute("ALTER TABLE products ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
 
 
 def kind_category(db, kinds):
@@ -401,8 +429,10 @@ def part_row(r):
 
 
 def product_row(r):
+    keys = r.keys()
     return {"id": r["id"], "build": {**json.loads(r["build"]), "name": r["name"]}, "partColors": json.loads(r["part_colors"]),
-            "updatedAt": r["updated_at"]}
+            "updatedAt": r["updated_at"], "createdAt": r["created_at"],
+            "status": r["status"] if "status" in keys else "draft", "revision": r["revision"] if "revision" in keys else 1}
 
 
 def catalog(db):
@@ -483,7 +513,7 @@ def check_build_params(build):
     if cfg is not None:
         if not isinstance(cfg, dict) or not isinstance(cfg.get("id"), str) or not 0 < len(cfg["id"]) <= 60:
             raise ValueError("A configuration has an id.")
-        for k in ("family", "preset", "basedOn", "customer"):
+        for k in ("family", "preset", "basedOn", "customer", "project"):
             if cfg.get(k) is not None and (not isinstance(cfg[k], str) or len(cfg[k]) > 80):
                 raise ValueError(f"A configuration's {k} is text.")
         if cfg.get("familyVersion") is not None and (isinstance(cfg["familyVersion"], bool) or not isinstance(cfg["familyVersion"], int)):
@@ -650,12 +680,22 @@ def save_product(body):
             raise Conflict(f"Another product is already called {named['name']}.")
         old = by_id or named
         if old:
-            db.execute("UPDATE products SET name = ?, name_key = ?, build = ?, part_colors = ?, updated_at = ? WHERE id = ?",
-                       (name, name.lower(), json.dumps(build), json.dumps(colors), now, old["id"]))
+            # Phase 7: a configuration submitted for review, approved or superseded is never changed in place: the change
+            # becomes its next revision (a draft), and the revision as it was stays in product_revisions.
+            status, revision = old["status"], old["revision"]
+            if status == "archived":
+                raise Conflict(f"{old['name']} is archived. Restore it before changing it.")
+            if status in FROZEN:
+                if body.get("newRevision") is not True:
+                    raise Conflict(f"Revision {revision} of {old['name']} is {status}: save the change as revision {next_revision(db, old['id'])}.")
+                status, revision = "draft", next_revision(db, old["id"])
+            db.execute("UPDATE products SET name = ?, name_key = ?, build = ?, part_colors = ?, updated_at = ?, status = ?, revision = ? WHERE id = ?",
+                       (name, name.lower(), json.dumps(build), json.dumps(colors), now, status, revision, old["id"]))
             pid, before = old["id"], product_row(old)
         else:
             pid, before = f"wsp-{secrets.token_hex(6)}", None
-            db.execute("INSERT INTO products VALUES (?,?,?,?,?,?,?)", (pid, name, name.lower(), json.dumps(build), json.dumps(colors), now, now))
+            db.execute("INSERT INTO products (id, name, name_key, build, part_colors, created_at, updated_at, status, revision) VALUES (?,?,?,?,?,?,?,?,?)",
+                       (pid, name, name.lower(), json.dumps(build), json.dumps(colors), now, now, "draft", 1))
         row = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
         record(db, "update" if old else "add", "product", pid, before, product_row(row))
         return product_row(row)
@@ -666,8 +706,268 @@ def delete_product(pid):
         old = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
         if not old:
             raise NotFound("No such product.")
+        kept = db.execute("SELECT 1 FROM product_revisions WHERE product = ? AND status IN ('approved', 'superseded')", (pid,)).fetchone()
+        if kept or db.execute("SELECT 1 FROM boms WHERE product = ?", (pid,)).fetchone():
+            raise Conflict(f"{old['name']} has an approved revision or a bill of materials: archive it instead of deleting it.")
+        db.execute("DELETE FROM product_revisions WHERE product = ?", (pid,))
         db.execute("DELETE FROM products WHERE id = ?", (pid,))
         record(db, "delete", "product", pid, product_row(old), None)
+
+
+# ---- Configuration lifecycle (Phase 7) ----
+#
+# A saved workstation product is a configuration at a revision. Its status: draft (being worked on), submitted (for
+# review), approved, superseded (a later revision was approved) or archived. Submitting keeps the revision as it is
+# (product_revisions); approving marks that copy approved and any earlier approved one superseded. A submitted,
+# approved or superseded configuration is never changed in place: a change is saved as its next revision (a draft).
+
+STATUSES = ("draft", "submitted", "approved", "superseded", "archived")
+FROZEN = ("submitted", "approved", "superseded")
+
+
+def next_revision(db, pid):
+    row = db.execute("SELECT MAX(revision) FROM product_revisions WHERE product = ?", (pid,)).fetchone()
+    cur = db.execute("SELECT revision FROM products WHERE id = ?", (pid,)).fetchone()
+    return max(row[0] or 0, cur[0] if cur else 0) + 1
+
+
+def revision_row(r):
+    return {"product": r["product"], "revision": r["revision"], "name": r["name"],
+            "build": {**json.loads(r["build"]), "name": r["name"]}, "partColors": json.loads(r["part_colors"]),
+            "status": r["status"], "createdAt": r["created_at"], "decidedAt": r["decided_at"],
+            "decidedBy": r["decided_by"] or "", "note": r["note"] or ""}
+
+
+def product_revisions(pid):
+    with connect() as db:
+        if not db.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
+            raise NotFound("No such product.")
+        return [revision_row(r) for r in db.execute("SELECT * FROM product_revisions WHERE product = ? ORDER BY revision", (pid,))]
+
+
+def set_product_status(pid, body):
+    """Move a configuration through its lifecycle: {status, by?, note?, revision?}. Allowed: draft → submitted;
+    submitted → approved or back to draft; approved → superseded; any → archived; archived → restored (status draft,
+    or the status its revision was given)."""
+    if not isinstance(body, dict) or body.get("status") not in STATUSES + ("restore",):
+        raise ValueError("Send {status}: submitted, approved, draft, superseded, archived or restore.")
+    want = body["status"]
+    by = text(body.get("by"), "Who", 80, optional=True) if body.get("by") not in (None, "") else ""
+    note = text(body.get("note"), "The note", 500, optional=True) if body.get("note") not in (None, "") else ""
+    now = time.time()
+    with _lock, connect() as db:
+        old = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+        if not old:
+            raise NotFound("No such product.")
+        status, rev = old["status"], old["revision"]
+        target = body.get("revision", rev)
+        if isinstance(target, bool) or not isinstance(target, int):
+            raise ValueError("A revision is a whole number.")
+        frozen = db.execute("SELECT * FROM product_revisions WHERE product = ? AND revision = ?", (pid, target)).fetchone()
+        new_status = status
+
+        def refuse():
+            raise Conflict(f"Revision {target} of {old['name']} is {frozen['status'] if frozen and target != rev else status}: it cannot be made {want}.")
+
+        if want == "submitted":
+            if target != rev or status != "draft":
+                refuse()
+            db.execute("INSERT INTO product_revisions (product, revision, name, build, part_colors, status, created_at, note) VALUES (?,?,?,?,?,?,?,?)",
+                       (pid, rev, old["name"], old["build"], old["part_colors"], "submitted", now, note or None))
+            new_status = "submitted"
+        elif want == "draft":          # returned for changes: the copy kept for review is dropped (it was never approved)
+            if target != rev or status != "submitted":
+                refuse()
+            db.execute("DELETE FROM product_revisions WHERE product = ? AND revision = ?", (pid, rev))
+            new_status = "draft"
+        elif want == "approved":
+            if not frozen or frozen["status"] != "submitted":
+                refuse()
+            db.execute("UPDATE product_revisions SET status = 'superseded' WHERE product = ? AND status = 'approved'", (pid,))
+            db.execute("UPDATE product_revisions SET status = 'approved', decided_at = ?, decided_by = ?, note = COALESCE(?, note) WHERE product = ? AND revision = ?",
+                       (now, by or None, note or None, pid, target))
+            if target == rev:
+                new_status = "approved"
+            elif status == "approved":      # an earlier approved revision being the current one is now superseded
+                new_status = "superseded"
+        elif want == "superseded":
+            if not frozen or frozen["status"] != "approved":
+                refuse()
+            db.execute("UPDATE product_revisions SET status = 'superseded', decided_at = ?, decided_by = ? WHERE product = ? AND revision = ?",
+                       (now, by or None, pid, target))
+            if target == rev:
+                new_status = "superseded"
+        elif want == "archived":
+            if status == "archived":
+                refuse()
+            new_status = "archived"
+        else:                           # restore
+            if status != "archived":
+                refuse()
+            mine = db.execute("SELECT status FROM product_revisions WHERE product = ? AND revision = ?", (pid, rev)).fetchone()
+            new_status = mine["status"] if mine else "draft"
+        db.execute("UPDATE products SET status = ?, updated_at = ? WHERE id = ?", (new_status, max(now, old["updated_at"] + 0.001), pid))
+        row = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+        record(db, "status", "product", pid, {"status": status, "revision": rev},
+               {"status": new_status, "revision": rev, "changed": want, "of": target, "by": by, "note": note})
+        return product_row(row)
+
+
+def clone_product(pid, body):
+    """A copy of a configuration (its current revision, or a kept one) as a new draft at revision 1: a new configuration
+    id, based on the original's. The original is not touched."""
+    if not isinstance(body, dict):
+        raise ValueError("Send {name, revision?, use?, customer?, project?}.")
+    name = text(body.get("name"), "The copy's name", 80)
+    now = time.time()
+    with _lock, connect() as db:
+        src = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+        if not src:
+            raise NotFound("No such product.")
+        build_text, colors = src["build"], src["part_colors"]
+        if body.get("revision") is not None and body["revision"] != src["revision"]:
+            kept = db.execute("SELECT * FROM product_revisions WHERE product = ? AND revision = ?", (pid, body["revision"])).fetchone()
+            if not kept:
+                raise NotFound("No such revision.")
+            build_text, colors = kept["build"], kept["part_colors"]
+        if db.execute("SELECT 1 FROM products WHERE name_key = ?", (name.lower(),)).fetchone():
+            raise Conflict(f"Another product is already called {name}.")
+        build = json.loads(build_text)
+        cfg = build.get("config") or {}
+        cfg = {**cfg, "id": f"cfg-{secrets.token_hex(5)}", "basedOn": cfg.get("id") or pid}
+        cfg.pop("priced", None)
+        use = body.get("use")
+        if use not in (None, "standard", "customer"):
+            raise ValueError("A copy is for standard or customer use.")
+        if use == "standard":           # publishing a customer design as a catalogue product: the customer is not carried
+            cfg["use"] = "standard"
+            cfg.pop("customer", None)
+            cfg.pop("project", None)
+        elif use == "customer":
+            cfg["use"] = "customer"
+            for k in ("customer", "project"):
+                if body.get(k) not in (None, ""):
+                    cfg[k] = text(body[k], "The " + k, 80)
+        build["config"] = cfg
+        check_build(build)
+        new_id = f"wsp-{secrets.token_hex(6)}"
+        db.execute("INSERT INTO products (id, name, name_key, build, part_colors, created_at, updated_at, status, revision) VALUES (?,?,?,?,?,?,?,?,?)",
+                   (new_id, name, name.lower(), json.dumps(build), colors, now, now, "draft", 1))
+        row = db.execute("SELECT * FROM products WHERE id = ?", (new_id,)).fetchone()
+        record(db, "clone", "product", new_id, {"from": pid}, product_row(row))
+        return product_row(row)
+
+
+# ---- Manufacturing bills of materials (Phase 7) ----
+#
+# A BOM is generated in the browser from a saved configuration (the same code that lays it out and prices it) and
+# kept here as it was generated: lines, hierarchy, validation and cost summary. It is never changed afterwards, so
+# a later change in the Parts Library or the configuration does not alter it; a new BOM revision is generated
+# instead. A BOM is made final only from an approved revision with no blocking errors.
+
+BOM_STATUSES = ("draft", "final", "superseded")
+
+
+def check_bom(data):
+    if not isinstance(data, dict):
+        raise ValueError("A BOM is {summary, lines, validation}.")
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not 0 < len(lines) <= 2000:
+        raise ValueError("A BOM has 1 to 2000 lines.")
+    for ln in lines:
+        if not isinstance(ln, dict) or not isinstance(ln.get("id"), str) or not isinstance(ln.get("name"), str):
+            raise ValueError("Each BOM line has an id and a name.")
+        q = ln.get("qty")
+        if isinstance(q, bool) or not isinstance(q, (int, float)) or q < 0:
+            raise ValueError(f"BOM line {ln['id']} has no quantity.")
+        for k in ("sku", "component"):
+            if ln.get(k) is not None and not isinstance(ln[k], str):
+                raise ValueError(f"A BOM line's {k} is text.")
+    v = data.get("validation")
+    if not isinstance(v, dict) or not isinstance(v.get("errors"), list) or not isinstance(v.get("warnings"), list):
+        raise ValueError("A BOM carries its validation: errors and warnings.")
+    if not isinstance(data.get("summary"), dict):
+        raise ValueError("A BOM carries its configuration summary.")
+    if len(json.dumps(data)) > 480 * 1024:
+        raise ValueError("The BOM is too large.")
+    return data
+
+
+def bom_row(r, with_data=True):
+    out = {"id": r["id"], "product": r["product"], "productRevision": r["product_revision"], "revision": r["revision"],
+           "status": r["status"], "buildSha": r["build_sha"], "createdAt": r["created_at"], "finalAt": r["final_at"],
+           "finalBy": r["final_by"] or ""}
+    if with_data:
+        out["data"] = json.loads(r["data"])
+    return out
+
+
+def list_boms(pid):
+    with connect() as db:
+        return [bom_row(r) for r in db.execute("SELECT * FROM boms WHERE product = ? ORDER BY revision", (pid,))]
+
+
+def get_bom(bid):
+    with connect() as db:
+        r = db.execute("SELECT * FROM boms WHERE id = ?", (bid,)).fetchone()
+        if not r:
+            raise NotFound("No such bill of materials.")
+        return bom_row(r)
+
+
+def add_bom(body):
+    """Keep a generated BOM: {product, revision, data}. revision: the configuration revision it was generated from (the
+    product's current one, or one kept in product_revisions). Its BOM revision is the product's next."""
+    if not isinstance(body, dict) or not isinstance(body.get("product"), str):
+        raise ValueError("Send {product, revision, data}.")
+    data = check_bom(body.get("data"))
+    rev = body.get("revision")
+    if isinstance(rev, bool) or not isinstance(rev, int):
+        raise ValueError("A BOM names the configuration revision it was generated from.")
+    now = time.time()
+    with _lock, connect() as db:
+        prod = db.execute("SELECT * FROM products WHERE id = ?", (body["product"],)).fetchone()
+        if not prod:
+            raise NotFound("No such product.")
+        kept = db.execute("SELECT build FROM product_revisions WHERE product = ? AND revision = ?", (prod["id"], rev)).fetchone()
+        if kept:
+            build_text = kept["build"]
+        elif rev == prod["revision"]:
+            build_text = prod["build"]
+        else:
+            raise NotFound("No such configuration revision.")
+        n = (db.execute("SELECT MAX(revision) FROM boms WHERE product = ?", (prod["id"],)).fetchone()[0] or 0) + 1
+        bid = f"bom-{secrets.token_hex(6)}"
+        db.execute("INSERT INTO boms (id, product, product_revision, revision, status, data, build_sha, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                   (bid, prod["id"], rev, n, "draft", json.dumps(data), hashlib.sha256(build_text.encode()).hexdigest(), now))
+        row = db.execute("SELECT * FROM boms WHERE id = ?", (bid,)).fetchone()
+        record(db, "add", "bom", bid, None, bom_row(row, False))
+        return bom_row(row)
+
+
+def finalise_bom(bid, body):
+    """Make a BOM final: only one generated from an approved configuration revision, with no blocking errors. An earlier
+    final BOM of the product is then superseded."""
+    by = text((body or {}).get("by"), "Who", 80, optional=True) if isinstance(body, dict) and body.get("by") not in (None, "") else ""
+    now = time.time()
+    with _lock, connect() as db:
+        r = db.execute("SELECT * FROM boms WHERE id = ?", (bid,)).fetchone()
+        if not r:
+            raise NotFound("No such bill of materials.")
+        if r["status"] != "draft":
+            raise Conflict(f"BOM revision {r['revision']} is already {r['status']}.")
+        data = json.loads(r["data"])
+        if data["validation"]["errors"]:
+            raise Conflict(f"BOM revision {r['revision']} has {len(data['validation']['errors'])} blocking problem(s): it cannot be made final.")
+        approved = db.execute("SELECT 1 FROM product_revisions WHERE product = ? AND revision = ? AND status = 'approved'",
+                              (r["product"], r["product_revision"])).fetchone()
+        if not approved:
+            raise Conflict(f"Configuration revision {r['product_revision']} is not approved: its BOM cannot be made final.")
+        db.execute("UPDATE boms SET status = 'superseded' WHERE product = ? AND status = 'final'", (r["product"],))
+        db.execute("UPDATE boms SET status = 'final', final_at = ?, final_by = ? WHERE id = ?", (now, by or None, bid))
+        row = db.execute("SELECT * FROM boms WHERE id = ?", (bid,)).fetchone()
+        record(db, "final", "bom", bid, bom_row(r, False), bom_row(row, False))
+        return bom_row(row)
 
 
 def changes(limit=200):
@@ -991,6 +1291,29 @@ MOUNTINGS = ("floor", "on-frame", "top-edge", "under-top", "in-top", "on-screen"
 MODEL_HISTORY = 10
 RESIZES = ("parametric", "scale", "variants")
 FINISH_GROUPS = ("wood", "solid", "metal", "glass", "fabric")
+# Phase 7: what a component is in a manufacturing BOM, and the unit it is counted in.
+BOM_ROLES = ("component", "visual", "process")
+UOMS = ("pcs", "set", "pair", "m", "sqm", "kg")
+HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def glb_materials(db, digest):
+    """The material names of an uploaded GLB (its JSON chunk), or None when it cannot be read."""
+    r = db.execute("SELECT data FROM project_assets WHERE hash = ?", (digest,)).fetchone()
+    if not r:
+        return None
+    try:
+        raw = r["data"]
+        raw = base64.b64decode(raw.split(",", 1)[1] if raw.startswith("data:") else raw)
+        if raw[:4] != b"glTF":
+            return None
+        length, kind = struct.unpack_from("<II", raw, 12)
+        if kind != 0x4E4F534A:
+            return None
+        doc = json.loads(raw[20:20 + length])
+        return [m.get("name") or "" for m in doc.get("materials", [])]
+    except (ValueError, struct.error, IndexError):
+        return None
 
 
 def existing_part(db, pid):
@@ -1095,7 +1418,56 @@ def check_component(db, pid, body, old_info):
         for f in slots:
             if not isinstance(f, dict) or f.get("group") not in FINISH_GROUPS:
                 raise ValueError("A finishable material is a material name of its model and a finish group.")
-            out["finishSlots"].append({"material": text(f.get("material"), "A material name", 80), "group": f["group"]})
+            slot = {"material": text(f.get("material"), "A material name", 80), "group": f["group"]}
+            # Phase 7: the finishes the manufacturer offers on it (colours of that group) and the one it comes in.
+            opts = f.get("options")
+            if opts not in (None, []):
+                if not isinstance(opts, list) or len(opts) > 24 or not all(isinstance(o, str) and HEX.match(o) for o in opts):
+                    raise ValueError("A material's finishes are up to 24 colours (#rrggbb).")
+                slot["options"] = sorted({o.lower() for o in opts}, key=[o.lower() for o in opts].index)
+            if f.get("default") not in (None, ""):
+                if not isinstance(f["default"], str) or not HEX.match(f["default"]):
+                    raise ValueError("A material's default finish is a colour (#rrggbb).")
+                if slot.get("options") and f["default"].lower() not in slot["options"]:
+                    raise ValueError(f"The default finish of {slot['material']} must be one of its finishes.")
+                slot["default"] = f["default"].lower()
+            if any(o["material"].lower() == slot["material"].lower() for o in out["finishSlots"]):
+                raise ValueError(f"{slot['material']} is named twice.")
+            out["finishSlots"].append(slot)
+    axes = body.get("scaleAxes")
+    if axes not in (None, []):
+        if not isinstance(axes, list) or not axes or any(a not in ("w", "d", "h") for a in axes):
+            raise ValueError("The sizes it may change are length (w), depth (d) and height (h).")
+        out["scaleAxes"] = [a for a in ("w", "d", "h") if a in axes]
+    limits = body.get("sizeLimits")
+    if limits not in (None, {}):
+        if not isinstance(limits, dict) or any(k not in ("w", "d", "h") for k in limits):
+            raise ValueError("Size limits are given for length (w), depth (d) and height (h).")
+        out["sizeLimits"] = {}
+        for k, v in limits.items():
+            if not isinstance(v, list) or len(v) != 2:
+                raise ValueError("A size limit is a least and a most size.")
+            lo, hi = number(v[0], 0.1, 1000, "The least size (cm)"), number(v[1], 0.1, 1000, "The most size (cm)")
+            if lo > hi:
+                raise ValueError("A size limit's least size is above its most.")
+            out["sizeLimits"][k] = [lo, hi]
+    variants = body.get("variants")
+    if variants not in (None, []):
+        if not isinstance(variants, list) or len(variants) > 30 or not all(isinstance(v, str) for v in variants):
+            raise ValueError("Variants are a list of up to 30 part codes.")
+        known = {r[0] for r in db.execute("SELECT id FROM parts")}
+        bad = [v for v in variants if v not in known or v == pid]
+        if bad:
+            raise ValueError(f"Variants must be other components ({bad[0]} is not).")
+        out["variants"] = list(dict.fromkeys(variants))
+    if body.get("bomRole") not in (None, ""):
+        if body["bomRole"] not in BOM_ROLES:
+            raise ValueError("In a bill of materials a component is a physical component, visual only or a process.")
+        out["bomRole"] = body["bomRole"]
+    if body.get("uom") not in (None, ""):
+        if body["uom"] not in UOMS:
+            raise ValueError("The unit of measure is pcs, set, pair, m, sqm or kg.")
+        out["uom"] = body["uom"]
     # The model: kept, replaced (next version, the old one into the history) or removed (history kept).
     model = check_model(db, body.get("model"), "The 3D model")
     old_model, version = old_info.get("model"), old_info.get("modelVersion") or 0
@@ -1115,6 +1487,14 @@ def check_component(db, pid, body, old_info):
         out["modelVersion"] = version
     if history:
         out["modelHistory"] = history
+    # Finishable materials must be materials of its model (checked again whenever a new model version is uploaded).
+    if out.get("finishSlots") and out.get("model"):
+        names = glb_materials(db, out["model"]["hash"])
+        if names is not None:
+            have = {n.lower() for n in names}
+            missing = [f["material"] for f in out["finishSlots"] if f["material"].lower() not in have]
+            if missing:
+                raise ValueError(f"The 3D model has no material called {missing[0]} (it has: {', '.join(n for n in names if n) or 'none named'}).")
     if len(json.dumps(out)) > 32 * 1024:
         raise ValueError("The description is too large.")
     return out
@@ -1135,6 +1515,32 @@ def update_component(pid, body):
         row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
         record(db, "update", "component", pid, part_row(old), row)
         return row
+
+
+def change_piece(pid, body, remove=False):
+    """Phase 7, predefined sizes: add a size a component is made at ({kind, w, d, h} cm), or take one away. A component
+    keeps at least one size; saved designs keep their own parts' sizes either way. 200 → the catalogue."""
+    with _lock, connect() as db:
+        existing_part(db, pid)
+        piece = check_piece({**(body if isinstance(body, dict) else {}), "part": pid}, pid)
+        same = (pid, piece["kind"], piece["w"], piece["d"], piece["h"])
+        if remove:
+            if not db.execute("SELECT 1 FROM pieces WHERE part = ? AND kind = ? AND w = ? AND d = ? AND h = ?", same).fetchone():
+                raise NotFound("The component has no such size.")
+            if db.execute("SELECT COUNT(*) FROM pieces WHERE part = ?", (pid,)).fetchone()[0] <= 1:
+                raise Conflict("A component keeps at least one size.")
+            db.execute("DELETE FROM pieces WHERE part = ? AND kind = ? AND w = ? AND d = ? AND h = ?", same)
+            record(db, "delete", "piece", pid, piece, None)
+        else:
+            kinds = {r[0] for r in db.execute("SELECT kind FROM pieces WHERE part = ?", (pid,))}
+            if kinds and piece["kind"] not in kinds:
+                raise ValueError(f"{pid} is laid out as {', '.join(sorted(kinds))}: a size of it is one of those.")
+            cur = db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES (?,?,?,?,?)", same)
+            if not cur.rowcount:
+                raise Conflict("The component already has this size.")
+            record(db, "add", "piece", pid, None, piece)
+        db.execute("UPDATE parts SET updated_at = ? WHERE id = ?", (time.time(), pid))
+        return catalog(db)
 
 
 def component_id(db, name):
@@ -1458,6 +1864,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, catalog(db))
         if path == "/changes":
             return self.send(200, changes())
+        try:
+            m = re.match(r"^/products/([A-Za-z0-9-]{1,40})/revisions$", path)
+            if m:
+                return self.send(200, product_revisions(m.group(1)))
+            if path == "/boms":
+                q = re.search(r"(?:^|&)product=([A-Za-z0-9-]{1,40})(?:&|$)", self.path.partition("?")[2])
+                if not q:
+                    return self.error(400, "Name the product: /boms?product=<id>.")
+                return self.send(200, list_boms(q.group(1)))
+            m = re.match(r"^/boms/([A-Za-z0-9-]{1,40})$", path)
+            if m:
+                return self.send(200, get_bom(m.group(1)))
+        except NotFound as e:
+            return self.error(404, str(e))
         if path == "/items":
             return self.send(200, list_items())
         if path == "/categories":
@@ -1567,6 +1987,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.write(lambda: self.send(200, save_product(self.body())))
         if path == "/families":
             return self.write(lambda: self.send(200, add_family(self.body())))
+        m = re.match(r"^/products/([A-Za-z0-9-]{1,40})/(status|clone)$", path)
+        if m:
+            fn = set_product_status if m.group(2) == "status" else clone_product
+            return self.write(lambda: self.send(200, fn(m.group(1), self.body())))
+        if path == "/boms":
+            return self.write(lambda: self.send(200, add_bom(self.body())))
+        m = re.match(r"^/boms/([A-Za-z0-9-]{1,40})/final$", path)
+        if m:
+            return self.write(lambda: self.send(200, finalise_bom(m.group(1), self.body() if int(self.headers.get("Content-Length") or 0) else {})))
         m = re.match(r"^/families/([A-Za-z0-9-]{1,40})/(archive|restore)$", path)
         if m:
             return self.write(lambda: self.send(200, set_family_status(m.group(1), "archived" if m.group(2) == "archive" else "active")))
@@ -1575,6 +2004,10 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/items/([^/]+)/(archive|restore)$", path)
         if m:
             return self.write(lambda: self.send(200, set_item_status(m.group(1), "archived" if m.group(2) == "archive" else "active")))
+        m = re.match(r"^/parts/([^/]+)/pieces(/remove)?$", path)
+        if m:
+            pid = urllib.parse.unquote(m.group(1))
+            return self.write(lambda: self.send(200, change_piece(pid, self.body(), remove=bool(m.group(2)))))
         m = re.match(r"^/parts/([^/]+)/(archive|restore)$", path)
         if m:
             pid = urllib.parse.unquote(m.group(1))

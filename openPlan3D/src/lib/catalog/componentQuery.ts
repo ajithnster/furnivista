@@ -9,7 +9,7 @@
  * from Phase 4, the part id and model version they were placed with), so archiving a component never
  * changes a design.
  */
-import type { CatalogPart, CatalogPiece, Connection, FreePart, Mounting, PartInfo, PartKind } from '$lib/workstation/workstationBom';
+import type { BomRole, CatalogPart, CatalogPiece, Connection, FinishSlotGroup, FreePart, Mounting, PartInfo, PartKind, Uom } from '$lib/workstation/workstationBom';
 import { CURRENCY_PATTERN, type CatalogueCategory } from './catalogueQuery';
 
 export const COMPONENT_UNITS = ['mm', 'cm', 'm', 'in'] as const;
@@ -102,7 +102,21 @@ export interface ComponentDraft {
    *  components it is explicitly compatible with ('' and 0: not given). */
   modelFit: '' | NonNullable<PartInfo['modelFit']>; modelTurn: 0 | 90 | 180 | 270; connection: '' | Connection; mounting: '' | Mounting;
   fitsWith: string[];
+  /** Phase 7, sizes: how it meets another size ('' : from its model), the scaling range (ratios), the sizes it may
+   *  change ([] : its kind's), the least and most of each (mm, as typed) and components offered as its variants. */
+  resize: '' | 'parametric' | 'scale' | 'variants'; scaleMin: NumText; scaleMax: NumText; scaleAxes: Axis[];
+  limits: Record<Axis, [NumText, NumText]>; variants: string[];
+  /** Phase 7, finishes: its model's finishable materials, the finishes offered on each and the one it comes in. */
+  finishSlots: { material: string; group: FinishSlotGroup; options: string[]; default: string }[];
+  /** Phase 7, manufacturing: what it is in a bill of materials and the unit it is counted in ('' : the default). */
+  bomRole: '' | BomRole; uom: '' | Uom;
 }
+export type Axis = 'w' | 'd' | 'h';
+export const AXES: Axis[] = ['w', 'd', 'h'];
+export const RESIZES = ['variants', 'parametric', 'scale'] as const;
+export const FINISH_SLOT_GROUPS: FinishSlotGroup[] = ['wood', 'solid', 'metal', 'glass', 'fabric'];
+export const BOM_ROLES: BomRole[] = ['component', 'visual', 'process'];
+export const UOMS: Uom[] = ['pcs', 'set', 'pair', 'm', 'sqm', 'kg'];
 export const MODEL_FITS = ['fixed', 'uniform', 'stretch'] as const;
 export const MODEL_TURNS = [0, 90, 180, 270] as const;
 export const CONNECTIONS: Connection[] = ['bolt', 'clamp', 'bracket', 'cutout', 'clip', 'freestanding'];
@@ -110,6 +124,7 @@ export const MOUNTINGS: Mounting[] = ['floor', 'on-frame', 'top-edge', 'under-to
 export type ComponentField = keyof ComponentDraft;
 
 const str = (v: number | undefined) => v === undefined || v === null ? '' : String(v);
+const cmToMm = (v: number | undefined) => v === undefined ? undefined : Math.round(v * 100) / 10;
 export function draftOf(c: Component): ComponentDraft {
   const i = c.info;
   return {
@@ -118,6 +133,11 @@ export function draftOf(c: Component): ComponentDraft {
     l: str(i.dimensions?.l), w: str(i.dimensions?.w), h: str(i.dimensions?.h), weight: str(i.weight), unitPrice: str(i.unitPrice),
     currency: i.currency ?? '', image: i.image ?? null, model: i.model ?? null,
     modelFit: i.modelFit ?? '', modelTurn: i.modelTurn ?? 0, connection: i.connection ?? '', mounting: i.mounting ?? '', fitsWith: [...(i.fitsWith ?? [])],
+    resize: i.resize ?? '', scaleMin: str(i.scaleRange?.[0]), scaleMax: str(i.scaleRange?.[1]), scaleAxes: [...(i.scaleAxes ?? [])],
+    limits: Object.fromEntries(AXES.map(a => [a, [str(cmToMm(i.sizeLimits?.[a]?.[0])), str(cmToMm(i.sizeLimits?.[a]?.[1]))]])) as Record<Axis, [NumText, NumText]>,
+    variants: [...(i.variants ?? [])],
+    finishSlots: (i.finishSlots ?? []).map(f => ({ material: f.material, group: f.group, options: [...(f.options ?? [])], default: f.default ?? '' })),
+    bomRole: i.bomRole ?? '', uom: i.uom ?? '',
   };
 }
 
@@ -153,6 +173,25 @@ export function checkComponent(d: ComponentDraft, cats: CatalogueCategory[], tak
   if (d.colour.trim().length > 60) e.colour = 'Use at most 60 characters.';
   if (d.description.length > 2000) e.description = 'Use at most 2000 characters.';
   for (const k of ['manufacturer', 'material', 'finish'] as const) if (d[k].trim().length > 80) e[k] = 'Use at most 80 characters.';
+  // Phase 7: sizes and finishes.
+  const lo = num(d.scaleMin), hi = num(d.scaleMax);
+  if (lo !== undefined || hi !== undefined) {
+    if (lo === undefined || hi === undefined || !(lo >= 0.1 && lo <= 1) || !(hi >= 1 && hi <= 10)) e.scaleMin = 'Give the least (0.1 to 1) and the most (1 to 10) it may be scaled.';
+  }
+  for (const a of AXES) {
+    const [l, h] = d.limits[a].map(num);
+    if ((l !== undefined && !(l >= 1 && l <= 10000)) || (h !== undefined && !(h >= 1 && h <= 10000)) || (l !== undefined && h !== undefined && l > h)) {
+      e.limits = 'Each size limit is a least and a most size (mm), the least not above the most.'; break;
+    }
+  }
+  const seen = new Set<string>();
+  for (const f of d.finishSlots) {
+    const m = f.material.trim().toLowerCase();
+    if (!m) { e.finishSlots = 'Name the model material each finish applies to.'; break; }
+    if (seen.has(m)) { e.finishSlots = `${f.material} is named twice.`; break; }
+    seen.add(m);
+    if (f.default && f.options.length && !f.options.includes(f.default)) { e.finishSlots = `The default finish of ${f.material} must be one of its finishes.`; break; }
+  }
   return e;
 }
 
@@ -174,6 +213,21 @@ export function infoOf(d: ComponentDraft): Record<string, unknown> {
   if (d.connection) out.connection = d.connection;
   if (d.mounting) out.mounting = d.mounting;
   if (d.fitsWith.length) out.fitsWith = [...d.fitsWith];
+  if (d.resize) out.resize = d.resize;
+  const lo = num(d.scaleMin), hi = num(d.scaleMax);
+  if (lo !== undefined && hi !== undefined) out.scaleRange = [lo, hi];
+  if (d.scaleAxes.length) out.scaleAxes = AXES.filter(a => d.scaleAxes.includes(a));
+  const limits: Partial<Record<Axis, [number, number]>> = {};
+  for (const a of AXES) {
+    const [l, h] = d.limits[a].map(num);
+    if (l !== undefined || h !== undefined) limits[a] = [(l ?? 1) / 10, (h ?? 10000) / 10];
+  }
+  if (Object.keys(limits).length) out.sizeLimits = limits;
+  if (d.variants.length) out.variants = [...d.variants];
+  if (d.finishSlots.length) out.finishSlots = d.finishSlots.map(f => ({ material: f.material.trim(), group: f.group,
+    ...(f.options.length ? { options: [...f.options] } : {}), ...(f.default ? { default: f.default } : {}) }));
+  if (d.bomRole) out.bomRole = d.bomRole;
+  if (d.uom) out.uom = d.uom;
   return out;
 }
 

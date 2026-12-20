@@ -13,7 +13,7 @@ import { SEAT_D, SEAT_W, END_PANEL, freePartsOf, freeSize, seatsAlong, seatsOf }
 import { dimsOf } from './workstationParams';
 import {
   DEFAULT_OPTIONS, SEAT_CHOICES, clusterCosting, clusterName, clusterParts, requirements, PARTS, assemblyFlags, resizeAssembly,
-  type AssemblyPart, type ClusterOrder, type Requirements, type Sides, type WorkstationConfig,
+  type AssemblyPart, type ClusterOrder, type FinishSlot, type Requirements, type Sides, type WorkstationConfig,
 } from './workstationBom';
 
 export const WORKSTATION_ID = 'workstation_b1';
@@ -187,6 +187,16 @@ export const PART_PALETTES: Record<WorkstationPart | 'fabric', [string, Translat
 export function finishGroup(part: WorkstationPart, color: string): FinishGroup {
   const hit = [...PART_PALETTES[part], ...(part === 'screen' ? PART_PALETTES.fabric : [])].find(([v]) => v.toLowerCase() === color.toLowerCase());
   return hit?.[2] ?? (part === 'frame' ? 'metal' : 'solid');
+}
+/** The finish one finishable material takes: the chosen one where it is of the material's group and offered on it,
+ *  else the material's default (if any). */
+export function slotFinish(slot: FinishSlot, which: WorkstationPart | null, chosen: string | undefined): string | undefined {
+  if (which && chosen) {
+    const group = finishGroup(which, chosen);
+    const takes = slot.group === group || (slot.group === 'metal' && group === 'chrome');
+    if (takes && (!slot.options?.length || slot.options.includes(chosen.toLowerCase()))) return chosen;
+  }
+  return slot.default;
 }
 /** The finish's name key, if the colour is one offered for the part. */
 export const finishName = (part: WorkstationPart, color: string): TranslationKey | undefined =>

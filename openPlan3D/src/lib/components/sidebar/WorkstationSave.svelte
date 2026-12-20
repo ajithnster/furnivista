@@ -8,7 +8,7 @@
   import type { WorkstationBuild } from '$lib/models/types';
   import { setWorkplaceStage } from '$lib/stores/workplaceStage';
   import { defaultProductName, formatRupees } from '$lib/workstation/workstationItem';
-  import { NameTakenError, editingProduct, librarySyncError, saveWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
+  import { NameTakenError, editingProduct, isFrozen, librarySyncError, saveWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import { PARTS, clusterCosting, stretchedParts, type StretchedPart, type WorkstationConfig } from '$lib/workstation/workstationBom';
   import { addParts, catalogEndpoint, catalogVersion, productFamilies } from '$lib/workstation/workstationCatalog';
   import { buildIssues, hasErrors } from '$lib/workstation/workstationConfigCheck';
@@ -22,13 +22,15 @@
   /** A standard catalogue product, or one customer's design (kept apart from the catalogue). */
   let use = $state<'standard' | 'customer'>('standard');
   let customer = $state('');
+  /** Phase 7: the customer's project or order reference. */
+  let project = $state('');
   // Editing a product: its name, to keep or change.
   let editingId = '';
   $effect(() => {
     const e = $editingProduct;
     if ((e?.id ?? '') !== editingId) {
       editingId = e?.id ?? ''; name = e?.name ?? ''; saved = ''; failed = ''; offers = null;
-      use = build.config?.use ?? 'standard'; customer = build.config?.customer ?? '';
+      use = build.config?.use ?? 'standard'; customer = build.config?.customer ?? ''; project = build.config?.project ?? '';
     }
   });
   /** A configuration with errors (Phase 6: out of its family's range, a size no component meets, …) is not saved. */
@@ -40,6 +42,9 @@
   // Editing a product, an empty field keeps its name.
   let suggested = $derived(editing?.name || build.name || defaultProductName(build));
   let replaces = $derived($workstationProducts.some(p => p.build.name.toLowerCase() === (name.trim() || suggested).toLowerCase()));
+  /** Phase 7: the product being edited is submitted, approved or superseded: saving makes its next revision. */
+  let frozen = $derived(editing ? $workstationProducts.find(p => p.id === editing!.id) : undefined);
+  let nextRevision = $derived(isFrozen(frozen) ? (frozen!.revision ?? 1) + 1 : null);
 
   /** Stretched sizes not yet parts of their own, to offer before saving. */
   type Offer = { s: StretchedPart; add: boolean; price: number | null; estimate: number | null };
@@ -59,6 +64,9 @@
     if (!asNew && editing && $workstationProducts.some(p => p.id !== editing!.id && p.build.name.toLowerCase() === finalName.toLowerCase())) {
       failed = $t('workstation.nameTaken', { name: finalName }); return;
     }
+    // A product of this name that is approved (or submitted) is not replaced by a new design of the same name.
+    const named = !editing || asNew ? $workstationProducts.find(p => p.build.name.toLowerCase() === finalName.toLowerCase()) : undefined;
+    if (named && isFrozen(named)) { failed = $t('config.frozenName', { name: named.build.name, status: $t(`config.status.${named.status ?? 'draft'}`) }); return; }
     const fresh = catalogEndpoint() ? stretchedParts(build as WorkstationConfig).filter(s => !PARTS[s.part.id]) : [];
     if (fresh.length) {
       offers = fresh.map(s => ({ s, add: true, price: priceFor(s), estimate: priceFor(s) }));
@@ -76,11 +84,12 @@
       ...(prev ?? {}), id: asNew || !prev?.id ? newConfigId() : prev.id,
       ...(asNew && prev?.id ? { basedOn: prev.id } : {}),
       use, ...(use === 'customer' && customer.trim() ? { customer: customer.trim() } : { customer: undefined }),
+      ...(use === 'customer' && project.trim() ? { project: project.trim() } : { project: undefined }),
     };
     try {
       const kept = withSnapshot(build as WorkstationConfig, record);
       kept.config = { ...kept.config!, priced: { price: Math.round(clusterCosting(kept).price), at: Date.now() } };
-      product = saveWorkstationProduct(kept as WorkstationBuild, name.trim() || suggested, partColors, asNew ? undefined : editing?.id);
+      product = saveWorkstationProduct(kept as WorkstationBuild, name.trim() || suggested, partColors, asNew ? undefined : editing?.id, !asNew && nextRevision !== null);
     } catch (e) {
       failed = e instanceof NameTakenError ? $t('workstation.nameTaken', { name: e.taken }) : String(e); return;
     }
@@ -124,6 +133,7 @@
   </div>
   {#if use === 'customer'}
     <input id="wsave-customer" class="wsave-customer" type="text" bind:value={customer} maxlength="80" placeholder={$t('config.customerName')} aria-label={$t('config.customerName')} />
+    <input id="wsave-project" class="wsave-customer" type="text" bind:value={project} maxlength="80" placeholder={$t('config.projectRef')} aria-label={$t('config.projectRef')} />
   {/if}
   {#if offers}
     <div class="wsave-new" role="group" aria-labelledby="wsave-new-title" use:shown>
@@ -156,8 +166,9 @@
     </div>
   {:else}
     {#if blocked}<p class="wsave-error" role="alert">{$t('config.blocked')}</p>{/if}
+    {#if nextRevision !== null}<p class="wsave-note" data-testid="wsave-revision">{$t('config.savesRevision', { revision: nextRevision - 1, status: $t(`config.status.${frozen?.status ?? 'approved'}`), next: nextRevision })}</p>{/if}
     <button type="button" class="wsave-button" disabled={blocked} onclick={() => save()}>
-      {editing ? $t('workstation.updateEdited', { name: editing.name }) : replaces ? $t('workstation.updateProduct') : $t('workstation.saveProduct')}</button>
+      {nextRevision !== null ? $t('config.saveRevision', { revision: nextRevision }) : editing ? $t('workstation.updateEdited', { name: editing.name }) : replaces ? $t('workstation.updateProduct') : $t('workstation.saveProduct')}</button>
     {#if editing}<button type="button" class="wsave-plain" disabled={blocked} onclick={() => save(true)}>{$t('workstation.saveAsNew')}</button>{/if}
     {#if failed}<p class="wsave-error" role="alert">{failed}</p>{/if}
   {/if}
