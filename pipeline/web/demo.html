@@ -110,6 +110,7 @@
   body.meet .meetcard { display: block; }
   body.meet .meetcard.hide { display: none; }
   body.meet .meetviews { display: flex; }
+  body.meet .meetviews[hidden] { display: none; }
   body.meet .stage, body.meet .roomcard { display: none; }
   .meetviews .chip { font-weight: 600; }
   /* Meeting room → Room photo: the room composer (upload, remove furniture, place pieces, AI picture). */
@@ -420,6 +421,10 @@ const scenes = Object.fromEntries([...ROOMS, MEET_PHOTO].map(r => [r.id, {
   bg: r.photoOnly ? BGS[1] : BGS[0], bgImg: null, upload: null, wall: null, floor: 0, wood: null, started: false }]));
 let roomIdx = 0;
 let meetMode = false, meetView = "plan";        // Meeting room tab: "plan" (floor plan) or "photo"
+// Shown inside the OfficeIn planner (?embed=1, meeting.html): the planner has its own navigation, so this
+// page leaves out its plan editor tab; #photo opens on the Room photo view.
+const EMBED = new URLSearchParams(location.search).has("embed");
+if (EMBED && location.hash === "#photo") meetView = "photo";
 const R = () => (meetMode && meetView === "photo" ? MEET_PHOTO : ROOMS[roomIdx]);
 const S = () => scenes[R().id];
 
@@ -948,11 +953,12 @@ function renderUI() {
   const room = R(), s = S();
   const tabs = [...(SITE.rooms ? ROOMS : []).map((r, i) => chip(r.name, !planMode && !meetMode && i === roomIdx, () => switchRoom(i), "tab")),
                 ...(SITE.meeting !== false ? [chip("Meeting room", meetMode, openMeeting, "tab")] : []),
-                chip(SITE.planName, planMode, openPlan, "tab")];
+                ...(EMBED ? [] : [chip(SITE.planName, planMode, openPlan, "tab")])];
   $("#roomTabs").replaceChildren(...tabs);
   $("#roomTabs").hidden = tabs.length < 2;           // a lone tab is just a label: leave the bar out
   $("#meetViews").replaceChildren(chip("Floor plan", meetView === "plan", () => setMeetView("plan")),
                                   chip("Room photo", meetView === "photo", () => setMeetView("photo")));
+  $("#meetViews").hidden = EMBED;                     // embedded, the host page has its own planner / composer switch
   document.body.classList.toggle("meetphoto", meetMode && meetView === "photo");
   document.querySelectorAll("#bgs .chip").forEach(c => c.classList.toggle("hide", c.dataset.id === "room" && !room.floors.length));
   if (meetMode) renderMeet();

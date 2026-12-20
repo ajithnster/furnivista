@@ -99,6 +99,21 @@ class CatalogTest(unittest.TestCase):
         last = call("GET", "/changes")[1][0]
         self.assertEqual((last["action"], last["before"]["build"]["seats"]), ("delete", 8))
 
+    def test_project_details_beside_the_plan(self):
+        plan = {"id": "meta-test-1", "name": "Acme HQ", "updatedAt": "2026-12-19T10:00:00.000Z", "floors": []}
+        self.assertEqual(call("PUT", "/projects/meta-test-1", {"rev": None, "project": plan})[0], 200)
+        code, m = call("PUT", "/projects/meta-test-1/meta", {"customer": "  Acme   Ltd ", "type": "open_plan", "status": "draft"})
+        self.assertEqual((code, m), (200, {"customer": "Acme Ltd", "type": "open_plan", "status": "draft"}))
+        # A field left out is kept; the plan itself is not touched.
+        self.assertEqual(call("PUT", "/projects/meta-test-1/meta", {"status": "in_review"})[1]["customer"], "Acme Ltd")
+        self.assertEqual(call("GET", "/projects/meta")[1]["meta-test-1"]["status"], "in_review")
+        self.assertEqual(call("GET", "/projects/meta-test-1")[1]["project"], plan)
+        self.assertEqual(call("PUT", "/projects/meta-test-1/meta", {"status": "shipped"})[0], 400)
+        self.assertEqual(call("PUT", "/projects/meta-test-1/meta", {"customer": "x" * 200})[0], 400)
+        # A deleted plan's details are no longer listed.
+        self.assertEqual(call("DELETE", "/projects/meta-test-1")[0], 200)
+        self.assertNotIn("meta-test-1", call("GET", "/projects/meta")[1])
+
 
 if __name__ == "__main__":
     unittest.main()

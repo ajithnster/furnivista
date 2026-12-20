@@ -215,7 +215,22 @@ these. The whole drawing lies underneath as a locked background at 35 %; if no c
 the plan still opens with the drawing and spots to trace over. Tests: openPlan3D `tests/cad-layout.test.ts`,
 `tests/cad-drawn.test.ts`
 (fixture `tests/fixtures/cad/office-layout.dxf`, made by `make_office_layout.py` with ezdxf).
-Update the page: rebuild it and copy `out/assets/demo.html` to `/var/www/officein/index.html`.
+**The OfficeIn app (Phase 1 shell)**: `/officein/` is now a small page (`index.html`, 400 bytes) that sends the
+visitor to the office editor's home, `/officein/plan/` (query string and hash kept). The old single page is kept
+as `/var/www/officein/classic.html`. On the workplace site the editor's home is a **dashboard** inside an app shell
+(openPlan3D `src/lib/components/shell/`, `src/lib/shell/`): a sidebar with Dashboard, My Projects, Furniture Library,
+AI Design Studio, Walkthroughs, Shared with Me and Settings (it collapses, and below 768 px it is a drawer), and a top
+bar with search over projects and pages (Ctrl/Cmd+K), notifications, the signed-in user (`api/whoami`) with Log out,
+and **New Project**. New Project asks for name, customer, type and description and starts from a blank plan, an
+imported floor plan (the plan reader) or a workplace template. The customer, type and status are saved beside the
+plan by the parts database (`project_meta` table: `GET /officein/api/projects/meta`,
+`PUT /officein/api/projects/<id>/meta`); the plan itself and its description stay in the existing project format.
+The Meeting Room Planner and Room Composer open inside the shell from `/officein/meeting.html?embed=1` (`#photo` for
+the composer): the Meeting room page built with `SHOWROOM_SITE=officein-meeting` (writes `out/assets/meeting.html`).
+The editor needs `PUBLIC_SITE_ROOT=/officein/` (in `server/openplan3d-office.service`) for whoami, log out and the
+meeting pages. Other sites (the house editor) keep their old home page (`ProjectLibrary.svelte`); the new routes
+redirect there.
+Update the page: rebuild it and copy `out/assets/demo.html` to `/var/www/officein/classic.html`.
 
 The page is built per site (`SITES` in `pipeline/demo.py`, chosen with `SHOWROOM_SITE`, default
 `officein`): **officein** shows only **Workplace plan** (the plan editor), with no tab bar; its Meeting

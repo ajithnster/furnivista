@@ -69,6 +69,10 @@ SITES = {
                  "categories": ["chair", "dining-chair", "dining-table"],      # what the Meeting room offers
                  # Header above the plan editor (Workplace plan tab): brand and product name.
                  "brand": {"name": "Rockworth", "product": "Workspace Planner"}},
+    # The Meeting room page the OfficeIn planner shows inside its shell (meeting.html?embed=1, next to the
+    # office page): chair filling on a plan and the room photo composer, with the office chairs.
+    "officein-meeting": {"rooms": False, "planName": "Workplace plan", "meeting": True, "hide": ["emma-chair", "wallace-chair"],
+                         "categories": ["chair", "dining-chair", "dining-table"], "out": "meeting.html"},
     "showroomin": {"rooms": True, "planName": "House plan"},
 }
 
@@ -178,6 +182,6 @@ def write(assets_dir: Path) -> Path:
     html = html.replace("\"__MEETING__\"", json.dumps(_meeting()))
     html = html.replace("\"__SITE__\"", json.dumps(_site()))
     html = _plan_only_start(html, _site())
-    out = assets_dir / "demo.html"
+    out = assets_dir / _site().get("out", "demo.html")
     out.write_text(html)
     return out

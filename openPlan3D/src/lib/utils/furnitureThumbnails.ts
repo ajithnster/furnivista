@@ -66,9 +66,34 @@ export async function generateThumbnail(file: string): Promise<string | null> {
   return promise;
 }
 
-/** A thumbnail of a loaded model (the caller disposes it), from the same angle and light as the catalogue's. */
-export function renderThumbnail(model: THREE.Object3D): string | null {
+/** A larger picture of a catalogue piece (`size` px square, e.g. a detail view), cached per file and size. */
+export async function generatePreview(file: string, size: number): Promise<string | null> {
+  const key = `${file}@${size}`;
+  if (cache.has(key)) return cache.get(key)!;
+  let model: THREE.Group | null = null;
+  try {
+    model = await loadCatalogModel(file);
+    if (!model) return null;
+    const dataUrl = renderThumbnail(model, size);
+    if (dataUrl) cache.set(key, dataUrl);
+    return dataUrl;
+  } catch {
+    return null;
+  } finally {
+    if (model) { scene?.remove(model); disposeModel(model); }
+  }
+}
+
+/** A thumbnail of a loaded model (the caller disposes it), from the same angle and light as the catalogue's;
+ *  `size` px square (default the catalogue's 256). */
+export function renderThumbnail(model: THREE.Object3D, size = SIZE): string | null {
   ensureRenderer();
+  if (size === SIZE) return renderAt(model);
+  renderer!.setSize(size, size);
+  try { return renderAt(model); } finally { renderer!.setSize(SIZE, SIZE); }
+}
+
+function renderAt(model: THREE.Object3D): string | null {
 
   // Clear scene of previous models (keep lights)
   const toRemove: THREE.Object3D[] = [];

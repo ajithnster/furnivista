@@ -110,8 +110,8 @@ describe('user guide link', () => {
     for (const file of ['src/lib/components/toolbar/TopBar.svelte', 'src/routes/editor/+page.svelte']) {
       expect(source(file), file).toMatch(/USER_GUIDE_URL[^\n]*from '\$lib\/stores\/exportNotice'/);
     }
-    expect(source('src/routes/+page.svelte')).toContain(`const USER_GUIDE_URL = '${USER_GUIDE_URL}'`);
-    for (const file of ['src/lib/components/toolbar/TopBar.svelte', 'src/routes/editor/+page.svelte', 'src/routes/+page.svelte']) {
+    expect(source('src/lib/components/ProjectLibrary.svelte')).toContain(`const USER_GUIDE_URL = '${USER_GUIDE_URL}'`);
+    for (const file of ['src/lib/components/toolbar/TopBar.svelte', 'src/routes/editor/+page.svelte', 'src/lib/components/ProjectLibrary.svelte']) {
       expect(source(file), file).toMatch(/href=\{USER_GUIDE_URL\} target="_blank" rel="noopener"/);
     }
   });
