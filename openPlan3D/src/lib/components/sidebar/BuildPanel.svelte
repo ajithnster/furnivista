@@ -40,9 +40,21 @@
   import { orderedFloors } from '$lib/utils/floors';
   import { selectableContentIds, type AddedContent } from '$lib/utils/roomplanMerge';
   import { interchangeProjectName } from '$lib/utils/interchange';
+  import { panMode, layersListOpen, NEW_WALL_THICKNESS, NEW_WALL_HEIGHT } from '$lib/stores/project';
+  import { projectSettings, formatLength } from '$lib/stores/settings';
+  import { EDITOR_SECTIONS, type EditorSection } from '$lib/stores/editorUi';
+  import EdIcon, { type EdIconName } from '$lib/components/editor/EdIcon.svelte';
 
   /** Utility buttons (help, layers, history) shown in a fixed bar at the panel's foot (Workplace plan). */
-  let { footer }: { footer?: Snippet } = $props();
+  /** Office editor (Phase 2): `section` shows one section of the left tool panel (the rail picks it) in place
+   *  of the tabs; `onClose` collapses the panel, `onSection` switches section where the rail is hidden (phones). */
+  let { footer, section, onClose, onSection }: {
+    footer?: Snippet; section?: EditorSection; onClose?: () => void; onSection?: (s: EditorSection) => void;
+  } = $props();
+  /** Lighting & Fixtures: the catalogue's light fittings (3D), then its electrical and plumbing plan symbols (2D). */
+  const lightingItems = furnitureCatalog.filter(f => !f.hidden && f.category === 'Lighting');
+  const electricalSymbols = furnitureCatalog.filter(f => !f.hidden && f.category === 'Electrical');
+  const plumbingSymbols = furnitureCatalog.filter(f => !f.hidden && f.category === 'Plumbing');
   let panel = $state<HTMLDivElement>();
   /** Workplace catalogue: the Favourites filter behind the search box's filter button. */
   let showFilters = $state(false);
@@ -513,6 +525,181 @@
     'Plumbing': '#0ea5e9',
   };
 </script>
+{#snippet layoutsContent()}
+      <div class="space-y-3 pt-1">
+        <p class="text-xs leading-relaxed text-gray-600 px-1">{$t('buildTools.layoutsHelp')}</p>
+        {#if cadLayouts}
+          <section class="rounded-xl border border-gray-200 bg-white p-3 space-y-2" aria-label={$t('cadLayout.title')}>
+            <input type="file" accept=".dxf,.dwg" class="hidden" bind:this={layoutInput} onchange={chooseCadLayout} />
+            <button type="button" class="w-full rounded-lg border border-gray-800 px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60"
+              disabled={cadBusy !== null} onclick={() => layoutInput?.click()}>
+              {cadBusy === 'reading' ? cadStep || $t('cadLayout.reading') : $t('cadLayout.import')}</button>
+            <p class="text-xs leading-relaxed text-gray-500">{$t(workplace ? 'cadLayout.helpWorkplace' : 'cadLayout.help')}</p>
+            {#if cadPlan && cadSize}
+              <div class="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700 space-y-2">
+                <div class="font-semibold text-gray-900 break-all">{cadPlan.name}</div>
+                <div>{$t('cadLayout.size', { w: cadSize.w.toFixed(1), d: cadSize.d.toFixed(1) })}</div>
+                <label class="flex items-center gap-2">{$t('cadLayout.units')}
+                  <select class="rounded border border-gray-300 bg-white px-1.5 py-1" bind:value={cadUnit} disabled={cadBusy !== null}>
+                    {#each cadUnits as u}<option value={u.cm}>{$t(u.key)}</option>{/each}
+                  </select>
+                  {#if cadPlan.layout.unit.guessed}<span class="text-gray-400">{$t('cadLayout.guessed')}</span>{/if}
+                </label>
+                <div>{$t(workplace ? 'cadLayout.foundWorkplace' : 'cadLayout.found', { tables: cadSize.tables, chairs: cadSize.chairs })}</div>
+                <div class="flex gap-2 pt-1">
+                  <button type="button" class="flex-1 rounded-lg bg-gray-900 px-3 py-1.5 font-semibold text-white disabled:opacity-60" disabled={cadBusy !== null} onclick={openCadLayout}>
+                    {cadBusy === 'opening' ? $t('cadLayout.opening') : $t('cadLayout.open')}</button>
+                  <button type="button" class="rounded-lg border border-gray-300 px-3 py-1.5" disabled={cadBusy !== null} onclick={() => cadPlan = null}>{$t('cadLayout.cancel')}</button>
+                </div>
+              </div>
+            {/if}
+          </section>
+        {/if}
+        {#each houseTemplates as layout, i}
+          <TemplateCard name={layout.name} description={layout.description} area={layout.area} create={layout.create}
+            stacked selected={openingLayout === i} busy={openingLayout !== null} onclick={() => openLayout(i)} />
+        {/each}
+        {#if layoutError}<ImportError message={layoutError} onDismiss={() => layoutError = null} />{/if}
+      </div>
+{/snippet}
+
+{#snippet workplaceCatalogue()}
+      <div class="rw-catalogue">
+        {#if $workplaceStage === 'layout'}
+          <WorkstationCard />
+          <!-- Furniture from drawings: workstations go to the designer's import (pick one, check its parts),
+               anything else becomes a piece of furniture; floor layouts are opened from the Layouts tab. -->
+          <CustomModelPanel cadOnly onWorkstation={(file, model) => designerDrawing = { file, model }} />
+          {#if designerDrawing}<WorkstationDesigner drawing={designerDrawing} onclose={() => designerDrawing = null} />{/if}
+          <div class="rw-search">
+            <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+            <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
+            {#if search}
+              <button class="rw-search-button" onclick={() => search = ''} title={$t('objectControls.clear')} aria-label={$t('objectControls.clear')}>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            {/if}
+          </div>
+          <WorkstationProducts {search} inLayout />
+          <!-- Spots by hand, where the drawing's chairs or desks were not found: a chair or workstation
+               dropped on one then fills every spot of its kind, as on imported spots. -->
+          <section class="flex flex-col gap-2" aria-labelledby="spots-title">
+            <h3 id="spots-title" class="rw-label">{$t('spots.title')}</h3>
+            <p class="text-xs text-[color:var(--rw-muted,#6e6a60)]">{$t('spots.help')}</p>
+            <div class="grid grid-cols-2 gap-2">
+              {#each [['chair_spot', 'spots.chair'], ['table_spot', 'spots.desk']] as const as [id, key] (id)}
+                <button type="button" class="rw-spot" class:rw-placing={currentPlacing === id} aria-pressed={currentPlacing === id}
+                  onclick={() => { selectedTool.set('furniture'); placingFurnitureId.set(id); }}>
+                  <span class="rw-spot-mark rw-spot-{id}" aria-hidden="true"></span>{$t(key)}
+                </button>
+              {/each}
+            </div>
+          </section>
+          {#if layoutSeats.length}
+            <section class="flex flex-col gap-2.5">
+              <h3 class="rw-label">{$t('stage.chairsInLayout')}</h3>
+              <div class="grid grid-cols-2 gap-3">
+                {#each layoutSeats as item (item.id)}
+                  {@const name = furnitureName(item.id, $locale)}
+                  <button class="rw-card" class:rw-placing={currentPlacing === item.id} onclick={() => onFurnitureClick(item)} draggable="true"
+                    ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}>
+                    <span class="rw-card-image"><FurnitureThumbnail catalogId={item.id} {name} color={item.color} /></span>
+                    <span class="rw-card-text">
+                      <span class="rw-card-name">{name}</span>
+                      <span class="rw-card-size">{item.width} × {item.depth} cm</span>
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </section>
+          {/if}
+          {#if myModels.length || search}{@render importedModels()}{/if}
+          <button class="rw-next" onclick={() => setWorkplaceStage('products')}>{$t('stage.next')} →</button>
+        {:else}
+        <div class="rw-search">
+          <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
+          {#if search}
+            <button class="rw-search-button" onclick={() => search = ''} title={$t('objectControls.clear')} aria-label={$t('objectControls.clear')}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          {/if}
+          <button class="rw-search-button" class:rw-on={showFilters || selectedCategory === 'Favorites'} onclick={() => showFilters = !showFilters}
+            aria-expanded={showFilters} aria-label={$t('buildTools.filters')} title={$t('buildTools.filters')}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+          </button>
+        </div>
+        {#if showFilters}
+          <div class="flex gap-2">
+            <button class="rw-chip" class:rw-chip-on={selectedCategory !== 'Favorites'} onclick={() => selectedCategory = 'All'}>{$t('objectControls.all')}</button>
+            <button class="rw-chip" class:rw-chip-on={selectedCategory === 'Favorites'} onclick={() => selectedCategory = 'Favorites'}>
+              {$t('objectControls.favorites')}{favoriteIds.length ? ` (${favoriteItems.length})` : ''}
+            </button>
+          </div>
+        {/if}
+        {#if search}
+          {@const found = filtered.length + productMatches + myModels.length}
+          <p class="rw-note">{$t(found === 1 ? 'objectControls.result' : 'objectControls.results', { count: found, query: search })}</p>
+        {/if}
+
+        <!-- GLB models (from a manufacturer or a 3D tool) come in here as products, listed under Imported. -->
+        <CustomModelPanel glbOnly />
+        <WorkstationProducts {search} />
+        <!-- Workstations made with AI and added to products (shared, like the saved workstations above). -->
+        <AiWorkstationProducts {search} />
+        {#if myModels.length}{@render importedModels()}{/if}
+        <!-- Recent: one compact row of the last four pieces placed -->
+        {#if !search && selectedCategory !== 'Favorites' && recentItems.length > 0}
+          <section class="rw-recent">
+            <h3 class="rw-label">{$t('objectControls.recent')}</h3>
+            <div class="grid grid-cols-4 gap-2">
+              {#each recentItems.slice(0, 4) as item (item.id)}
+                <button class="rw-recent-item" class:rw-placing={currentPlacing === item.id}
+                  onclick={() => onFurnitureClick(item)} draggable="true"
+                  ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
+                  onmouseenter={(e) => onItemMouseEnter(e, item)} onmousemove={onItemMouseMove} onmouseleave={onItemMouseLeave}
+                  title={furnitureName(item.id, $locale)}>
+                  <span class="rw-recent-image"><FurnitureThumbnail catalogId={item.id} name={furnitureName(item.id, $locale)} color={item.color} /></span>
+                  <span class="rw-recent-name">{furnitureName(item.id, $locale)}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
+
+        <!-- Products: two columns of equal cards -->
+        <div class="grid grid-cols-2 gap-3">
+          {#each filtered as item (item.id)}
+            {@const name = furnitureName(item.id, $locale)}
+            <div class="relative">
+              <button class="rw-card" class:rw-placing={currentPlacing === item.id}
+                onclick={() => onFurnitureClick(item)} draggable="true"
+                ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
+                onmouseenter={(e) => onItemMouseEnter(e, item)} onmousemove={onItemMouseMove} onmouseleave={onItemMouseLeave}>
+                <span class="rw-card-image"><FurnitureThumbnail catalogId={item.id} {name} color={item.color} /></span>
+                <span class="rw-card-text">
+                  <span class="rw-card-cat">{catalogCategoryLabels[item.category] ? $t(catalogCategoryLabels[item.category]) : item.category}</span>
+                  <span class="rw-card-name">{name}</span>
+                  <span class="rw-card-size">{item.width} × {item.depth} cm</span>
+                </span>
+              </button>
+              <button class="rw-heart" class:rw-heart-on={favoriteIds.includes(item.id)}
+                onclick={() => toggleFavorite(item.id)}
+                aria-label={$t(favoriteIds.includes(item.id) ? 'objectControls.remove' : 'objectControls.add', { name })}
+                aria-pressed={favoriteIds.includes(item.id)}
+                title={$t(favoriteIds.includes(item.id) ? 'objectControls.removeHint' : 'objectControls.addHint')}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill={favoriteIds.includes(item.id) ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.6 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>
+              </button>
+            </div>
+          {/each}
+        </div>
+        {#if selectedCategory === 'Favorites' && filtered.length === 0}
+          <p class="rw-note text-center py-6">{$t('buildTools.noFavorites')}</p>
+        {/if}
+        {/if}
+      </div>
+{/snippet}
+
 {#snippet importedModels()}
             <section class="flex flex-col gap-2.5">
               <h3 class="rw-label">{$t('customModel.imported')}</h3>
@@ -538,6 +725,176 @@
             </section>
 {/snippet}
 
+{#snippet toolRow(icon: EdIconName, label: string, help: string, key: string, on: boolean, act: () => void)}
+  <button type="button" class="ed-tool" aria-pressed={on} onclick={act} title={key ? `${label} (${key})` : label}>
+    <span class="ed-tool-icon"><EdIcon name={icon} size={18} /></span>
+    <span class="ed-tool-text"><b>{label}</b><small>{help}</small></span>
+    {#if key}<kbd>{key}</kbd>{/if}
+  </button>
+{/snippet}
+
+{#snippet wallDefaults()}
+  <p class="ed-wall-default">
+    <span class="ed-wall-swatch" aria-hidden="true"></span>
+    <span><b>{$t('editor.newWall', { thickness: formatLength(NEW_WALL_THICKNESS, $projectSettings.units), height: formatLength(NEW_WALL_HEIGHT, $projectSettings.units) })}</b>
+    {$t('editor.newWallNote')}</span>
+  </p>
+{/snippet}
+
+{#snippet catalogueCards(items: FurnitureDef[])}
+  <div class="grid grid-cols-2 gap-3">
+    {#each items as item (item.id)}
+      {@const name = furnitureName(item.id, $locale)}
+      <button class="rw-card" class:rw-placing={currentPlacing === item.id} onclick={() => onFurnitureClick(item)} draggable="true"
+        title={$t('editor.cardHint')}
+        ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}>
+        <span class="rw-card-image"><FurnitureThumbnail catalogId={item.id} {name} color={item.color} /></span>
+        <span class="rw-card-text">
+          <span class="rw-card-cat">{catalogCategoryLabels[item.category] ? $t(catalogCategoryLabels[item.category]) : item.category}</span>
+          <span class="rw-card-name">{name}</span>
+          <span class="rw-card-size">{item.width} × {item.depth}{item.height ? ` × ${item.height}` : ''} cm</span>
+        </span>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#if section}
+<!-- Office editor: one section of the tool panel, picked on the rail. Every control calls the same
+     tools, placement and import as the tabbed panel below. -->
+<div bind:this={panel} class="rw-panel ed-panel" role="region" aria-label={$t(`editor.section.${section}`)}>
+  <div class="ed-panel-head">
+    <div class="min-w-0">
+      <h2 class="ed-panel-title">{$t(`editor.section.${section}`)}</h2>
+      <p class="ed-panel-help">{$t(`editor.section.${section}Help`)}</p>
+    </div>
+    {#if onClose}
+      <button type="button" class="ed-panel-close" onclick={onClose} title={$t('editor.collapsePanel')} aria-label={$t('editor.collapsePanel')}>
+        <EdIcon name="chevronLeft" size={18} />
+      </button>
+    {/if}
+  </div>
+  {#if onSection}
+    <label class="ed-section-pick">
+      <span class="sr-only">{$t('editor.sectionPick')}</span>
+      <select value={section} onchange={(e) => onSection?.(e.currentTarget.value as EditorSection)}>
+        {#each EDITOR_SECTIONS as s (s)}<option value={s}>{$t(`editor.section.${s}`)}</option>{/each}
+      </select>
+    </label>
+  {/if}
+  {#if section === 'furniture'}
+    <div class="px-4 pb-3">
+      <div class="rw-stages" role="tablist" aria-label={$t('stage.label')}>
+        {#each [['layout', 'stage.layout'], ['products', 'stage.products']] as const as [stage, label], i}
+          <button role="tab" aria-selected={$workplaceStage === stage} class="rw-stage" class:rw-stage-active={$workplaceStage === stage}
+            title={$t(stage === 'layout' ? 'stage.layoutHelp' : 'stage.productsHelp')}
+            onclick={() => setWorkplaceStage(stage)}>
+            <span class="rw-stage-num" aria-hidden="true">{i + 1}</span>{$t(label)}
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
+  <div class="flex-1 overflow-y-auto px-4 pt-1 pb-6">
+    {#if section === 'select'}
+      <div class="ed-tools">
+        {@render toolRow('select', $t('buildTools.select'), $t('buildTools.selectHelp'), 'V', currentTool === 'select' && !$panMode, () => { panMode.set(false); setTool('select'); })}
+        {@render toolRow('hand', $t('editor.tool.pan'), $t('editor.tool.panHelp'), 'Space', $panMode, () => panMode.update(v => !v))}
+        {@render toolRow('ruler', $t('buildTools.measure'), $t('buildTools.measureHelp'), 'M', currentTool === 'measure', () => { panMode.set(false); setTool('measure'); })}
+        {@render toolRow('layers', $t('layers.title'), $t('editor.tool.layersHelp'), 'L', $layersListOpen, () => layersListOpen.update(v => !v))}
+      </div>
+      <h3 class="rw-label mt-5 mb-2">{$t('editor.tips.title')}</h3>
+      <ul class="ed-tips">
+        <li><kbd>{$t('editor.tips.clickKey')}</kbd>{$t('editor.tips.click')}</li>
+        <li><kbd>Shift + {$t('editor.tips.dragKey')}</kbd>{$t('editor.tips.box')}</li>
+        <li><kbd>Ctrl + A</kbd>{$t('editor.tips.all')}</li>
+        <li><kbd>R</kbd>{$t('editor.tips.rotate')}</li>
+        <li><kbd>Esc</kbd>{$t('editor.tips.esc')}</li>
+      </ul>
+
+    {:else if section === 'draw'}
+      <div class="ed-tools">
+        {@render toolRow('wall', $t('buildTools.wall'), $t('buildTools.wallHelp'), 'W', currentTool === 'wall', () => setTool('wall'))}
+        {@render wallDefaults()}
+        {@render toolRow('dimension', $t('buildTools.dimension'), $t('buildTools.dimensionHelp'), 'N', currentTool === 'annotate', () => setTool('annotate'))}
+        {@render toolRow('text', $t('buildTools.text'), $t('buildTools.textHelp'), 'T', currentTool === 'text', () => setTool('text'))}
+        {@render toolRow('ruler', $t('buildTools.measure'), $t('buildTools.measureHelp'), 'M', currentTool === 'measure', () => setTool('measure'))}
+      </div>
+      <h3 class="rw-label mt-5 mb-1">{$t('editor.startLayout')}</h3>
+      {@render layoutsContent()}
+
+    {:else if section === 'furniture'}
+      {@render workplaceCatalogue()}
+
+    {:else if section === 'openings'}
+      <p class="rw-note mb-3">{$t('editor.openingsHint')}</p>
+      <h3 class="rw-label mb-2">{$t('layers.doors')}</h3>
+      <div class="grid grid-cols-2 gap-2 mb-5">
+        {#each doorCatalog as dc (dc.type)}
+          <button type="button" class="ed-tile" aria-pressed={currentTool === 'door' && selectedDoorType === dc.type}
+            onclick={() => setDoorType(dc.type)} draggable="true" title={dc.desc}
+            ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'door'); e.dataTransfer?.setData('application/o3d-id', dc.type); }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={dc.icon}/></svg>
+            <b>{dc.name}</b><small>{dc.desc}</small>
+          </button>
+        {/each}
+      </div>
+      <h3 class="rw-label mb-2">{$t('layers.windows')}</h3>
+      <div class="grid grid-cols-2 gap-2">
+        {#each windowCatalog as wc (wc.type)}
+          <button type="button" class="ed-tile" aria-pressed={currentTool === 'window' && selectedWindowType === wc.type}
+            onclick={() => setWindowType(wc.type)} draggable="true"
+            ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'window'); e.dataTransfer?.setData('application/o3d-id', wc.type); }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16M3 12h18"/></svg>
+            <b>{wc.name}</b><small>{wc.desc}</small>
+          </button>
+        {/each}
+      </div>
+
+    {:else if section === 'walls'}
+      <div class="ed-tools">
+        {@render toolRow('wall', $t('buildTools.wall'), $t('buildTools.wallHelp'), 'W', currentTool === 'wall', () => setTool('wall'))}
+        {@render wallDefaults()}
+      </div>
+      <h3 class="rw-label mt-5 mb-2">{$t('editor.columns')}</h3>
+      <div class="ed-tools">
+        {@render toolRow('column', $t('buildTools.round'), $t('editor.columnHelp'), '', columnArmed('round'), () => toggleColumnPlacement('round'))}
+        {@render toolRow('column', $t('buildTools.square'), $t('editor.columnHelp'), '', columnArmed('square'), () => toggleColumnPlacement('square'))}
+      </div>
+      <p class="ed-note-box mt-5">{$t('editor.partitionNote')}</p>
+
+    {:else if section === 'lighting'}
+      <h3 class="rw-label mb-2">{$t('editor.lightingFixtures')}</h3>
+      {@render catalogueCards(lightingItems)}
+      <h3 class="rw-label mt-5 mb-1">{$t('editor.electrical')}</h3>
+      <p class="rw-note mb-2">{$t('editor.symbolsNote')}</p>
+      {@render catalogueCards(electricalSymbols)}
+      <h3 class="rw-label mt-5 mb-2">{$t('editor.plumbing')}</h3>
+      {@render catalogueCards(plumbingSymbols)}
+
+    {:else if section === 'imported'}
+      <div class="rw-catalogue">
+        <CustomModelPanel cadOnly onWorkstation={(file, model) => designerDrawing = { file, model }} />
+        {#if designerDrawing}<WorkstationDesigner drawing={designerDrawing} onclose={() => designerDrawing = null} />{/if}
+        <CustomModelPanel glbOnly />
+        {#if ($currentProject?.customModels ?? []).length}
+          {@render importedModels()}
+        {:else}
+          <div class="ed-empty">
+            <EdIcon name="model" size={26} />
+            <b>{$t('editor.importedEmpty')}</b>
+            <small>{$t('editor.importedEmptyHelp')}</small>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+  {#if footer}
+    <div class="rw-footer">{@render footer()}</div>
+  {/if}
+</div>
+{:else}
 <!-- Workplace plan: a wider warm-ivory catalogue (300 px, 352 px on wide screens; at most 88% of a phone). -->
 <div bind:this={panel} class="{workplace ? 'rw-panel w-[300px] xl:w-[352px] max-w-[88vw]' : 'w-64 bg-white'} border-r border-gray-200 flex flex-col h-full overflow-hidden">
   <!-- Tabs -->
@@ -826,179 +1183,13 @@
       </div>
 
     {:else if activeTab === 'layouts'}
-      <div class="space-y-3 pt-1">
-        <p class="text-xs leading-relaxed text-gray-600 px-1">{$t('buildTools.layoutsHelp')}</p>
-        {#if cadLayouts}
-          <section class="rounded-xl border border-gray-200 bg-white p-3 space-y-2" aria-label={$t('cadLayout.title')}>
-            <input type="file" accept=".dxf,.dwg" class="hidden" bind:this={layoutInput} onchange={chooseCadLayout} />
-            <button type="button" class="w-full rounded-lg border border-gray-800 px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60"
-              disabled={cadBusy !== null} onclick={() => layoutInput?.click()}>
-              {cadBusy === 'reading' ? cadStep || $t('cadLayout.reading') : $t('cadLayout.import')}</button>
-            <p class="text-xs leading-relaxed text-gray-500">{$t(workplace ? 'cadLayout.helpWorkplace' : 'cadLayout.help')}</p>
-            {#if cadPlan && cadSize}
-              <div class="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700 space-y-2">
-                <div class="font-semibold text-gray-900 break-all">{cadPlan.name}</div>
-                <div>{$t('cadLayout.size', { w: cadSize.w.toFixed(1), d: cadSize.d.toFixed(1) })}</div>
-                <label class="flex items-center gap-2">{$t('cadLayout.units')}
-                  <select class="rounded border border-gray-300 bg-white px-1.5 py-1" bind:value={cadUnit} disabled={cadBusy !== null}>
-                    {#each cadUnits as u}<option value={u.cm}>{$t(u.key)}</option>{/each}
-                  </select>
-                  {#if cadPlan.layout.unit.guessed}<span class="text-gray-400">{$t('cadLayout.guessed')}</span>{/if}
-                </label>
-                <div>{$t(workplace ? 'cadLayout.foundWorkplace' : 'cadLayout.found', { tables: cadSize.tables, chairs: cadSize.chairs })}</div>
-                <div class="flex gap-2 pt-1">
-                  <button type="button" class="flex-1 rounded-lg bg-gray-900 px-3 py-1.5 font-semibold text-white disabled:opacity-60" disabled={cadBusy !== null} onclick={openCadLayout}>
-                    {cadBusy === 'opening' ? $t('cadLayout.opening') : $t('cadLayout.open')}</button>
-                  <button type="button" class="rounded-lg border border-gray-300 px-3 py-1.5" disabled={cadBusy !== null} onclick={() => cadPlan = null}>{$t('cadLayout.cancel')}</button>
-                </div>
-              </div>
-            {/if}
-          </section>
-        {/if}
-        {#each houseTemplates as layout, i}
-          <TemplateCard name={layout.name} description={layout.description} area={layout.area} create={layout.create}
-            stacked selected={openingLayout === i} busy={openingLayout !== null} onclick={() => openLayout(i)} />
-        {/each}
-        {#if layoutError}<ImportError message={layoutError} onDismiss={() => layoutError = null} />{/if}
-      </div>
+      {@render layoutsContent()}
 
     {:else if activeTab === 'objects' && workplace}
       <!-- Workplace catalogue in the Rockworth look. 1 Layout: only what is in this layout: the workstations
            and chairs on the plan, and the furniture imported into it (no built-in pieces, no library). 2 Products:
            everything to bring in, saved workstations first; the search covers both. -->
-      <div class="rw-catalogue">
-        {#if $workplaceStage === 'layout'}
-          <WorkstationCard />
-          <!-- Furniture from drawings: workstations go to the designer's import (pick one, check its parts),
-               anything else becomes a piece of furniture; floor layouts are opened from the Layouts tab. -->
-          <CustomModelPanel cadOnly onWorkstation={(file, model) => designerDrawing = { file, model }} />
-          {#if designerDrawing}<WorkstationDesigner drawing={designerDrawing} onclose={() => designerDrawing = null} />{/if}
-          <div class="rw-search">
-            <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-            <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
-            {#if search}
-              <button class="rw-search-button" onclick={() => search = ''} title={$t('objectControls.clear')} aria-label={$t('objectControls.clear')}>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-              </button>
-            {/if}
-          </div>
-          <WorkstationProducts {search} inLayout />
-          <!-- Spots by hand, where the drawing's chairs or desks were not found: a chair or workstation
-               dropped on one then fills every spot of its kind, as on imported spots. -->
-          <section class="flex flex-col gap-2" aria-labelledby="spots-title">
-            <h3 id="spots-title" class="rw-label">{$t('spots.title')}</h3>
-            <p class="text-xs text-[color:var(--rw-muted,#6e6a60)]">{$t('spots.help')}</p>
-            <div class="grid grid-cols-2 gap-2">
-              {#each [['chair_spot', 'spots.chair'], ['table_spot', 'spots.desk']] as const as [id, key] (id)}
-                <button type="button" class="rw-spot" class:rw-placing={currentPlacing === id} aria-pressed={currentPlacing === id}
-                  onclick={() => { selectedTool.set('furniture'); placingFurnitureId.set(id); }}>
-                  <span class="rw-spot-mark rw-spot-{id}" aria-hidden="true"></span>{$t(key)}
-                </button>
-              {/each}
-            </div>
-          </section>
-          {#if layoutSeats.length}
-            <section class="flex flex-col gap-2.5">
-              <h3 class="rw-label">{$t('stage.chairsInLayout')}</h3>
-              <div class="grid grid-cols-2 gap-3">
-                {#each layoutSeats as item (item.id)}
-                  {@const name = furnitureName(item.id, $locale)}
-                  <button class="rw-card" class:rw-placing={currentPlacing === item.id} onclick={() => onFurnitureClick(item)} draggable="true"
-                    ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}>
-                    <span class="rw-card-image"><FurnitureThumbnail catalogId={item.id} {name} color={item.color} /></span>
-                    <span class="rw-card-text">
-                      <span class="rw-card-name">{name}</span>
-                      <span class="rw-card-size">{item.width} × {item.depth} cm</span>
-                    </span>
-                  </button>
-                {/each}
-              </div>
-            </section>
-          {/if}
-          {#if myModels.length || search}{@render importedModels()}{/if}
-          <button class="rw-next" onclick={() => setWorkplaceStage('products')}>{$t('stage.next')} →</button>
-        {:else}
-        <div class="rw-search">
-          <svg class="rw-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-          <input type="text" placeholder={$t('objectControls.search')} aria-label={$t('objectControls.search')} bind:value={search} />
-          {#if search}
-            <button class="rw-search-button" onclick={() => search = ''} title={$t('objectControls.clear')} aria-label={$t('objectControls.clear')}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-            </button>
-          {/if}
-          <button class="rw-search-button" class:rw-on={showFilters || selectedCategory === 'Favorites'} onclick={() => showFilters = !showFilters}
-            aria-expanded={showFilters} aria-label={$t('buildTools.filters')} title={$t('buildTools.filters')}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
-          </button>
-        </div>
-        {#if showFilters}
-          <div class="flex gap-2">
-            <button class="rw-chip" class:rw-chip-on={selectedCategory !== 'Favorites'} onclick={() => selectedCategory = 'All'}>{$t('objectControls.all')}</button>
-            <button class="rw-chip" class:rw-chip-on={selectedCategory === 'Favorites'} onclick={() => selectedCategory = 'Favorites'}>
-              {$t('objectControls.favorites')}{favoriteIds.length ? ` (${favoriteItems.length})` : ''}
-            </button>
-          </div>
-        {/if}
-        {#if search}
-          {@const found = filtered.length + productMatches + myModels.length}
-          <p class="rw-note">{$t(found === 1 ? 'objectControls.result' : 'objectControls.results', { count: found, query: search })}</p>
-        {/if}
-
-        <!-- GLB models (from a manufacturer or a 3D tool) come in here as products, listed under Imported. -->
-        <CustomModelPanel glbOnly />
-        <WorkstationProducts {search} />
-        <!-- Workstations made with AI and added to products (shared, like the saved workstations above). -->
-        <AiWorkstationProducts {search} />
-        {#if myModels.length}{@render importedModels()}{/if}
-        <!-- Recent: one compact row of the last four pieces placed -->
-        {#if !search && selectedCategory !== 'Favorites' && recentItems.length > 0}
-          <section class="rw-recent">
-            <h3 class="rw-label">{$t('objectControls.recent')}</h3>
-            <div class="grid grid-cols-4 gap-2">
-              {#each recentItems.slice(0, 4) as item (item.id)}
-                <button class="rw-recent-item" class:rw-placing={currentPlacing === item.id}
-                  onclick={() => onFurnitureClick(item)} draggable="true"
-                  ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
-                  onmouseenter={(e) => onItemMouseEnter(e, item)} onmousemove={onItemMouseMove} onmouseleave={onItemMouseLeave}
-                  title={furnitureName(item.id, $locale)}>
-                  <span class="rw-recent-image"><FurnitureThumbnail catalogId={item.id} name={furnitureName(item.id, $locale)} color={item.color} /></span>
-                  <span class="rw-recent-name">{furnitureName(item.id, $locale)}</span>
-                </button>
-              {/each}
-            </div>
-          </section>
-        {/if}
-
-        <!-- Products: two columns of equal cards -->
-        <div class="grid grid-cols-2 gap-3">
-          {#each filtered as item (item.id)}
-            {@const name = furnitureName(item.id, $locale)}
-            <div class="relative">
-              <button class="rw-card" class:rw-placing={currentPlacing === item.id}
-                onclick={() => onFurnitureClick(item)} draggable="true"
-                ondragstart={(e) => { e.dataTransfer?.setData('application/o3d-type', 'furniture'); e.dataTransfer?.setData('application/o3d-id', item.id); }}
-                onmouseenter={(e) => onItemMouseEnter(e, item)} onmousemove={onItemMouseMove} onmouseleave={onItemMouseLeave}>
-                <span class="rw-card-image"><FurnitureThumbnail catalogId={item.id} {name} color={item.color} /></span>
-                <span class="rw-card-text">
-                  <span class="rw-card-name">{name}</span>
-                  <span class="rw-card-size">{item.width} × {item.depth} cm</span>
-                </span>
-              </button>
-              <button class="rw-heart" class:rw-heart-on={favoriteIds.includes(item.id)}
-                onclick={() => toggleFavorite(item.id)}
-                aria-label={$t(favoriteIds.includes(item.id) ? 'objectControls.remove' : 'objectControls.add', { name })}
-                aria-pressed={favoriteIds.includes(item.id)}
-                title={$t(favoriteIds.includes(item.id) ? 'objectControls.removeHint' : 'objectControls.addHint')}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill={favoriteIds.includes(item.id) ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.6 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>
-              </button>
-            </div>
-          {/each}
-        </div>
-        {#if selectedCategory === 'Favorites' && filtered.length === 0}
-          <p class="rw-note text-center py-6">{$t('buildTools.noFavorites')}</p>
-        {/if}
-        {/if}
-      </div>
+      {@render workplaceCatalogue()}
 
     {:else if activeTab === 'objects'}
       <div class="space-y-2">
@@ -1166,6 +1357,7 @@
     <div class="rw-footer">{@render footer()}</div>
   {/if}
 </div>
+{/if}
 
 <!-- Furniture Hover Preview Tooltip -->
 {#if showPreview && hoveredItem}
@@ -1338,4 +1530,41 @@
   .rw-spot-mark { flex: none; border: 1.6px dashed #2563eb; background: rgb(37 99 235 / 0.18); }
   .rw-spot-chair_spot { width: 14px; height: 14px; border-radius: 3px; }
   .rw-spot-table_spot { width: 22px; height: 12px; border-radius: 2px; }
+
+  /* ---- Office editor tool panel (Phase 2) ---- */
+  .ed-panel { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid #e3dfd6; }
+  .ed-panel-head { display: flex; align-items: flex-start; gap: 8px; padding: 16px 12px 10px 16px; }
+  .ed-panel-title { font-size: 15px; font-weight: 650; color: #252925; letter-spacing: -.01em; }
+  .ed-panel-help { margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--rw-muted, #6e6a60); }
+  .ed-panel-close { margin-left: auto; flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: #6e6a60; }
+  .ed-panel-close:hover { background: rgb(37 41 37 / .07); color: #252925; }
+  .ed-section-pick { display: none; padding: 0 16px 10px; }
+  .ed-section-pick select { width: 100%; height: 36px; border-radius: 8px; border: 1px solid #d9d4c8; background: #fff; padding: 0 8px; font-size: 14px; }
+  @media (max-width: 767px) { .ed-section-pick { display: block; } .ed-panel-close { display: none; } }
+  .ed-tools { display: flex; flex-direction: column; gap: 4px; }
+  .ed-tool { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; text-align: left; border: 1px solid transparent; color: #3d413c; }
+  .ed-tool:hover { background: #fff; border-color: #e3dfd6; }
+  .ed-tool[aria-pressed="true"] { background: #fff; border-color: #657c3e; box-shadow: 0 0 0 1px #657c3e inset; }
+  .ed-tool-icon { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; background: rgb(37 41 37 / .06); color: #3d413c; }
+  .ed-tool[aria-pressed="true"] .ed-tool-icon { background: #657c3e; color: #fff; }
+  .ed-tool-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .ed-tool-text b { font-size: 13.5px; font-weight: 600; color: #252925; }
+  .ed-tool-text small { font-size: 11.5px; line-height: 1.35; color: var(--rw-muted, #6e6a60); }
+  .ed-tool kbd, .ed-tips kbd { font: 11px ui-monospace, SFMono-Regular, monospace; color: #6e6a60; border: 1px solid #d9d4c8; background: #fff; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  .ed-tips { display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; color: #3d413c; }
+  .ed-tips li { display: flex; align-items: center; gap: 8px; }
+  .ed-tile { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 6px; border-radius: 10px; background: #fff; border: 1px solid #e3dfd6; color: #4f5a43; cursor: grab; text-align: center; }
+  .ed-tile:hover { border-color: #b9b29f; }
+  .ed-tile[aria-pressed="true"] { border-color: #657c3e; box-shadow: 0 0 0 1px #657c3e inset; background: #f6f8f1; }
+  .ed-tile b { font-size: 12.5px; font-weight: 600; color: #252925; }
+  .ed-tile small { font-size: 10.5px; line-height: 1.3; color: var(--rw-muted, #6e6a60); }
+  .ed-note-box { font-size: 12px; line-height: 1.45; color: #5b574e; background: #fff; border: 1px dashed #d9d4c8; border-radius: 10px; padding: 10px 12px; }
+  .ed-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 22px 12px; border: 1px dashed #d9d4c8; border-radius: 12px; color: #8b877c; }
+  .ed-empty b { font-size: 13px; color: #3d413c; font-weight: 600; }
+  .ed-empty small { font-size: 12px; line-height: 1.4; }
+  .rw-card-cat { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #8b877c; }
+  .ed-wall-default { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 6px 10px; padding: 7px 10px; border-radius: 8px; background: #fff;
+    border: 1px solid #e3dfd6; font-size: 11.5px; line-height: 1.4; color: #6e6a60; }
+  .ed-wall-default b { color: #252925; font-weight: 600; }
+  .ed-wall-swatch { flex: none; width: 18px; height: 6px; margin-top: 5px; border-radius: 2px; background: #3d413c; }
 </style>

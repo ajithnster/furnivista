@@ -29,6 +29,10 @@
   import ElevationView from '$lib/components/editor/ElevationView.svelte';
   import PrintLayout from '$lib/components/editor/PrintLayout.svelte';
   import OnboardingTooltip from '$lib/components/OnboardingTooltip.svelte';
+  import EditorRail from '$lib/components/editor/EditorRail.svelte';
+  import InspectorOverview from '$lib/components/editor/InspectorOverview.svelte';
+  import EdIcon from '$lib/components/editor/EdIcon.svelte';
+  import { editorSection, toolPanelOpen, toolPanelWidth, inspectorOpen, previewMode, PANEL_MIN, PANEL_MAX } from '$lib/stores/editorUi';
 
   let commandPaletteOpen = $state(false);
   let printOpen = $state(false);
@@ -45,8 +49,31 @@
   });
 
   let mode = $state<'2d' | '3d'>('2d');
-  /** Workplace plan in 2D: help, layers and history sit in the catalogue's fixed foot bar instead of floating over it. */
-  const utilitiesInPanel = $derived(isWorkplace() && mode === '2d');
+  /** Office editor (Phase 2): graphite bar, section rail, resizable tool panel, canvas, inspector column.
+   *  Help, layers and history live on the rail and in the bar's More menu instead of floating buttons. */
+  const workplace = isWorkplace();
+  const utilitiesInPanel = workplace;
+  /** Preview: the design in 3D with the editing chrome hidden (Esc or the button leaves it). */
+  const previewing = $derived(workplace && $previewMode);
+
+  /** Drag (or arrow keys on) the panel's edge to resize it; the canvas follows. */
+  function startResize(event: PointerEvent) {
+    const handle = event.currentTarget as HTMLElement;
+    const startX = event.clientX, startWidth = $toolPanelWidth;
+    handle.setPointerCapture(event.pointerId);
+    const move = (e: PointerEvent) => toolPanelWidth.set(Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, startWidth + e.clientX - startX))));
+    const end = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end); };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  }
+  function resizeByKey(event: KeyboardEvent) {
+    const step = event.shiftKey ? 48 : 16;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      toolPanelWidth.update(w => Math.min(PANEL_MAX, Math.max(PANEL_MIN, w + (event.key === 'ArrowRight' ? step : -step))));
+    }
+  }
   let ready = $state(false);
   let showHelp = $state(false);
   let shortcutCopyState = $state<'idle' | 'copying' | 'copied' | 'failed'>('idle');
@@ -224,6 +251,7 @@
     }
     if (e.key === '?' && !mod && !e.altKey && !typing) { showHelp = !showHelp; e.preventDefault(); }
     if (e.key === 'Escape' && showHelp) showHelp = false;
+    else if (e.key === 'Escape' && previewing) { previewMode.set(false); e.preventDefault(); }
     if (e.key === 'l' && !mod && !e.altKey && !typing) $layersListOpen = !$layersListOpen;
   }
 </script>
@@ -231,11 +259,27 @@
 <svelte:window on:keydown={onEditorKeydown} />
 
 {#if ready}
-  <div class="h-screen flex flex-col overflow-hidden">
-    <TopBar onToggleLayers={() => $layersListOpen = !$layersListOpen} layersOpen={$layersListOpen} onToggleHistory={toggleHistory} historyOpen={showUndoHistory} />
+  <div class="h-screen flex flex-col overflow-hidden" class:ed-page={workplace}>
+    {#if !previewing}
+      <TopBar onToggleLayers={() => $layersListOpen = !$layersListOpen} layersOpen={$layersListOpen} onToggleHistory={toggleHistory} historyOpen={showUndoHistory} onShowHelp={() => showHelp = true} />
+    {/if}
     <!-- Keep canvas/viewer controls beneath toolbar menus and project dialogs. -->
     <div class="flex flex-1 overflow-hidden isolate">
-      {#if mode === '2d'}
+      {#if workplace && mode === '2d' && !previewing}
+        {#if buildPanelOpen}
+          <div class="md:hidden fixed inset-x-0 top-[52px] bottom-0 bg-black/40 z-40" onclick={() => buildPanelOpen = false} aria-hidden="true"></div>
+        {/if}
+        <div class="max-md:hidden h-full"><EditorRail footer={railUtilities} /></div>
+        <div class="ed-tool-wrap {buildPanelOpen ? '' : 'max-md:-translate-x-full'} {$toolPanelOpen ? '' : 'md:hidden'}" style="--panel-w: {$toolPanelWidth}px">
+          <BuildPanel section={$editorSection} onClose={() => toolPanelOpen.set(false)} onSection={(s) => editorSection.set(s)} />
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a focusable separator is the ARIA window-splitter pattern) -->
+          <div class="ed-resizer" role="separator" aria-orientation="vertical" aria-label={$t('editor.resizePanel')} title={$t('editor.resizePanel')}
+            aria-valuenow={$toolPanelWidth} aria-valuemin={PANEL_MIN} aria-valuemax={PANEL_MAX} tabindex="0"
+            onpointerdown={startResize} onkeydown={resizeByKey} ondblclick={() => toolPanelWidth.set(320)}></div>
+        </div>
+      {:else if workplace}
+        <!-- 3D or preview: no tool panel -->
+      {:else if mode === '2d'}
         <!-- Build panel: inline sidebar on md+, off-canvas drawer on phones -->
         {#if buildPanelOpen}
           <div
@@ -245,7 +289,7 @@
           ></div>
         {/if}
         <div class="h-full max-md:fixed max-md:left-0 max-md:top-12 max-md:bottom-0 max-md:h-auto max-md:z-50 max-md:shadow-2xl max-md:transition-transform max-md:duration-200 {buildPanelOpen ? '' : 'max-md:-translate-x-full'}">
-          <BuildPanel footer={utilitiesInPanel ? panelUtilities : undefined} />
+          <BuildPanel />
         </div>
       {/if}
       <div class="flex-1 min-w-0 relative">
@@ -264,15 +308,49 @@
           {/if}
         {/if}
       </div>
-      {#if $layersListOpen && mode === '2d'}
+      {#if $layersListOpen && mode === '2d' && !previewing}
         <LayersPanel />
       {/if}
-      <PropertiesPanel is3D={mode === '3d'} />
+      {#if workplace}
+        {#if !previewing}
+          <aside class="ed-inspector" class:ed-collapsed={!$inspectorOpen} class:ed-inspector-3d={mode === '3d'} aria-label={$t('editor.inspector.title')}>
+            <div class="ed-inspector-head">
+              <h2>{$t('editor.inspector.title')}</h2>
+              <button type="button" onclick={() => inspectorOpen.set(false)} title={$t('editor.inspector.hide')} aria-label={$t('editor.inspector.hide')}><EdIcon name="chevronRight" size={18} /></button>
+            </div>
+            <PropertiesPanel embedded is3D={mode === '3d'} empty={inspectorOverview} />
+          </aside>
+          {#if !$inspectorOpen}
+            <button type="button" class="ed-inspector-tab" onclick={() => inspectorOpen.set(true)} title={$t('editor.inspector.show')} aria-label={$t('editor.inspector.show')}>
+              <EdIcon name="panelRight" size={18} />
+            </button>
+          {/if}
+        {/if}
+      {:else}
+        <PropertiesPanel is3D={mode === '3d'} />
+      {/if}
     </div>
   </div>
 
+  {#if previewing}
+    <button type="button" class="ed-preview-exit" onclick={() => previewMode.set(false)}>
+      <EdIcon name="close" size={16} />{$t('editor.exitPreview')}<kbd>Esc</kbd>
+    </button>
+  {/if}
+  {#if workplace && mode === '2d' && !previewing && !$toolPanelOpen}
+    <button type="button" class="ed-panel-tab max-md:hidden" onclick={() => toolPanelOpen.set(true)} title={$t('editor.expandPanel')} aria-label={$t('editor.expandPanel')}>
+      <EdIcon name="chevronRight" size={16} />
+    </button>
+  {/if}
+
+  {#snippet inspectorOverview()}<InspectorOverview is3D={mode === '3d'} />{/snippet}
+  {#snippet railUtilities()}
+    <button type="button" class="ed-rail-util" onclick={() => showHelp = !showHelp} title={`${$t('shortcuts.title')} (?)`} aria-label={$t('shortcuts.title')}><EdIcon name="keyboard" size={18} /></button>
+    <button type="button" class="ed-rail-util" aria-pressed={showUndoHistory} onclick={(event) => toggleHistory(event.currentTarget)} title={$t('undoHistory.title')} aria-label={$t('editorPanels.history')} aria-expanded={showUndoHistory}><EdIcon name="history" size={18} /></button>
+  {/snippet}
+
   <!-- Tools drawer FAB (mobile only) -->
-  {#if mode === '2d'}
+  {#if mode === '2d' && !previewing}
     <button
       class="md:hidden fixed bottom-4 left-4 w-12 h-12 rounded-full bg-blue-600 text-white shadow-lg active:bg-blue-700 transition-colors z-40 flex items-center justify-center"
       onclick={() => buildPanelOpen = !buildPanelOpen}
@@ -284,19 +362,6 @@
     </button>
   {/if}
 
-  {#snippet panelUtilities()}
-    <button class="grid place-items-center w-9 h-9 rounded-full bg-blue-500 text-white text-[15px] font-semibold hover:bg-blue-600 transition-colors"
-      onclick={() => showHelp = !showHelp} title={`${$t('shortcuts.title')} (?)`} aria-label={$t('shortcuts.title')}>?</button>
-    <span class="w-px h-6 bg-gray-200 mx-2" aria-hidden="true"></span>
-    <button class="grid place-items-center w-9 h-9 rounded-lg transition-colors {$layersListOpen ? 'bg-blue-50 text-blue-500' : 'text-gray-700 hover:bg-gray-100'}"
-      onclick={() => $layersListOpen = !$layersListOpen} title={$t('editorPanels.layersTitle')} aria-label={$t('editorPanels.layers')} aria-expanded={$layersListOpen}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5"/></svg>
-    </button>
-    <button class="grid place-items-center w-9 h-9 rounded-lg transition-colors {showUndoHistory ? 'bg-blue-50 text-blue-500' : 'text-gray-700 hover:bg-gray-100'}"
-      onclick={(event) => toggleHistory(event.currentTarget)} title={$t('undoHistory.title')} aria-label={$t('editorPanels.history')} aria-expanded={showUndoHistory}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
-    </button>
-  {/snippet}
 
   <!-- Layers toggle button -->
   {#if mode === '2d' && !utilitiesInPanel}
@@ -555,3 +620,38 @@
     <button class="text-red-400 hover:text-red-600 text-lg leading-none" onclick={() => importError = null} aria-label={$t('editorRecovery.dismiss')}>✕</button>
   </div>
 {/if}
+
+<style>
+  .ed-tool-wrap { position: relative; height: 100%; flex: none; width: var(--panel-w, 320px); }
+  @media (max-width: 767px) {
+    .ed-tool-wrap { position: fixed; left: 0; top: 52px; bottom: 0; height: auto; z-index: 50; width: min(340px, 88vw); box-shadow: 0 25px 50px -12px rgb(0 0 0 / .25); transition: transform .2s; }
+  }
+  .ed-resizer { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 5; touch-action: none; }
+  .ed-resizer::after { content: ''; position: absolute; left: 3px; top: 0; width: 1px; height: 100%; background: transparent; transition: background .15s; }
+  .ed-resizer:hover::after, .ed-resizer:focus-visible::after { background: #657c3e; width: 2px; left: 2px; }
+  .ed-resizer:focus-visible { outline: none; }
+  @media (max-width: 767px) { .ed-resizer { display: none; } }
+  .ed-inspector { flex: none; width: 292px; height: 100%; display: flex; flex-direction: column; background: #fff; border-left: 1px solid #e3dfd6; }
+  .ed-inspector-3d { width: 320px; }
+  @media (min-width: 768px) { .ed-inspector.ed-collapsed { display: none; } }
+  @media (min-width: 1700px) { .ed-inspector { width: 320px; } .ed-inspector-3d { width: 340px; } }
+  .ed-inspector-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 6px 16px; border-bottom: 1px solid #efece5; }
+  .ed-inspector-head h2 { font-size: 13px; font-weight: 650; color: #252925; }
+  .ed-inspector-head button { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: #6e6a60; }
+  .ed-inspector-head button:hover { background: #f4f2ed; color: #252925; }
+  .ed-inspector :global(.ed-inspector-body) { flex: 1; min-height: 0; }
+  @media (max-width: 767px) { .ed-inspector { width: 0; border: 0; } .ed-inspector-head { display: none; } }
+  .ed-inspector-tab, .ed-panel-tab { position: fixed; z-index: 30; display: grid; place-items: center; background: #fff; color: #3d413c; border: 1px solid #e3dfd6;
+    box-shadow: 0 4px 12px -4px rgb(20 24 22 / .2); }
+  .ed-inspector-tab { right: 10px; top: 64px; width: 34px; height: 34px; border-radius: 9px; }
+  .ed-panel-tab { left: 74px; top: 50%; width: 22px; height: 48px; border-radius: 0 9px 9px 0; border-left: 0; }
+  .ed-inspector-tab:hover, .ed-panel-tab:hover { background: #f4f2ed; }
+  @media (max-width: 767px) { .ed-inspector-tab { display: none; } }
+  .ed-rail-util { width: 40px; height: 36px; display: grid; place-items: center; border-radius: 9px; color: #a9b0a5; }
+  .ed-rail-util:hover, .ed-rail-util[aria-pressed="true"] { color: #f2efe8; background: rgb(255 255 255 / .08); }
+  .ed-preview-exit { position: fixed; top: 14px; left: 14px; z-index: 60; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 10px;
+    background: #1f2421; color: #f2efe8; font-size: 13px; font-weight: 600; box-shadow: 0 10px 25px -8px rgb(0 0 0 / .45); }
+  .ed-preview-exit:hover { background: #2c332e; }
+  .ed-preview-exit kbd { font: 11px ui-monospace, monospace; color: #a9b0a5; border: 1px solid rgb(255 255 255 / .2); border-radius: 4px; padding: 1px 5px; }
+  :global(.ed-page) :focus-visible { outline-color: #657c3e; }
+</style>

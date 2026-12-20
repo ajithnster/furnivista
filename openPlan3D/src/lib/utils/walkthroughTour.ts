@@ -19,7 +19,7 @@
 import type { Floor, FurnitureItem, Point, Room } from '$lib/models/types';
 import { getFurnitureSize } from './furnitureCatalog';
 import { furnitureElevation } from './furnitureElevation';
-import { getRoomPolygon, roomCentroid } from './roomDetection';
+import { getRoomPolygon, resolveRooms, roomCentroid } from './roomDetection';
 
 export interface TourOptions {
   /** Walking pace, cm a second. */ speed: number;
@@ -390,6 +390,18 @@ export const OPEN_AREA = 'open-area';
 
 /** The room each piece of furniture stands in: the smallest one round it, so a meeting room drawn inside
  *  an open office keeps its own furniture; in no room, OPEN_AREA. */
+/** The floor with the rooms the 2D plan shows: rooms found from the walls (keeping any saved
+ *  name or finish), plus saved rooms the walls don't close. A room found from the walls but never
+ *  edited is not saved in the plan, so without this the tour would put everything in the open area.
+ *  Unsaved rooms get an id from their walls, so it stays the same between rebuilds. */
+export function withPlanRooms(floor: Floor): Floor {
+  const found = resolveRooms(floor, floor.rooms);
+  const saved = new Set(floor.rooms.map(r => r.id));
+  const rooms = found.map(r => saved.has(r.id) ? r : { ...r, id: `walls:${[...r.walls].sort().join(',')}` });
+  const used = new Set(rooms.map(r => r.id));
+  return { ...floor, rooms: [...rooms, ...floor.rooms.filter(r => !used.has(r.id))] };
+}
+
 export function furnitureRooms(floor: Floor): Map<string, string> {
   const area = (poly: Point[]) => Math.abs(poly.reduce((n, p, i) => { const q = poly[(i + 1) % poly.length]; return n + p.x * q.y - q.x * p.y; }, 0)) / 2;
   const rooms = floor.rooms.filter(r => !r.floorOpening).map(r => ({ id: r.id, poly: roomOutline(r, floor) }))

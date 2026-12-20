@@ -231,6 +231,24 @@ The editor needs `PUBLIC_SITE_ROOT=/officein/` (in `server/openplan3d-office.ser
 meeting pages. Other sites (the house editor) keep their old home page (`ProjectLibrary.svelte`); the new routes
 redirect there.
 Update the page: rebuild it and copy `out/assets/demo.html` to `/var/www/officein/classic.html`.
+**The OfficeIn editor (Phase 2 layout)**: on the workplace site the plan editor (`/officein/plan/editor`) has four
+regions. (1) A graphite top bar (`TopBar.svelte`, the `ed-bar` branch): logo, Projects › project name, floor picker;
+undo/redo, the save status (Saved / Saving / Unsaved changes / Save failed: click to save or retry), zoom, fit, grid
+and snap; 2D/3D, **AI tools** (workstation generation, the walkthrough video panel, AI Design Studio), **Preview**
+(3D without the editing panels; Esc leaves), Share, Export, Get a quote and More. Below 1700 px the labels shorten
+("AI", "Quote"; the Projects crumb shows from 1800 px), and only below 1180 px do they give way to icons; every button
+keeps a tooltip and an accessible name. (2) A section rail (`editor/EditorRail.svelte`) and a tool panel (`BuildPanel.svelte` with `section`):
+Select, Draw & Modify, Furniture (the two-stage catalogue), Doors & Windows, Walls & Partitions (walls and columns;
+partitions are walls), Lighting & Fixtures (the catalogue's light fittings, and its electrical and plumbing plan
+symbols, which are 2D only) and Imported Models. The panel collapses (pick the open section again, or its arrow) and
+its edge drags or takes the arrow keys to resize (260–440 px). (3) The canvas, which fills what is left. (4) An
+inspector column (`PropertiesPanel.svelte` with `embedded`): the selection's properties (furniture also gets
+Position X/Y), or with nothing selected the project, the floor's counts and the canvas settings
+(`editor/InspectorOverview.svelte`; its canvas and display settings are marked *All projects*: they apply to every
+project in the browser); it hides to a tab. With the Wall tool on, the canvas and the panel show the size of new walls
+(`NEW_WALL_THICKNESS` / `NEW_WALL_HEIGHT` in `stores/project.ts`: 15 cm, 2.8 m). The canvas's floating selection bar also rotates 90°, locks and
+groups. Section, panel width and open/closed panels are remembered in the browser (`src/lib/stores/editorUi.ts`).
+The plan format, tools, shortcuts and placement are unchanged; the house editor keeps its old layout.
 
 The page is built per site (`SITES` in `pipeline/demo.py`, chosen with `SHOWROOM_SITE`, default
 `officein`): **officein** shows only **Workplace plan** (the plan editor), with no tab bar; its Meeting

@@ -13,6 +13,8 @@
   import { generateOpenAIRenderImage, validateOpenAIConfig, getEffectiveModel, normalizeBaseUrl } from '$lib/utils/openaiClient';
   import OpenAIModelPicker from '$lib/components/ai/OpenAIModelPicker.svelte';
   import { activeFloor, currentProject, selectedElementId } from '$lib/stores/project';
+  import { walkthroughPanelRequest } from '$lib/stores/editorUi';
+  import { budgetFittingLights } from '$lib/utils/lightBudget';
   import { triggerTip } from '$lib/stores/onboarding.svelte';
   import type { Floor, Wall, Door, Window as Win, Stair, Point } from '$lib/models/types';
   import { getWallStartHeight, getWallEndHeight } from '$lib/models/types';
@@ -22,7 +24,7 @@
   import { createRoomSlabGeometry } from '$lib/utils/roomSlabGeometry';
   import { roomHoles } from '$lib/utils/roomNesting';
   import { createSlopedBoxGeometry, groupFacesByMaterial, mapWallUVs } from '$lib/utils/slopedWallGeometry';
-  import { buildWallSegments, baseboardSegment, roomCeilingHeight, wallProfileSpans, wallPathProfile, pathOpening } from '$lib/utils/wallProfiles';
+  import { buildWallSegments, baseboardSegment, roomCeilingHeight, wallProfileSpans, wallPathProfile, pathOpening, openingsAlongWall } from '$lib/utils/wallProfiles';
   import { doorFrameColor, doorOpeningSide, isDoorFrameColor, isGlazedDoor, pocketDoorTravel, swingLeaves } from '$lib/utils/doorStyle';
   import { assembleFloorStack, pickedWallId, stackedFloorMaterial, stackedFloorOccludes, type StackedFloorsStyle } from '$lib/utils/floorStack';
   import { setFloorCameraPose } from '$lib/utils/floorCamera';
@@ -40,6 +42,7 @@
   import WalkthroughVideoPanel from './WalkthroughVideoPanel.svelte';
   import type { TourRenderer } from '$lib/utils/walkthroughVideo';
   import type { TourPose } from '$lib/utils/walkthroughTour';
+  import { withPlanRooms } from '$lib/utils/walkthroughTour';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
   import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -73,6 +76,8 @@
 
   // Dirty flag — only render when scene changes or camera moves
   let sceneDirty = true;
+  /** Re-check the light fittings' budget (budgetFittingLights) before the next draw: models load after a rebuild. */
+  let lightBudgetDirty = true;
   let renderExportMessage = $state('');
   const renderExportLabels: Record<string, TranslationKey> = {
     "Exported neutral geometry for the local Blender worker. Textures and photo cameras are omitted.": "viewerExport.success",
@@ -90,6 +95,7 @@
   /** The scene or its lighting changed: redraw, shadows included. */
   function markSceneDirty() {
     sceneDirty = true;
+    lightBudgetDirty = true;
     if (renderer) renderer.shadowMap.needsUpdate = true;
     requestRender();
   }
@@ -153,6 +159,14 @@
   let eyeHeight = $state(160); // cm
   /** The walkthrough video panel. */
   let videoPanelOpen = $state(false);
+  // The editor's AI menu asks for the walkthrough panel. The request waits in the store until a viewer takes it,
+  // because the viewer may still be loading when it is made.
+  $effect(() => walkthroughPanelRequest.subscribe((n) => {
+    if (!n) return;
+    walkthroughPanelRequest.set(0);
+    videoPanelOpen = true;
+    if (walkthroughMode) exitWalkthroughMode();
+  }));
   /** Recessed LED panels under room ceilings (seen from inside only). */
   let ceilingLightsOn = $state(true);
   const CEILING_GLOW = 0x8a8a86;
@@ -1622,8 +1636,9 @@
         const cx = (wall.start.x + wall.end.x) / 2;
         const cy = (wall.start.y + wall.end.y) / 2;
 
-        const doorOpenings = floor.doors.filter((d) => d.wallId === wall.id);
-        const winOpenings = floor.windows.filter((w) => w.wallId === wall.id);
+        // Openings of walls drawn on the same line cut this wall too, so a doubled wall never blocks a door.
+        const doorOpenings = openingsAlongWall(wall, floor.walls, floor.doors);
+        const winOpenings = openingsAlongWall(wall, floor.walls, floor.windows);
         const segments = buildWallSegments(len, startH, endH, doorOpenings, winOpenings);
 
         for (const seg of segments) {
@@ -2497,6 +2512,7 @@
       walkthroughMotion.advance(timestamp, camera, { moveSpeed, sprintSpeed, eyeHeight, floorElevation: activeFloorElevation });
       if (sceneDirty || moving) {
         sceneDirty = false;
+        if (lightBudgetDirty) { budgetFittingLights(scene); lightBudgetDirty = false; }
         renderer.render(scene, camera);
         renderer.domElement.dataset.rendered = 'true';
       }
@@ -2516,6 +2532,7 @@
       lastOrbitFrame = animId === undefined ? undefined : timestamp;
       if (sceneDirty) {
         sceneDirty = false;
+        if (lightBudgetDirty) { budgetFittingLights(scene); lightBudgetDirty = false; }
         renderer.render(scene, camera);
         renderer.domElement.dataset.rendered = 'true';
       }
@@ -2798,7 +2815,7 @@
   </div><!-- end 3D toolbar row -->
 
   {#if videoPanelOpen && currentFloor}
-    <WalkthroughVideoPanel floor={currentFloor} accessories={accessoriesOn} projectName={$currentProject?.name ?? ''} makeRenderer={tourRenderer} onclose={() => { videoPanelOpen = false; }} />
+    <WalkthroughVideoPanel floor={withPlanRooms(currentFloor)} accessories={accessoriesOn} projectName={$currentProject?.name ?? ''} makeRenderer={tourRenderer} onclose={() => { videoPanelOpen = false; }} />
   {/if}
 
   {#if cameraPlacementMode && !cameraPlaced}
