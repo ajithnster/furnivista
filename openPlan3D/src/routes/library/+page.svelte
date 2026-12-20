@@ -10,7 +10,7 @@
   import FurnitureThumbnail from '$lib/components/sidebar/FurnitureThumbnail.svelte';
   import { furnitureCatalog, offeredInCatalog } from '$lib/utils/furnitureCatalog';
   import { furnitureName } from '$lib/i18n/furnitureNames';
-  import { workstationProducts } from '$lib/workstation/workstationLibrary';
+  import { workstationProducts, workstationProductThumbnail } from '$lib/workstation/workstationLibrary';
   import { loadCatalog } from '$lib/workstation/workstationCatalog';
   import { clusterCosting, formatRupees } from '$lib/workstation/workstationItem';
   import { aiWorkstations, loadAiWorkstations, aiWorkstationThumbnail, workstationAiUrl, type AiWorkstation } from '$lib/workstation/aiWorkstations';
@@ -42,6 +42,18 @@
       void aiWorkstationThumbnail(p).then(src => thumbs[p.id] = src).catch(() => {});
     }
   });
+  // Workstation products: drawn from their build, one after another (they share one renderer).
+  const wsThumbs = $state<Record<string, string | null>>({});
+  let wsQueue = Promise.resolve();
+  $effect(() => {
+    for (const p of $workstationProducts) {
+      const key = p.id + JSON.stringify(p.build).length;
+      if (key in wsThumbs) continue;
+      wsThumbs[key] = null;
+      wsQueue = wsQueue.then(() => workstationProductThumbnail(p)).then(src => { wsThumbs[key] = src; }).catch(() => {});
+    }
+  });
+  const wsKey = (p: { id: string; build: object }) => p.id + JSON.stringify(p.build).length;
   const dims = (w: number, d: number, h: number) => `${w} × ${d} × ${h} cm`;
   const price = (build: Parameters<typeof clusterCosting>[0]) => { try { return formatRupees(clusterCosting(build).price); } catch { return ''; } };
   const aiDims = (p: AiWorkstation) => `${p.width_mm} × ${p.depth_mm} mm`;
@@ -101,9 +113,9 @@
       {#if workstations.length}
         <ul class="cards">
           {#each workstations as p (p.id)}
-            <li class="sh-card card"><span class="img icon"><Icon name="workstation" size={40} /></span>
+            <li class="sh-card card"><span class="img" class:icon={!wsThumbs[wsKey(p)]}>{#if wsThumbs[wsKey(p)]}<img src={wsThumbs[wsKey(p)]} alt="" />{:else}<Icon name="workstation" size={40} />{/if}</span>
               <span class="name">{p.build.name}</span>
-              <span class="sub">{$t('shell.lib.seats', { count: p.build.seats })}{#if price(p.build)} · {price(p.build)}{/if}</span></li>
+              <span class="sub">{p.build.seats === 1 ? $t('shell.lib.seat') : $t('shell.lib.seats', { count: p.build.seats })}{#if price(p.build)}{' · '}{price(p.build)}{/if}</span></li>
           {/each}
         </ul>
       {:else}<p class="sh-note">{$t('shell.lib.noWorkstations')}</p>{/if}

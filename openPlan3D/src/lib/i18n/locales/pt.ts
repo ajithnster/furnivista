@@ -2189,6 +2189,7 @@ export const pt = {
   "shell.lib.ai": "Estações geradas com IA",
   "shell.lib.aiSub": "Estações de trabalho geradas com IA e adicionadas aos produtos.",
   "shell.lib.search": "Pesquisar móveis",
+  "shell.lib.seat": "1 lugar",
   "shell.lib.seats": "{count} lugares",
   "shell.lib.noWorkstations": "Nenhuma estação de trabalho ainda. Projete uma no projetista de estações e salve-a.",
   "shell.lib.noAi": "Nenhuma estação gerada com IA ainda. Gere uma no Estúdio com IA e adicione-a aos produtos.",

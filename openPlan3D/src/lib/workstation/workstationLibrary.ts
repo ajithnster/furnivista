@@ -70,6 +70,25 @@ export function saveWorkstationProduct(build: WorkstationBuild, name: string, pa
   return saved;
 }
 
+/** A card picture of a product, rendered from its build and colours the way the plan's 3D view builds it.
+ *  Loaded on demand (three.js stays out of whatever imports the library); cached per build. */
+const thumbnails = new Map<string, Promise<string | null>>();
+export function workstationProductThumbnail(product: WorkstationProduct): Promise<string | null> {
+  const key = JSON.stringify([product.build, product.partColors]);
+  let promise = thumbnails.get(key);
+  if (!promise) {
+    promise = (async () => {
+      const [{ createWorkstationModel }, { workstationColors }, { renderThumbnail }, { disposeModel }] = await Promise.all([
+        import('./workstationModel3d'), import('./workstationItem'),
+        import('$lib/utils/furnitureThumbnails'), import('$lib/utils/furnitureModelResources')]);
+      const model = createWorkstationModel(product.build, workstationColors(product.build, product.partColors));
+      try { return renderThumbnail(model); } finally { disposeModel(model); }
+    })().catch(() => null);
+    thumbnails.set(key, promise);
+  }
+  return promise;
+}
+
 /** Editing a product under a name another product already has. */
 export class NameTakenError extends Error {
   constructor(public taken: string) { super(`Another product is already called ${taken}.`); }

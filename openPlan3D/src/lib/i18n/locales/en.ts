@@ -2189,6 +2189,7 @@ export const en = {
   "shell.lib.ai": "AI workstations",
   "shell.lib.aiSub": "Workstations generated with AI and added to products.",
   "shell.lib.search": "Search furniture",
+  "shell.lib.seat": "1 seat",
   "shell.lib.seats": "{count} seats",
   "shell.lib.noWorkstations": "No workstation products yet. Design one in the workstation designer and save it.",
   "shell.lib.noAi": "No AI workstations yet. Generate one in AI Design Studio and add it to products.",
