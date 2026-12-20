@@ -42,6 +42,7 @@
   import WalkthroughVideoPanel from './WalkthroughVideoPanel.svelte';
   import type { TourRenderer } from '$lib/utils/walkthroughVideo';
   import type { TourPose } from '$lib/utils/walkthroughTour';
+  import { withPlanRooms } from '$lib/utils/walkthroughTour';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
   import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -2814,7 +2815,7 @@
   </div><!-- end 3D toolbar row -->
 
   {#if videoPanelOpen && currentFloor}
-    <WalkthroughVideoPanel floor={currentFloor} accessories={accessoriesOn} projectName={$currentProject?.name ?? ''} makeRenderer={tourRenderer} onclose={() => { videoPanelOpen = false; }} />
+    <WalkthroughVideoPanel floor={withPlanRooms(currentFloor)} accessories={accessoriesOn} projectName={$currentProject?.name ?? ''} makeRenderer={tourRenderer} onclose={() => { videoPanelOpen = false; }} />
   {/if}
 
   {#if cameraPlacementMode && !cameraPlaced}
