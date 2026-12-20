@@ -123,7 +123,13 @@ export interface WorkstationConfig extends WorkstationOptions {
 
 /** A part put down freely: centre (x, y) in cm from the piece's centre (+y: the front row's side), its
  *  size in its own frame (w along it, d across it, h tall) and a quarter turn (its front faces +y at 0). */
-export interface FreePart { id: string; kind: PartKind; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 | 180 | 270 }
+export interface FreePart {
+  id: string; kind: PartKind; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 | 180 | 270;
+  /** The component (catalogue part) it was placed as, and that component's 3D model version then (Parts
+   *  Library, Phase 4). Informational: costing still matches the part by kind and size (pieceOf), and older
+   *  designs have neither. */
+  partId?: string; partVersion?: number;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Assembly: parts placed in the frame's slots

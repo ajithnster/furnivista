@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type NavKey = 'dashboard' | 'projects' | 'library' | 'studio' | 'walkthroughs' | 'shared' | 'settings';
+  export type NavKey = 'dashboard' | 'projects' | 'library' | 'parts' | 'studio' | 'walkthroughs' | 'shared' | 'settings';
 </script>
 
 <script lang="ts">
@@ -27,6 +27,7 @@
     { key: 'dashboard', href: '/', icon: 'dashboard', label: 'shell.nav.dashboard' },
     { key: 'projects', href: '/projects', icon: 'folder', label: 'shell.nav.projects' },
     { key: 'library', href: '/library', icon: 'chair', label: 'shell.nav.library' },
+    { key: 'parts', href: '/parts', icon: 'cube', label: 'shell.nav.parts' },
     { key: 'studio', href: '/studio', icon: 'sparkles', label: 'shell.nav.studio' },
     { key: 'walkthroughs', href: '/walkthroughs', icon: 'play', label: 'shell.nav.walkthroughs' },
     { key: 'shared', href: '/shared', icon: 'users', label: 'shell.nav.shared' },

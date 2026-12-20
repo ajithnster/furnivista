@@ -151,7 +151,7 @@ export interface WorkstationBuild {
   assembly?: { kind: 'top' | 'endPanel' | 'b1Leg' | 'midLeg' | 'glass' | 'fabric' | 'modesty' | 'wireTray' | 'pedestal' | 'flipbox' | 'namePlate'; slot: string }[];
   /** Laid out freely in the designer: each part's centre, size (cm) and quarter turn (workstationBom.ts
    *  FreePart). Then `sides` follows from the tops and `seats` counts them. */
-  parts?: { id: string; kind: NonNullable<WorkstationBuild['assembly']>[number]['kind']; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 | 180 | 270 }[];
+  parts?: { id: string; kind: NonNullable<WorkstationBuild['assembly']>[number]['kind']; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 | 180 | 270; partId?: string; partVersion?: number }[];
 }
 
 export interface ElementGroup {
