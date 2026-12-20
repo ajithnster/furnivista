@@ -31,6 +31,8 @@
   import WorkstationCard from './WorkstationCard.svelte';
   import WorkstationProducts from './WorkstationProducts.svelte';
   import AiWorkstationProducts from './AiWorkstationProducts.svelte';
+  import CatalogueProducts from './CatalogueProducts.svelte';
+  import { replacedBuiltinIds } from '$lib/catalog/furnitureCatalogue';
   import WorkstationDesigner from './WorkstationDesigner.svelte';
   import CustomModelThumbnail from './CustomModelThumbnail.svelte';
   import { CUSTOM_PLACING } from '$lib/services/customModelPlacement';
@@ -204,7 +206,8 @@
 
   /** Workplace plan: the Layout stage offers layout furniture (desks, workstations, tables; chairs are
    *  products, and chair spots stand in for them), the Products stage only finished products (the chairs). */
-  const inStage = (f: FurnitureDef) => !workplace || ($workplaceStage === 'products' ? !!f.product : !f.product && !isSeat(f.id));
+  // A built-in product a catalogue product now stands for (same SKU) is offered once, as the catalogue product.
+  const inStage = (f: FurnitureDef) => !workplace || ($workplaceStage === 'products' ? !!f.product && !$replacedBuiltinIds.has(f.id) : !f.product && !isSeat(f.id));
   let recentItems = $derived(
     // Only what this site offers (the office showroom hides home pieces used on /showroomin).
     (recentIds.map(id => furnitureCatalog.find(f => f.id === id)).filter(Boolean) as FurnitureDef[]).filter(offeredInCatalog).filter(inStage)
@@ -644,6 +647,8 @@
 
         <!-- GLB models (from a manufacturer or a 3D tool) come in here as products, listed under Imported. -->
         <CustomModelPanel glbOnly />
+        <!-- The furniture catalogue's products (Furniture Library), shared by everyone. -->
+        <CatalogueProducts {search} />
         <WorkstationProducts {search} />
         <!-- Workstations made with AI and added to products (shared, like the saved workstations above). -->
         <AiWorkstationProducts {search} />

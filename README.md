@@ -250,6 +250,21 @@ project in the browser); it hides to a tab. With the Wall tool on, the canvas an
 groups. Section, panel width and open/closed panels are remembered in the browser (`src/lib/stores/editorUi.ts`).
 The plan format, tools, shortcuts and placement are unchanged; the house editor keeps its old layout.
 
+**The furniture catalogue (Phase 3)**: the Furniture Library (`/officein/plan/library`) is a searchable product
+library of any manufacturer's furniture, next to the editor's built-in furniture and the workstations: search by name,
+SKU or product code (a variant's too), filters (source, category and subcategory, product type, brand, 3D model),
+sorting (name, category, recently added), grid or list, and a details view with the product's attributes, its
+variants and its GLB model to turn and zoom (`catalog/ProductDetailsDialog.svelte`, reusing `CustomModelPreview`).
+**Manage catalogue** (`/library/manage`) is the administration page: add, edit, duplicate, archive and restore
+products, delete one no saved plan uses, and manage categories (`catalog/ProductEditor.svelte`,
+`catalog/CategoryManager.svelte`). Products live in the catalogue service (`server/officein_catalog.py`: tables
+`catalog_items`, `catalog_skus`, `catalog_categories`; `GET/POST /items`, `PUT/DELETE /items/<id>`,
+`POST /items/<id>/archive|restore`, `/categories`); pictures and GLBs are uploaded to the plan asset store and named
+by hash. In the editor (Furniture › Products) the *Catalogue products* section places a product (or a variant) through
+the checked GLB import, as an AI workstation is placed: the plan keeps its own copy of the model, and the model names
+its product (`CustomModelDef.catalogProduct` = {id, sku, name, variantId}), which a bill of materials can map placed
+pieces by. Details, limits and the Phase 4 notes: [docs/PHASE3-CATALOGUE.md](docs/PHASE3-CATALOGUE.md).
+
 The page is built per site (`SITES` in `pipeline/demo.py`, chosen with `SHOWROOM_SITE`, default
 `officein`): **officein** shows only **Workplace plan** (the plan editor), with no tab bar; its Meeting
 room tab is hidden for now (`"meeting": False`; set it to `True` to bring the tab back, and the page then

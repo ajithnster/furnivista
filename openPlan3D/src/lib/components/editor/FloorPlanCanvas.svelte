@@ -13,6 +13,7 @@
   import { isWorkplace } from '$lib/utils/siteMode';
   import { removeRoom, reorderFurniture } from '$lib/stores/project';
   import { placeCustomModelAt, customPlacingId, CUSTOM_PLACING } from '$lib/services/customModelPlacement';
+  import { catalogueProductInPlan, catalogueProducts } from '$lib/catalog/furnitureCatalogue';
   import { selectionContentBounds } from '$lib/utils/selectionContentBounds';
   import { planContentBounds, hasPlanContent } from '$lib/utils/planContentBounds';
   import { connectedWallEndpoints } from '$lib/utils/wallEditing';
@@ -4083,6 +4084,9 @@
     } else if (itemType === 'custom-model') {      // an imported model's card (Workplace catalogue)
       if (trySeatSwap(CUSTOM_PLACING + itemId, wp, e.altKey)) return;
       try { placeCustomModelAt(itemId, pos); } catch { /* the model or floor is gone: nothing to place */ }
+    } else if (itemType === 'catalogue-product') { // a furniture catalogue product's card: brought into the plan, then placed
+      const product = get(catalogueProducts).find(p => p.id === itemId);
+      if (product) void catalogueProductInPlan(product).then(id => placeCustomModelAt(id, pos)).catch(() => { /* its card shows why on a click */ });
     } else if (itemType === 'door' || itemType === 'window') {
       const target = openingDropTarget(wp, currentFloor?.walls ?? []);
       if (target) {

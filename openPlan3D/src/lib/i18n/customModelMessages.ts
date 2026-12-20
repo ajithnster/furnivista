@@ -28,6 +28,7 @@ export const customModelMessages: Record<string, TranslationKey> = {
   "Invalid custom model: Invalid source URL.": "customModelError.source",
   "Invalid custom model: Use a public HTTP or HTTPS source URL.": "customModelError.publicSource",
   "Invalid custom model: Invalid furniture type.": "customModelError.type",
+  "Invalid custom model: Invalid catalogue product.": "customModelError.catalogueProduct",
   "Invalid custom model: Use at most 64 model definitions per project.": "customModelError.count",
   "Invalid GLB: Only glTF 2.0 binary containers are supported.": "customModelError.binary",
   "Invalid GLB: Choose a GLB file up to 16 MiB.": "customModelValidation.1",

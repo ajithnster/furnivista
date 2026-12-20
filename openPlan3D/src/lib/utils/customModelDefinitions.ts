@@ -32,6 +32,11 @@ export function validateCustomModelDefinitions(value: unknown, assets?: Record<s
       if (model[field] !== undefined) text(model[field], limit, field);
     }
     if (model.catalogId !== undefined && !isCustomModelType(model.catalogId)) fail('Invalid furniture type.');
+    if (model.catalogProduct !== undefined) {
+      const ref = model.catalogProduct, ok = (v: unknown, limit: number) => typeof v === 'string' && !!v.trim() && v.length <= limit;
+      if (!object(ref) || !ok(ref.id, 64) || !ok(ref.sku, 64) || (ref.name !== undefined && !ok(ref.name, 256))
+        || (ref.variantId !== undefined && !ok(ref.variantId, 64))) fail('Invalid catalogue product.');
+    }
     if (model.sourceUrl !== undefined) {
       let url: URL;
       try { url = new URL(model.sourceUrl); } catch { fail('Invalid source URL.'); }
