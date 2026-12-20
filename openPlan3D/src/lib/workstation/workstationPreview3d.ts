@@ -110,10 +110,10 @@ export function createWorkstationPreview(host: HTMLElement, opts: { onstatus?: (
     controls.update();
   }
 
-  function update(build: WorkstationConfig, colors: WorkstationColors) {
+  function update(build: WorkstationConfig, colors: WorkstationColors, chosen: Partial<WorkstationColors> = {}) {
     clearTint();
     if (model) { scene.remove(model); disposeModel(model); }
-    const built = model = createWorkstationModel(build, colors);
+    const built = model = createWorkstationModel(build, colors, chosen);
     scene.add(model);
     placeOutline();
     // Then each component's own model, where it has one (loaded once, shared); a newer build replaces this one.
@@ -122,7 +122,7 @@ export function createWorkstationPreview(host: HTMLElement, opts: { onstatus?: (
       placeOutline(); opts.onstatus?.(status);
     }).catch(() => {});
     // Reframe only when the size changes, so a colour change keeps the view the person chose.
-    const key = `${build.sides}-${build.seats}`;
+    const key = `${build.sides}-${build.seats}-${JSON.stringify(build.dims ?? {})}`;
     if (key !== framedFor) { framedFor = key; frameModel(); }
   }
 

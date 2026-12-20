@@ -10,7 +10,7 @@ import { furnitureFinishes } from './furnitureFinishes';
 import { disposeModel, isModelDisposed, loadCatalogModel, ownTexture, releaseWithModel } from './furnitureModelResources';
 import type { DepthOffset } from './depthOrder';
 import { bakeRegionColors, regionInfo, regionMaterial } from './furnitureParts';
-import { WORKSTATION_ID, workstationColors } from '$lib/workstation/workstationItem';
+import { WORKSTATION_ID, chosenFinishes, workstationColors } from '$lib/workstation/workstationItem';
 import { createWorkstationModel } from '$lib/workstation/workstationModel3d';
 
 /** A workstation built from its parts, in a container like the catalogue's pieces. */
@@ -24,7 +24,7 @@ function wrapWorkstation(model: THREE.Group): THREE.Group {
 /** A placed workstation: drawn at once, then its components' own 3D models put in as they load (Phase 5);
  *  onLoaded is told when any were, so the view redraws. */
 function placedWorkstation(item: FurnitureItem, onLoaded?: (model: THREE.Group) => void): THREE.Group {
-  const model = createWorkstationModel(item.workstation!, workstationColors(item.workstation!, item.partColors, item.color));
+  const model = createWorkstationModel(item.workstation!, workstationColors(item.workstation!, item.partColors, item.color), chosenFinishes(item.workstation!, item.partColors));
   const container = wrapWorkstation(model);
   void import('$lib/workstation/componentModels3d').then(m => m.attachComponentModels(model)).then(status => {
     if (!isModelDisposed(container) && Object.values(status).some(s => s.state === 'model')) onLoaded?.(container);

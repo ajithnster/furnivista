@@ -79,10 +79,10 @@ export function workstationProductThumbnail(product: WorkstationProduct, size?: 
   let promise = thumbnails.get(key);
   if (!promise) {
     promise = (async () => {
-      const [{ createWorkstationModel }, { workstationColors }, { renderThumbnail }, { disposeModel }, { attachComponentModels }] = await Promise.all([
+      const [{ createWorkstationModel }, { workstationColors, chosenFinishes }, { renderThumbnail }, { disposeModel }, { attachComponentModels }] = await Promise.all([
         import('./workstationModel3d'), import('./workstationItem'),
         import('$lib/utils/furnitureThumbnails'), import('$lib/utils/furnitureModelResources'), import('./componentModels3d')]);
-      const model = createWorkstationModel(product.build, workstationColors(product.build, product.partColors));
+      const model = createWorkstationModel(product.build, workstationColors(product.build, product.partColors), chosenFinishes(product.build, product.partColors));
       try {
         await attachComponentModels(model).catch(() => {});   // the components' own models, where they have them
         return renderThumbnail(model, size);

@@ -171,6 +171,34 @@ export function readProject(value: unknown): Project {
             if (typeof part.slot !== 'string' || !/^(top:[fb]:\d+|seat:[fb]:\d+|end:[LR]|mid:\d+|spine:\d+)$/.test(part.slot)) fail(`${at}.assembly.${i}.slot`, 'is not a slot');
           });
         }
+        // Phase 6: a standard build's parameters (cm), component choices and configuration record.
+        if (ws.dims !== undefined) {
+          record(ws.dims, `${at}.dims`);
+          for (const [key, lo, hi] of [['seatW', 30, 240], ['seatD', 30, 120], ['height', 40, 130], ['screenH', 0, 100]] as const)
+            if (ws.dims[key] !== undefined) number(ws.dims[key], `${at}.dims.${key}`, lo, hi);
+          if (ws.dims.pedestal !== undefined) choice(ws.dims.pedestal, ['right', 'left'], `${at}.dims.pedestal`);
+        }
+        if (ws.components !== undefined) {
+          record(ws.components, `${at}.components`);
+          for (const [key, value] of Object.entries(ws.components)) { choice(key, kinds, `${at}.components`); text(value, `${at}.components.${key}`, true); }
+        }
+        if (ws.config !== undefined) {
+          record(ws.config, `${at}.config`); text(ws.config.id, `${at}.config.id`, true);
+          for (const key of ['family', 'preset', 'basedOn', 'customer']) if (ws.config[key] !== undefined) text(ws.config[key], `${at}.config.${key}`);
+          if (ws.config.use !== undefined) choice(ws.config.use, ['standard', 'customer'], `${at}.config.use`);
+          if (ws.config.familyVersion !== undefined && !Number.isInteger(ws.config.familyVersion)) fail(`${at}.config.familyVersion`, 'must be a whole number');
+          const snap = ws.config.snapshot;
+          if (snap !== undefined) {
+            record(snap, `${at}.config.snapshot`);
+            if (typeof snap.of !== 'string' || !Array.isArray(snap.parts) || snap.parts.length > 400) fail(`${at}.config.snapshot`, 'must be the parts as saved');
+            snap.parts.forEach((part: any, i: number) => {
+              const pp = `${at}.config.snapshot.parts.${i}`;
+              record(part, pp); choice(part.kind, kinds, `${pp}.kind`);
+              for (const key of ['x', 'y']) number(part[key], `${pp}.${key}`, -2000, 2000);
+              for (const key of ['w', 'd', 'h']) number(part[key], `${pp}.${key}`, 0.1, 500);
+            });
+          }
+        }
       }
       if (item.outline !== undefined) {
         if (!Array.isArray(item.outline) || item.outline.length < 3 || item.outline.length > 2000) fail(`${path}.outline`, 'must be a list of 3 to 2000 points');

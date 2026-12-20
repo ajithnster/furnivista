@@ -81,7 +81,11 @@ export function disposeModel(root: THREE.Object3D) {
     if (disposed.has(child)) return;
     disposed.add(child);
     // A workstation component's model shares its template's geometry and materials (componentModels3d.ts).
-    if (child.userData.sharedComponent) return;
+    if (child.userData.sharedComponent) {
+      // A finish on it (Phase 6) is its own copy of the template's material: that is released.
+      for (const m of [(child as THREE.Mesh).material].flat()) if (m?.userData.finishClone) materials.add(m);
+      return;
+    }
     for (const release of releases.get(child) ?? []) callbacks.add(release);
     releases.delete(child);
     const renderable = child as THREE.Mesh;

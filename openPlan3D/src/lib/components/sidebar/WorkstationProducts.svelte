@@ -85,6 +85,7 @@
             <span class="wsp-spec">{workstationSpec(product.build)}</span>
             {#if finishShort(product.build, product.partColors, $t)}<span class="wsp-spec">{finishShort(product.build, product.partColors, $t)}</span>{/if}
             <span class="wsp-price">{formatRupees(clusterCosting(product.build).price)}</span>
+            {#if product.build.config?.use === 'customer'}<span class="wsp-customer">{$t('config.customerDesign')}{product.build.config.customer ? ` · ${product.build.config.customer}` : ''}</span>{/if}
           </button>
           {#if inLibrary(product)}
             <button type="button" class="wsp-edit" class:wsp-edit-alone={inLayout} title={$t('workstation.editProductNamed', { name: product.build.name })}
@@ -124,6 +125,7 @@
 {#if editing}<WorkstationDesigner editProduct={editing} onclose={() => editing = null} />{/if}
 
 <style>
+  .wsp-customer { align-self: flex-start; font-size: 0.65rem; padding: 0.05rem 0.4rem; border-radius: 999px; background: #f6ecd9; color: #7a5410; }
   .wsp { display: flex; flex-direction: column; gap: 0.625rem; }
   .wsp-title { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--rw-charcoal, #252925); }
   .wsp-note { font-size: 0.75rem; color: var(--rw-muted, #6e6a60); }

@@ -9,7 +9,8 @@
  */
 import type { FurnitureItem, Floor, Point, Project } from '$lib/models/types';
 import { translate, type TranslationKey } from '$lib/i18n';
-import { SEAT_D, SEAT_W, END_PANEL, TOP_H, freePartsOf, freeSize, screenHeight, seatsAlong, seatsOf } from './workstationGeometry';
+import { SEAT_D, SEAT_W, END_PANEL, freePartsOf, freeSize, seatsAlong, seatsOf } from './workstationGeometry';
+import { dimsOf } from './workstationParams';
 import {
   DEFAULT_OPTIONS, SEAT_CHOICES, clusterCosting, clusterName, clusterParts, requirements, PARTS, assemblyFlags, resizeAssembly,
   type AssemblyPart, type ClusterOrder, type Requirements, type Sides, type WorkstationConfig,
@@ -29,10 +30,12 @@ export const isWorkstation = (item: Pick<FurnitureItem, 'catalogId'> & { worksta
 
 export function workstationSize(c: WorkstationConfig) {
   if (c.parts) return freeSize(c.parts);
+  // A standard build at its tabletop size, work-surface and divider heights (the cost sheet's without Phase 6 dims).
+  const d = dimsOf(c);
   return {
-    width: seatsAlong(c) * SEAT_W + 2 * END_PANEL,
-    depth: c.sides === 'double' ? 2 * SEAT_D : SEAT_D,
-    height: TOP_H + screenHeight(c.sides),
+    width: seatsAlong(c) * d.seatW + 2 * END_PANEL,
+    depth: c.sides === 'double' ? 2 * d.seatD : d.seatD,
+    height: d.height + d.screenH,
   };
 }
 
@@ -221,10 +224,22 @@ export function workstationColors(c: Pick<WorkstationConfig, 'privacy'>, partCol
     screen: screen && partPalette('screen', c).some(([v]) => v === screen) ? screen : screenDefault,
   };
 }
+/** The finishes a person chose (not the defaults), part by part: only these recolour a component's own 3D model
+ *  (Phase 6: the materials its Parts Library entry names as finishable); the others keep the model's own finish. */
+export function chosenFinishes(c: Pick<WorkstationConfig, 'privacy'>, partColors?: Record<string, string>): Partial<WorkstationColors> {
+  const colors = workstationColors(c, partColors);
+  return Object.fromEntries(WORKSTATION_PARTS.filter(p => partColors?.[p] && colors[p] === partColors[p]).map(p => [p, colors[p]]));
+}
 
 /** The spec in words: "8 seat double-sided, glass". */
 export const workstationSpec = (c: WorkstationConfig) =>
-  `${c.seats} seat ${c.sides === 'double' ? 'double-sided' : 'single-sided'}, ${c.parts ? 'custom layout' : c.assembly ? 'assembled from parts' : c.privacy}`;
+  `${c.seats} seat ${c.sides === 'double' ? 'double-sided' : 'single-sided'}, ${c.parts ? 'custom layout' : c.assembly ? 'assembled from parts' : c.privacy}${topSize(c)}`;
+/** A tabletop size other than the cost sheet's 1200 × 600 (Phase 6), as ", 1600 × 750". */
+function topSize(c: WorkstationConfig): string {
+  if (c.parts || (c.dims?.seatW === undefined && c.dims?.seatD === undefined)) return '';
+  const d = dimsOf(c);
+  return `, ${Math.round(d.seatW * 10)} × ${Math.round(d.seatD * 10)}`;
+}
 /** What the plan, layers and quote call it: the product's name, or the generic B1 name. */
 export const workstationLabel = (c: WorkstationConfig) => c.name || clusterName(c);
 export const defaultProductName = (c: WorkstationConfig) =>

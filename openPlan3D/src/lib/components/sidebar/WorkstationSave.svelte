@@ -9,19 +9,30 @@
   import { setWorkplaceStage } from '$lib/stores/workplaceStage';
   import { defaultProductName, formatRupees } from '$lib/workstation/workstationItem';
   import { NameTakenError, editingProduct, librarySyncError, saveWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
-  import { PARTS, stretchedParts, type StretchedPart, type WorkstationConfig } from '$lib/workstation/workstationBom';
-  import { addParts, catalogEndpoint, catalogVersion } from '$lib/workstation/workstationCatalog';
+  import { PARTS, clusterCosting, stretchedParts, type StretchedPart, type WorkstationConfig } from '$lib/workstation/workstationBom';
+  import { addParts, catalogEndpoint, catalogVersion, productFamilies } from '$lib/workstation/workstationCatalog';
+  import { buildIssues, hasErrors } from '$lib/workstation/workstationConfigCheck';
+  import { withSnapshot } from '$lib/workstation/workstationGeometry';
+  import { newConfigId } from '$lib/workstation/workstationParams';
 
   let { build, partColors = {}, onsaved, noPlan = false }: { build: WorkstationBuild; partColors?: Record<string, string>; onsaved?: (product: WorkstationProduct) => void; /** no plan open (the designer on its own page) */ noPlan?: boolean } = $props();
 
   let name = $state('');
   let saved = $state('');
+  /** A standard catalogue product, or one customer's design (kept apart from the catalogue). */
+  let use = $state<'standard' | 'customer'>('standard');
+  let customer = $state('');
   // Editing a product: its name, to keep or change.
   let editingId = '';
   $effect(() => {
     const e = $editingProduct;
-    if ((e?.id ?? '') !== editingId) { editingId = e?.id ?? ''; name = e?.name ?? ''; saved = ''; failed = ''; offers = null; }
+    if ((e?.id ?? '') !== editingId) {
+      editingId = e?.id ?? ''; name = e?.name ?? ''; saved = ''; failed = ''; offers = null;
+      use = build.config?.use ?? 'standard'; customer = build.config?.customer ?? '';
+    }
   });
+  /** A configuration with errors (Phase 6: out of its family's range, a size no component meets, …) is not saved. */
+  let blocked = $derived.by(() => { void $catalogVersion; return hasErrors(buildIssues(build as WorkstationConfig, $productFamilies.find(f => f.id === build.config?.family))); });
   /** Save as a new product (while editing one). */
   let asNew = $state(false);
   // A new design suggests its own name; the field keeps what was typed.
@@ -40,6 +51,7 @@
 
   function save(newProduct = false) {
     failed = ''; asNew = newProduct;
+    if (blocked) { failed = $t('config.blocked'); return; }
     const finalName = name.trim() || suggested;
     if (asNew && $workstationProducts.some(p => p.build.name.toLowerCase() === finalName.toLowerCase())) {
       failed = $t('workstation.saveAsNewName'); return;
@@ -58,8 +70,17 @@
   const shown = (el: HTMLElement) => { el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); };
   function finish() {
     let product: WorkstationProduct;
+    // Its configuration record: kept when saved again; a new variation gets its own id and names the one it came from.
+    const prev = build.config;
+    const record = {
+      ...(prev ?? {}), id: asNew || !prev?.id ? newConfigId() : prev.id,
+      ...(asNew && prev?.id ? { basedOn: prev.id } : {}),
+      use, ...(use === 'customer' && customer.trim() ? { customer: customer.trim() } : { customer: undefined }),
+    };
     try {
-      product = saveWorkstationProduct(build, name.trim() || suggested, partColors, asNew ? undefined : editing?.id);
+      const kept = withSnapshot(build as WorkstationConfig, record);
+      kept.config = { ...kept.config!, priced: { price: Math.round(clusterCosting(kept).price), at: Date.now() } };
+      product = saveWorkstationProduct(kept as WorkstationBuild, name.trim() || suggested, partColors, asNew ? undefined : editing?.id);
     } catch (e) {
       failed = e instanceof NameTakenError ? $t('workstation.nameTaken', { name: e.taken }) : String(e); return;
     }
@@ -96,6 +117,14 @@
     <input id="wsave-name" type="text" bind:value={name} placeholder={suggested} maxlength="60"
       onkeydown={(e) => { if (e.key === 'Enter') save(); }} />
   </div>
+  <div class="wsave-use" role="radiogroup" aria-label={$t('config.use')}>
+    {#each [['standard', 'config.useStandard'], ['customer', 'config.useCustomer']] as const as [value, label]}
+      <label class="wsave-use-opt"><input type="radio" name="wsave-use" {value} bind:group={use} /> {$t(label)}</label>
+    {/each}
+  </div>
+  {#if use === 'customer'}
+    <input id="wsave-customer" class="wsave-customer" type="text" bind:value={customer} maxlength="80" placeholder={$t('config.customerName')} aria-label={$t('config.customerName')} />
+  {/if}
   {#if offers}
     <div class="wsave-new" role="group" aria-labelledby="wsave-new-title" use:shown>
       <p id="wsave-new-title" class="wsave-new-title">{$t('workstation.newPartsTitle', { count: offers.length })}</p>
@@ -126,9 +155,10 @@
       </div>
     </div>
   {:else}
-    <button type="button" class="wsave-button" onclick={() => save()}>
+    {#if blocked}<p class="wsave-error" role="alert">{$t('config.blocked')}</p>{/if}
+    <button type="button" class="wsave-button" disabled={blocked} onclick={() => save()}>
       {editing ? $t('workstation.updateEdited', { name: editing.name }) : replaces ? $t('workstation.updateProduct') : $t('workstation.saveProduct')}</button>
-    {#if editing}<button type="button" class="wsave-plain" onclick={() => save(true)}>{$t('workstation.saveAsNew')}</button>{/if}
+    {#if editing}<button type="button" class="wsave-plain" disabled={blocked} onclick={() => save(true)}>{$t('workstation.saveAsNew')}</button>{/if}
     {#if failed}<p class="wsave-error" role="alert">{failed}</p>{/if}
   {/if}
   {#if saved}
@@ -164,4 +194,8 @@
   .wsave-new-price input { width: 5.5rem; height: 1.875rem; padding: 0 0.375rem; border-radius: 7px; border: 1px solid var(--rw-line, #e2dccf); background: #fff; font-size: 0.8125rem; }
   .wsave-new-est { grid-column: 1 / -1; justify-self: end; color: var(--rw-muted, #6e6a60); font-size: 0.7rem; }
   .wsave-new-actions { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+  .wsave-use { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; }
+  .wsave-use-opt { display: flex; align-items: center; gap: 0.25rem; cursor: pointer; }
+  .wsave-use-opt input { accent-color: var(--rw-olive, #657c3e); }
+  .wsave-customer { height: 2rem; padding: 0 0.5rem; border: 1px solid var(--rw-line, #e2dccf); border-radius: 8px; font-size: 0.8125rem; }
 </style>

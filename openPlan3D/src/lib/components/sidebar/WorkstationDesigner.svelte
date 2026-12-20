@@ -11,22 +11,25 @@
   import { t } from '$lib/i18n';
   import { modalDialog } from '$lib/utils/modalDialog';
   import { placingFurnitureId, selectedTool, workstationBlock, workstationDraft, workstationDraftColors, workstationToPlace } from '$lib/stores/project';
-  import { SINGLE_PLACEMENT, WORKSTATION_ID, changeBuild, formatRupees, workstationColors, workstationLabel, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
+  import { SINGLE_PLACEMENT, WORKSTATION_ID, changeBuild, chosenFinishes, formatRupees, workstationColors, workstationLabel, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
   import { PARTS, PART_KINDS, PIECES, SEAT_CHOICES, STRETCH, pieceOf, piecePrice, stretchedParts, type FreePart, type PartKind, type WorkstationConfig } from '$lib/workstation/workstationBom';
   import { assemblyToFree, partsBounds, withParts } from '$lib/workstation/workstationGeometry';
   import { duplicateOf, nextId, placePiece, resizePart, snapMove, snapTargets, turnPart, type Frame } from '$lib/workstation/workstationLayout';
-  import { catalogEndpoint, catalogVersion } from '$lib/workstation/workstationCatalog';
+  import { catalogEndpoint, catalogVersion, productFamilies } from '$lib/workstation/workstationCatalog';
   import { clusterCosting } from '$lib/workstation/workstationItem';
   import { editingProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import WorkstationBuilder from './WorkstationBuilder.svelte';
+  import WorkstationConfigurator from './WorkstationConfigurator.svelte';
+  import WorkstationCompare from './WorkstationCompare.svelte';
   import WorkstationColors from './WorkstationColors.svelte';
   import WorkstationSave from './WorkstationSave.svelte';
   import WorkstationPalette from './WorkstationPalette.svelte';
   import WorkstationLayout from './WorkstationLayout.svelte';
   import WorkstationComponentInspector from './WorkstationComponentInspector.svelte';
   import WorkstationAssemblyTree from './WorkstationAssemblyTree.svelte';
-  import { checkAssembly } from '$lib/workstation/workstationAssembly';
+  import { checkAssembly, followTops } from '$lib/workstation/workstationAssembly';
+  import { buildIssues, hasErrors } from '$lib/workstation/workstationConfigCheck';
   import type { PartModelStatus } from '$lib/workstation/componentModels3d';
 
   /** standalone: opened on its own page, without a plan (nothing to place it on; saved products are
@@ -35,6 +38,9 @@
     /** a drawing to import at once (from the plan's furniture import), already read */ drawing?: { file: File; model: import('$lib/services/cadFurniture').CadModel } } = $props();
   /** Workstation generation with AI: its screen open over the designer. */
   let generating = $state(false);
+  let comparing = $state(false);
+  /** The configuration has errors (Phase 6): not placed until they are fixed. */
+  let configBlocked = $derived.by(() => { void $catalogVersion; return hasErrors(buildIssues($workstationDraft, $productFamilies.find(f => f.id === $workstationDraft.config?.family))); });
 
   // Opened with a product to edit: it replaces the design before anything is shown.
   const first = untrack(() => opened);
@@ -116,6 +122,9 @@
   function begin() { undoStack = [...undoStack.slice(-99), snapshot()]; redoStack = []; }
   /** The layout changed: the draft (price, 3D, saving) follows. */
   function edit(next: FreePart[]) { parts = next; setDraft(withParts($workstationDraft, next)); }
+  /** A part changed by hand: a top resized takes the parts attached to it along (Phase 6), each step of a drag
+   *  from the one before. */
+  const byHand = (next: FreePart[]) => followTops(parts, next);
   function change(next: FreePart[]) { begin(); edit(next); }
   function restore(s: Snapshot) {
     parts = s.parts; frame = s.frame;
@@ -259,7 +268,7 @@
     const at = same.findIndex(p => p.id === selected);
     selected = same[(at + 1) % same.length].id; view = 'plan';
   }
-  const update = (p: FreePart) => change(parts.map(q => q.id === p.id ? p : q));
+  const update = (p: FreePart) => change(byHand(parts.map(q => q.id === p.id ? p : q)));
   function remove() { if (!chosen) return; const id = chosen.id; change(parts.filter(p => p.id !== id)); selected = null; }
   function duplicate() { if (!chosen) return; const copy = duplicateOf(chosen, nextId(parts)); change([...parts, copy]); selected = copy.id; }
   function turn(dir: 1 | -1) { if (chosen) update(turnPart(chosen, dir)); }
@@ -314,7 +323,7 @@
 
   // 3D: loaded when the designer opens.
   let host = $state<HTMLDivElement>();
-  let preview: { update: (b: typeof $workstationDraft, c: typeof colors) => void; reset: () => void; select: (id: string | null) => void; dispose: () => void } | null = $state(null);
+  let preview: { update: (b: typeof $workstationDraft, c: typeof colors, chosen?: Partial<typeof colors>) => void; reset: () => void; select: (id: string | null) => void; dispose: () => void } | null = $state(null);
   let failed = $state(false);
   $effect(() => {
     if (!host || preview) return;
@@ -324,7 +333,7 @@
     })
       .catch(() => { failed = true; view = 'plan'; });
   });
-  $effect(() => { preview?.update($workstationDraft, colors); });
+  $effect(() => { preview?.update($workstationDraft, colors, chosenFinishes($workstationDraft, $workstationDraftColors)); });
   $effect(() => { preview?.select(mode === 'parts' ? selected : null); });
   onDestroy(() => preview?.dispose());
 
@@ -369,6 +378,7 @@
 </script>
 
 {#if generating}<WorkstationAiDialog onclose={() => generating = false} />{/if}
+{#if comparing}<WorkstationCompare draft={$workstationDraft} draftColors={$workstationDraftColors} onclose={() => comparing = false} />{/if}
 
 <dialog use:modalDialog class="wd" aria-labelledby="wd-title" oncancel={(e) => { e.preventDefault(); onclose(); }} onkeydown={keydown}>
   <div class="wd-shell">
@@ -395,6 +405,13 @@
                 <span class="wd-saved-text">
                   <span class="wd-saved-name">{product.build.name}</span>
                   <span class="wd-saved-spec">{workstationSpec(product.build)} · {formatRupees(clusterCosting(product.build).price)}</span>
+                  {#if product.build.config?.use === 'customer' || product.build.config?.basedOn}
+                    {@const from = $workstationProducts.find(q => q.build.config?.id === product.build.config?.basedOn)}
+                    <span class="wd-saved-tags">
+                      {#if product.build.config?.use === 'customer'}<span class="wd-tag">{$t('config.customerDesign')}{product.build.config.customer ? ` · ${product.build.config.customer}` : ''}</span>{/if}
+                      {#if from}<span class="wd-tag wd-tag-plain">{$t('config.variationOf', { name: from.build.name })}</span>{/if}
+                    </span>
+                  {/if}
                 </span>
                 <button type="button" class="wd-small" disabled={editingNow?.id === product.id}
                   aria-label={$t('workstation.editProductNamed', { name: product.build.name })}
@@ -402,6 +419,9 @@
               </li>
             {/each}
           </ul>
+          {#if $workstationProducts.length > 1}
+            <button type="button" class="wd-small wd-compare" onclick={() => comparing = true}>{$t('compare.open')}</button>
+          {/if}
         </details>
       {/if}
       <div class="wd-modes" role="tablist" aria-label={$t('workstation.designMode')}>
@@ -410,6 +430,7 @@
       </div>
       {#if mode === 'options'}
         <p class="wd-help">{$t('workstation.modeOptionsHelp')}</p>
+        <WorkstationConfigurator build={$workstationDraft} onchange={(b) => setDraft(changeBuild($workstationDraft, b))} />
       {:else}
         <p class="wd-help">{$t('workstation.partsHelp')}</p>
         <div class="wd-frame">
@@ -481,13 +502,14 @@
       {/if}
       <WorkstationBuilder build={$workstationDraft} onchange={(b) => setDraft(changeBuild($workstationDraft, b))} />
       <WorkstationColors build={$workstationDraft} partColors={$workstationDraftColors}
-        onpick={(part, color) => { dirty = true; workstationDraftColors.update(c => ({ ...c, [part]: color })); }} />
+        onpick={(part, color) => { dirty = true; workstationDraftColors.update(c => ({ ...c, [part]: color })); }}
+        onreset={(part) => { dirty = true; workstationDraftColors.update(c => { const { [part]: _gone, ...rest } = c; return rest; }); }} />
       <WorkstationSave noPlan={standalone} build={$workstationDraft} partColors={$workstationDraftColors}
         onsaved={() => { dirty = false; }} />
       {#if standalone}
         <p class="wd-help">{$t('workstation.standaloneHelp')}</p>
       {:else}
-        <button type="button" class="wd-place" disabled={mode === 'parts' && !parts.length} onclick={place}>{$t('workstation.placeDesign')}</button>
+        <button type="button" class="wd-place" disabled={(mode === 'parts' && !parts.length) || configBlocked} onclick={place}>{$t('workstation.placeDesign')}</button>
       {/if}
     </aside>
 
@@ -511,7 +533,7 @@
       {:else if view === 'plan'}
         <div class="wd-view wd-layout">
           <WorkstationLayout {parts} {frame} {selected} {colors} {flags} privacy={$workstationDraft.privacy}
-            onbegin={begin} onedit={edit} onselect={(id) => selected = id} onframe={(f) => frame = f}
+            onbegin={begin} onedit={(next) => edit(byHand(next))} onselect={(id) => selected = id} onframe={(f) => frame = f}
             ondrop={(kind, piece, x, y) => addPiece(kind, piece, x, y)} />
         </div>
         <div class="wd-tools" role="toolbar" aria-label={$t('workstation.layoutCanvas')}>
@@ -586,6 +608,10 @@
   .wd-saved-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .wd-saved-name { font-size: 0.8125rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wd-saved-spec { font-size: 0.7rem; color: var(--rw-muted, #6e6a60); }
+  .wd-saved-tags { display: flex; flex-wrap: wrap; gap: 0.2rem; }
+  .wd-tag { font-size: 0.62rem; padding: 0.02rem 0.35rem; border-radius: 999px; background: #f6ecd9; color: #7a5410; }
+  .wd-tag-plain { background: #eef3f7; color: #3e5a72; }
+  .wd-compare { margin-top: 0.4rem; }
   .wd-error { font-size: 0.75rem; color: #b91c1c; }
   .wd-note { font-size: 0.75rem; color: #166534; }
   .wd-primary { background: var(--rw-olive, #657c3e); border-color: var(--rw-olive, #657c3e); color: #fff; }

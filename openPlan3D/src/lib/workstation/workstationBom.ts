@@ -63,7 +63,15 @@ export interface PartInfo {
    *  stretch (along the sizes its kind stretches); and a turn for a model drawn facing another way. */
   modelFit?: 'fixed' | 'uniform' | 'stretch'; modelTurn?: 90 | 180 | 270;
   connection?: Connection; mounting?: Mounting; fitsWith?: string[];
+  /** Phase 6: how it meets another size in a parametric workstation (workstationParams resizeStrategy): generated
+   *  at the size (parametric), scaled within scaleRange (a ratio of its own size per axis), or only as a variant
+   *  of that size. Unset: from its model (none: parametric; fixed: variants; uniform or stretch: scale). */
+  resize?: 'parametric' | 'scale' | 'variants'; scaleRange?: [number, number];
+  /** Phase 6: the materials of its 3D model a finish may recolour (model material names, each with the finish
+   *  group it takes: wood, solid, metal, glass, fabric). None: its model keeps its own finish. */
+  finishSlots?: { material: string; group: FinishSlotGroup }[];
 }
+export type FinishSlotGroup = 'wood' | 'solid' | 'metal' | 'glass' | 'fabric';
 export type Connection = 'bolt' | 'clamp' | 'bracket' | 'cutout' | 'clip' | 'freestanding';
 export type Mounting = 'floor' | 'on-frame' | 'top-edge' | 'under-top' | 'in-top' | 'on-screen';
 export const partInfo = (id: string | undefined): PartInfo | undefined => id ? PARTS[id]?.info : undefined;
@@ -142,7 +150,30 @@ export interface WorkstationConfig extends WorkstationOptions {
   /** Laid out freely in the designer: these parts where they were put, at their own sizes. `sides` then
    *  says whether tops face both ways and `seats` counts the tops. Takes over from `assembly`. */
   parts?: FreePart[];
+  /** Phase 6, a standard build's parameters (cm; workstationParams WorkstationDims): tabletop width and depth per
+   *  seat, work-surface height, divider height above it, the pedestal's side. Unset: the cost sheet's sizes. */
+  dims?: { seatW?: number; seatD?: number; height?: number; screenH?: number; pedestal?: 'right' | 'left' };
+  /** Phase 6: the component a standard build uses for a kind of part, where not the cost sheet's. */
+  components?: Partial<Record<PartKind, string>>;
+  /** Phase 6: this configuration's identity: its id (kept by saving, new for a variation), the product family and
+   *  that family's version it was configured against, the preset it was made from, the configuration it was
+   *  cloned from, and whether it is an approved catalogue product or a customer's design. */
+  config?: WorkstationConfigRecord;
 }
+export interface WorkstationConfigRecord {
+  id: string; family?: string; familyVersion?: number; preset?: string; basedOn?: string;
+  /** standard: offered in the catalogue as it is; customer: one customer's design (never offered to others). */
+  use?: 'standard' | 'customer'; customer?: string;
+  /** The parts as saved (sizes, components and their model versions), and the parameters they were laid out from
+   *  (snapshotKey): while the build's parameters are these, it is drawn as saved, so a later change in the Parts
+   *  Library or its family does not alter a saved design. Changing a parameter lays it out afresh. */
+  snapshot?: { of: string; parts: FreePart[] };
+  /** Its price when saved (the catalogue's prices then), shown beside today's where they differ. */
+  priced?: { price: number; at: number };
+}
+/** What a standard build's layout follows from (sides, seats, options, assembly, parameters, components). */
+export const snapshotKey = (c: WorkstationConfig) =>
+  JSON.stringify([c.sides, c.seats, c.pedestal, c.privacy, c.wireTray, c.flipbox, c.namePlate, c.assembly ?? null, c.dims ?? null, c.components ?? null]);
 
 /** A part put down freely: centre (x, y) in cm from the piece's centre (+y: the front row's side), its
  *  size in its own frame (w along it, d across it, h tall) and a quarter turn (its front faces +y at 0). */
@@ -347,8 +378,8 @@ export const freeFlags = (parts: FreePart[]): WorkstationOptions => assemblyFlag
 export interface ClusterPart { key: string; part: Part; qty: number; price?: number }
 const priceOf = (sides: Sides, id: string) => PRICES[sides][id] ?? PRICES[sides === 'double' ? 'single' : 'double'][id];
 
-function freeLines(c: WorkstationConfig): ClusterPart[] {
-  const parts = c.parts!, sides = freeSides(parts), lines = new Map<string, ClusterPart>();
+function freeLines(parts: FreePart[]): ClusterPart[] {
+  const sides = freeSides(parts), lines = new Map<string, ClusterPart>();
   const add = (id: string, n: number, ratio = 1, size?: string) => {
     if (!n) return;
     const base = PARTS[id], key = ratio === 1 ? id : `${id}@${size}`;
@@ -386,9 +417,29 @@ export function piecePrice(kind: PartKind, piece: number): number | undefined {
   return priceOf('double', PIECES[kind][piece].part);
 }
 
+/** Phase 6: a standard build that its parameters (dims) or component choices make other than the cost sheet's:
+ *  laid out from its parameters (workstationGeometry assemblyToFree) and priced part by part. */
+export function isParametric(c: WorkstationConfig): boolean {
+  if (c.parts) return false;
+  const d = c.dims ?? {}, screen = c.sides === 'double' ? 35 : 30;
+  const off = (v: number | undefined, std: number) => v !== undefined && Math.abs(v - std) >= 0.05;
+  if (off(d.seatW, 120) || off(d.seatD, 60) || off(d.height, 75) || off(d.screenH, screen) || (d.pedestal ?? 'right') !== 'right') return true;
+  return Object.entries(c.components ?? {}).some(([kind, id]) => !!id && id !== kindPart(kind as PartKind, c.sides));
+}
+/** How a parametric build is laid out (workstationGeometry registers assemblyToFree: this module stays free of imports). */
+let parametricLayout: ((c: WorkstationConfig) => FreePart[]) | null = null;
+export const useParametricLayout = (layout: (c: WorkstationConfig) => FreePart[]) => { parametricLayout = layout; };
+function parametricParts(c: WorkstationConfig): FreePart[] {
+  if (!parametricLayout) throw new Error('A parametric workstation needs its layout (workstationGeometry) loaded.');
+  return parametricLayout(c);
+}
+
 /** A cluster's parts, line by line, with the price each is costed at. */
 export function clusterPartLines(config: WorkstationConfig): ClusterPart[] {
-  if (config.parts) return freeLines(config);
+  if (config.parts) return freeLines(config.parts);
+  // Phase 6: a build at its own dimensions or with other components is priced part by part, at the sizes its
+  // parts take (a part at another size than its component's priced by size, as a stretched part is).
+  if (isParametric(config)) return freeLines(parametricParts(config));
   return Object.entries(clusterParts(config)).map(([id, qty]) => ({ key: id, part: PARTS[id], qty, price: PRICES[config.sides][id] }));
 }
 export const DEFAULT_OPTIONS: WorkstationOptions = { pedestal: true, privacy: 'glass', wireTray: true, flipbox: true, namePlate: true };
@@ -421,7 +472,8 @@ export const validSeats = (sides: Sides, seats: number) => SEAT_CHOICES[sides].i
 /** Parts of one cluster, by part id (B1 Count rules; options remove what they leave out). */
 export function clusterParts(config: WorkstationConfig): Record<string, number> {
   const { sides, seats: n } = config;
-  if (config.parts) return Object.fromEntries(freeLines(config).map(l => [l.key, l.qty]));
+  if (config.parts) return Object.fromEntries(freeLines(config.parts).map(l => [l.key, l.qty]));
+  if (isParametric(config)) return Object.fromEntries(freeLines(parametricParts(config)).map(l => [l.key, l.qty]));
   if (!validSeats(sides, n)) throw new Error(`A ${sides}-sided B1 workstation has ${SEAT_CHOICES[sides].join(', ')} seats, not ${n}.`);
   if (config.assembly) return assemblyParts(config);
   const double = sides === 'double';
