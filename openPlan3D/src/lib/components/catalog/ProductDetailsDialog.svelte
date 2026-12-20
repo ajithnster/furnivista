@@ -8,7 +8,7 @@
   import '$lib/components/shell/shell.css';
   import type { PreparedCustomModel } from '$lib/services/customModelImport';
   import { catalogueCategories, previewModel, productThumbnail } from '$lib/catalog/furnitureCatalogue';
-  import { modelOf, sizeCm, variantOf, type CatalogueProduct } from '$lib/catalog/catalogueQuery';
+  import { formatMoney, modelOf, priceOf, sizeCm, variantOf, type CatalogueProduct } from '$lib/catalog/catalogueQuery';
   import type { Component } from 'svelte';
 
   let { product, onclose, onplace, onedit, variantId = null }: {
@@ -59,6 +59,14 @@
     const own = `${num(w)} × ${num(d)} × ${num(h)} ${product.unit}`;
     return product.unit === 'cm' ? own : `${own} (${num(cm.width)} × ${num(cm.depth)} × ${num(cm.height)} cm)`;
   });
+  const money = (n: number) => formatMoney(n, product.currency ?? 'INR', $locale);
+  const priceText = $derived.by(() => {
+    const p = priceOf(product, chosen);
+    if (!p) return '';
+    const shown = p.to > p.from ? `${money(p.from)} – ${money(p.to)}` : money(p.from);
+    return p.list && p.list > p.from ? $t('cat.priceWithList', { price: shown, list: money(p.list) }) : shown;
+  });
+  const variantPrice = (v: CatalogueProduct['variants'][number]) => { const p = priceOf(product, v.id); return p ? money(p.from) : ''; };
   type Row = { label: string; value: string };
   const rows = $derived.by((): Row[] => {
     const out: Row[] = [{ label: $t('cat.sku'), value: variant?.sku ?? product.sku }];
@@ -66,6 +74,7 @@
     out.push({ label: $t('cat.category'), value: [cats.get(product.category), product.subcategory ? cats.get(product.subcategory) : null].filter(Boolean).join(' › ') || '—' });
     if (product.type) out.push({ label: $t('cat.type'), value: product.type });
     out.push({ label: $t('cat.sizeWdh'), value: size });
+    if (priceText) out.push({ label: $t('cat.price'), value: priceText });
     if (product.weight != null) out.push({ label: $t('cat.weight'), value: `${num(product.weight)} kg` });
     const material = variant?.material ?? product.material, finish = variant?.finish ?? product.finish, colour = variant?.colour ?? product.colour;
     if (material) out.push({ label: $t('cat.material'), value: material });
@@ -113,11 +122,13 @@
         <h3 class="pd-head">{$t('cat.variants')}</h3>
         <div class="pd-variants" role="radiogroup" aria-label={$t('cat.variants')}>
           <button type="button" role="radio" aria-checked={chosen === null} class:on={chosen === null} onclick={() => chosen = null}>
-            <b>{$t('cat.standard')}</b><small>{product.sku}</small>
+            <b>{#if product.swatch}<span class="pd-dot" style:background={product.swatch} aria-hidden="true"></span>{/if}{product.colour || $t('cat.standard')}</b>
+            <small>{product.sku}{#if product.price != null}{' · '}{money(product.price)}{/if}</small>
           </button>
           {#each product.variants as v (v.id)}
             <button type="button" role="radio" aria-checked={chosen === v.id} class:on={chosen === v.id} onclick={() => chosen = v.id ?? null}>
-              <b>{v.name}</b><small>{v.sku}{#if variantLine(v)} · {variantLine(v)}{/if}</small>
+              <b>{#if v.swatch}<span class="pd-dot" style:background={v.swatch} aria-hidden="true"></span>{/if}{v.name}</b>
+              <small>{v.sku}{#if variantLine(v) && variantLine(v) !== v.name}{' · '}{variantLine(v)}{/if}{#if variantPrice(v)}{' · '}{variantPrice(v)}{/if}</small>
             </button>
           {/each}
         </div>
@@ -133,6 +144,7 @@
             title={model ? $t('cat.placeHint') : $t('cat.noModelHint')}><Icon name="plus" size={15} />{$t('cat.place')}</button>
         {/if}
         {#if onedit}<button type="button" class="sh-btn sh-btn-sm" onclick={onedit}><Icon name="settings" size={15} />{$t('cat.edit')}</button>{/if}
+        {#if product.url && /^https?:\/\//.test(product.url)}<a class="sh-btn sh-btn-sm" href={product.url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={15} />{$t('shell.item.shop')}</a>{/if}
       </div>
       {#if onplace && !model}<p class="pd-note"><Icon name="info" size={15} />{$t('cat.noModelHint')}</p>{/if}
     </div>
@@ -167,7 +179,8 @@
   .pd-variants { display: flex; flex-wrap: wrap; gap: 6px; }
   .pd-variants button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; border: 1px solid var(--sh-line-strong);
     border-radius: 8px; background: #fff; cursor: pointer; text-align: left; max-width: 100%; }
-  .pd-variants button b { font-size: 13px; font-weight: 600; }
+  .pd-variants button b { font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .pd-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .15); flex: none; }
   .pd-variants button small { font-size: 11.5px; color: var(--sh-muted); }
   .pd-variants button.on { border-color: var(--sh-accent); box-shadow: 0 0 0 1px var(--sh-accent); background: var(--sh-accent-soft); }
   .pd-specs { margin: 0; display: grid; }

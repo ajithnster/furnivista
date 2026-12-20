@@ -18,7 +18,7 @@ import { projectsEndpoint } from '$lib/services/datastore';
 import { commitItemDetails, currentProject } from '$lib/stores/project';
 import { getSnapshots } from '$lib/stores/versionHistory';
 import type { PreparedCustomModel } from '$lib/services/customModelImport';
-import { modelOf, sizeCm, variantOf, type CatalogueCategory, type CatalogueDraft, type CatalogueModel, type CatalogueProduct } from './catalogueQuery';
+import { modelOf, placementWidth, variantOf, type CatalogueCategory, type CatalogueDraft, type CatalogueModel, type CatalogueProduct } from './catalogueQuery';
 
 export const catalogueProducts = writable<CatalogueProduct[]>([]);
 export const catalogueCategories = writable<CatalogueCategory[]>([]);
@@ -206,7 +206,7 @@ export function productThumbnail(p: CatalogueDraft, variantId?: string | null, s
 // ---- Placing in a plan ----
 
 /** The plan's model for this product (or variant), brought into the plan now if it has none yet. Returns its id.
- *  The model is scaled to the product's width (keeping its proportions). */
+ *  The model is scaled to the product's width, keeping its proportions (see placementWidth). */
 export async function catalogueProductInPlan(product: CatalogueProduct, variantId?: string | null): Promise<string> {
   const project = get(currentProject);
   if (!project) throw new Error('Open a plan first.');
@@ -226,7 +226,7 @@ export async function catalogueProductInPlan(product: CatalogueProduct, variantI
     if (get(currentProject) !== project) throw new Error('The plan changed. Try again.');
     const name = variant ? `${product.name} – ${variant.name}` : product.name;
     const result = attachCustomModel(project as Project, prepared, {
-      name, attribution: product.brand || undefined, sourceUrl: source, width: sizeCm(product, variant?.id).width,
+      name, attribution: product.brand || undefined, sourceUrl: source, width: placementWidth(product, variant?.id),
       ...(isCustomModelType(product.symbol) ? { catalogId: product.symbol } : {}),
       catalogProduct: { id: product.id, sku: variant?.sku ?? product.sku, name, ...(variant?.id ? { variantId: variant.id } : {}) },
     }, history, estimate);

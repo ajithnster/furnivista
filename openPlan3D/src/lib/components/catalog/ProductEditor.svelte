@@ -26,13 +26,15 @@
   } = $props();
 
   const blank = (): CatalogueDraft => ({ name: '', sku: '', category: '', subcategory: null, brand: '', type: '', description: '', symbol: null, material: '', finish: '',
-    colour: '', unit: 'mm', width: null, depth: null, height: null, weight: null, image: null, model: null, variants: [] });
+    colour: '', swatch: '', unit: 'mm', width: null, depth: null, height: null, weight: null, price: null, listPrice: null, currency: 'INR', url: '',
+    image: null, model: null, variants: [] });
   const fromProduct = (p: CatalogueDraft): CatalogueDraft => {
-    const { name, sku, category, subcategory, brand, type, description, symbol, material, finish, colour, unit, width, depth, height, weight, image, model, variants } = p;
+    const { name, sku, category, subcategory, brand, type, description, symbol, material, finish, colour, swatch, unit, width, depth, height, weight, price, listPrice, currency, url, image, model, variants } = p;
     // A JSON copy: the product may be a reactive proxy, which structuredClone refuses.
     return JSON.parse(JSON.stringify({ name, sku, category, subcategory, brand: brand ?? '', type: type ?? '', description: description ?? '', symbol: symbol ?? null, material: material ?? '',
-      finish: finish ?? '', colour: colour ?? '', unit, width, depth, height, weight: weight ?? null, image: image ?? null, model: model ?? null,
-      variants: variants.map(v => ({ ...v })) }));
+      finish: finish ?? '', colour: colour ?? '', swatch: swatch ?? '', unit, width, depth, height, weight: weight ?? null,
+      price: price ?? null, listPrice: listPrice ?? null, currency: currency ?? 'INR', url: url ?? '', image: image ?? null, model: model ?? null,
+      variants: variants.map(v => ({ ...v, swatch: v.swatch ?? '', price: v.price ?? null, listPrice: v.listPrice ?? null })) }));
   };
   let draft = $state<CatalogueDraft>(untrack(() => product ? fromProduct(product) : start ? fromProduct(start) : blank()));
   const initial = untrack(() => JSON.stringify(draft));
@@ -113,7 +115,7 @@
 
   // ---- Variants ----
   function addVariant() {
-    draft.variants.push({ name: '', sku: draft.sku ? `${draft.sku}-` : '', colour: '', finish: '', material: '', upholstery: '', width: null, depth: null, height: null, image: null, model: null });
+    draft.variants.push({ name: '', sku: draft.sku ? `${draft.sku}-` : '', colour: '', finish: '', material: '', upholstery: '', swatch: '', width: null, depth: null, height: null, price: null, listPrice: null, image: null, model: null });
     vpending.push({});
   }
   function removeVariant(i: number) {
@@ -143,11 +145,15 @@
         if (vp.model) { saving = $t('cat.uploadingModel'); out.variants[i].model = await vp.model.upload(); }
       }
       saving = $t('cat.saving');
-      for (const k of ['brand', 'type', 'description', 'material', 'finish', 'colour'] as const) out[k] = clean(out[k]);
+      for (const k of ['brand', 'type', 'description', 'material', 'finish', 'colour', 'swatch', 'url'] as const) out[k] = clean(out[k]);
+      const amount = (n: number | null | undefined) => (typeof n === 'number' && Number.isFinite(n) ? n : null);
+      out.price = amount(out.price); out.listPrice = amount(out.listPrice);
+      const priced = out.price !== null || out.listPrice !== null || out.variants.some(v => amount(v.price) !== null || amount(v.listPrice) !== null);
+      out.currency = priced ? clean(out.currency)?.toUpperCase() ?? null : null;
       out.symbol = out.symbol || null;
       out.name = out.name.trim(); out.sku = out.sku.trim();
       out.variants = out.variants.map(v => ({ ...v, name: v.name.trim(), sku: v.sku.trim(), colour: clean(v.colour), finish: clean(v.finish),
-        material: clean(v.material), upholstery: clean(v.upholstery) }));
+        material: clean(v.material), upholstery: clean(v.upholstery), swatch: clean(v.swatch), price: amount(v.price), listPrice: amount(v.listPrice) }));
       const saved = product ? await updateProduct(product, out) : await addProduct(out);
       dispose();
       onsaved(saved);
@@ -231,11 +237,29 @@
 
       <section class="pe-sec">
         <h3>{$t('cat.secFinish')}</h3>
-        <div class="pe-grid three">
+        <div class="pe-grid">
           <label><span class="sh-label">{$t('cat.material')}</span><input class="sh-input" bind:value={draft.material} maxlength="80" /></label>
           <label><span class="sh-label">{$t('cat.finish')}</span><input class="sh-input" bind:value={draft.finish} maxlength="80" /></label>
           <label><span class="sh-label">{$t('cat.colour')}</span><input class="sh-input" bind:value={draft.colour} maxlength="80" /></label>
+          <label><span class="sh-label">{$t('cat.swatch')}</span><span class="pe-swatch"><span class="dot" style:background={draft.swatch && /^#[0-9a-fA-F]{6}$/.test(draft.swatch) ? draft.swatch : 'transparent'}></span>
+            <input class="sh-input mono" id={id('swatch')} bind:value={draft.swatch} maxlength="7" placeholder="#838383" spellcheck="false" aria-invalid={!!problem('swatch')} aria-describedby={problem('swatch') ? id('swatch') + '-err' : undefined} /></span>{@render err('swatch')}</label>
         </div>
+      </section>
+
+      <section class="pe-sec">
+        <h3>{$t('cat.secPrice')}</h3>
+        <div class="pe-grid price">
+          <label><span class="sh-label">{$t('cat.price')}</span>
+            <input class="sh-input" type="number" min="0" step="any" id={id('price')} bind:value={draft.price} aria-invalid={!!problem('price')} aria-describedby={problem('price') ? id('price') + '-err' : undefined} />{@render err('price')}</label>
+          <label><span class="sh-label">{$t('cat.listPrice')}</span>
+            <input class="sh-input" type="number" min="0" step="any" id={id('listPrice')} bind:value={draft.listPrice} aria-invalid={!!problem('listPrice')} aria-describedby={problem('listPrice') ? id('listPrice') + '-err' : undefined} />{@render err('listPrice')}</label>
+          <label><span class="sh-label">{$t('cat.currency')}</span>
+            <input class="sh-input mono" id={id('currency')} bind:value={draft.currency} maxlength="3" autocomplete="off" spellcheck="false" oninput={() => draft.currency = (draft.currency ?? '').toUpperCase()}
+              aria-invalid={!!problem('currency')} aria-describedby={problem('currency') ? id('currency') + '-err' : undefined} />{@render err('currency')}</label>
+          <label class="span3"><span class="sh-label">{$t('cat.shopLink')}</span>
+            <input class="sh-input" type="url" id={id('url')} bind:value={draft.url} maxlength="500" placeholder="https://" spellcheck="false" aria-invalid={!!problem('url')} aria-describedby={problem('url') ? id('url') + '-err' : undefined} />{@render err('url')}</label>
+        </div>
+        <p class="pe-help">{$t('cat.priceHelp')}</p>
       </section>
 
       <section class="pe-sec media">
@@ -288,6 +312,10 @@
               <label><span class="sh-label">{$t('cat.finish')}</span><input class="sh-input" bind:value={v.finish} maxlength="80" /></label>
               <label><span class="sh-label">{$t('cat.material')}</span><input class="sh-input" bind:value={v.material} maxlength="80" /></label>
               <label><span class="sh-label">{$t('cat.upholstery')}</span><input class="sh-input" bind:value={v.upholstery} maxlength="80" /></label>
+              <label><span class="sh-label">{$t('cat.swatch')}</span><span class="pe-swatch"><span class="dot" style:background={v.swatch && /^#[0-9a-fA-F]{6}$/.test(v.swatch) ? v.swatch : 'transparent'}></span>
+                <input class="sh-input mono" bind:value={v.swatch} maxlength="7" placeholder="#838383" spellcheck="false" /></span></label>
+              <label><span class="sh-label">{$t('cat.price')}</span><input class="sh-input" type="number" min="0" step="any" bind:value={v.price} placeholder={draft.price != null ? String(draft.price) : ''} /></label>
+              <label><span class="sh-label">{$t('cat.listPrice')}</span><input class="sh-input" type="number" min="0" step="any" bind:value={v.listPrice} placeholder={draft.listPrice != null ? String(draft.listPrice) : ''} /></label>
               {#each [['width', 'cat.width'], ['depth', 'cat.depth'], ['height', 'cat.height']] as const as [k, label] (k)}
                 <label><span class="sh-label">{$t(label)} ({draft.unit})</span><input class="sh-input" type="number" min="0" step="any" bind:value={v[k]} placeholder={String(draft[k] ?? '')} /></label>
               {/each}
@@ -341,7 +369,11 @@
   .pe-sec-head h3 { margin: 0; }
   .pe-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
   .pe-grid.size { grid-template-columns: 90px repeat(4, minmax(0, 1fr)); }
-  .pe-grid.three, .pe-grid.vgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pe-grid.vgrid, .pe-grid.price { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pe-grid .span3 { grid-column: 1 / -1; }
+  .pe-swatch { display: flex; align-items: center; gap: 8px; }
+  .pe-swatch .dot { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--sh-line-strong); }
+  .pe-swatch input { flex: 1; min-width: 0; }
   .pe-grid label { display: flex; flex-direction: column; min-width: 0; }
   .span2 { grid-column: span 2; }
   .sh-label i { color: var(--sh-danger); font-style: normal; }
@@ -375,7 +407,7 @@
   .pe-summary ul { margin: 6px 0 0; padding-left: 18px; max-height: 110px; overflow-y: auto; }
   .pe-actions { display: flex; justify-content: flex-end; gap: 8px; }
   @media (max-width: 720px) {
-    .pe-grid, .pe-grid.three, .pe-grid.vgrid { grid-template-columns: 1fr; }
+    .pe-grid, .pe-grid.vgrid, .pe-grid.price { grid-template-columns: 1fr; }
     .pe-grid.size { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .span2 { grid-column: auto; }
     .media { grid-template-columns: 1fr; }

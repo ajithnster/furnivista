@@ -5,7 +5,7 @@ import { attachCustomModel, prepareCustomModel } from '$lib/services/customModel
 import { placeCustomModel } from '$lib/services/customModels';
 import { validateCustomModelDefinitions } from '$lib/utils/customModelDefinitions';
 import { readProject } from '$lib/utils/projectValidation';
-import { checkDraft, copySku, distinct, filterProducts, productMatches, proportionMismatch, sizeCm, sortProducts, toCm,
+import { checkDraft, copySku, distinct, filterProducts, formatMoney, placementWidth, priceOf, productMatches, proportionMismatch, sizeCm, sortProducts, toCm,
   type CatalogueCategory, type CatalogueProduct } from '$lib/catalog/catalogueQuery';
 import { roomProject } from './fixtures/project';
 
@@ -17,6 +17,46 @@ const cats: CatalogueCategory[] = [
 const product = (over: Partial<CatalogueProduct> = {}): CatalogueProduct => ({
   id: 'cp-000000000001', status: 'active', createdAt: 1, updatedAt: 1, name: 'Aero task chair', sku: 'AC-100', category: 'cat-chairs0000',
   subcategory: null, brand: 'Acme', type: 'Task chair', unit: 'mm', width: 650, depth: 600, height: 1100, model: null, variants: [], ...over,
+});
+
+describe('catalogue prices and shop link', () => {
+  const p = product({ price: 19399, listPrice: 22000, currency: 'INR', url: 'https://shop.example.com/ergion',
+    variants: [{ id: 'v-00000001', name: 'Black', sku: 'AC-100-B', swatch: '#333333' },
+      { id: 'v-00000002', name: 'Grey', sku: 'AC-100-G', price: 21000, listPrice: 23000 }] });
+  it('shows a variant\'s own price, else the product\'s, and the range when none is chosen', () => {
+    expect(priceOf(p)).toEqual({ from: 19399, to: 21000, list: null });
+    expect(priceOf(p, 'v-00000001')).toEqual({ from: 19399, to: 19399, list: 22000 });
+    expect(priceOf(p, 'v-00000002')).toEqual({ from: 21000, to: 21000, list: 23000 });
+    expect(priceOf(product())).toBeNull();
+    expect(priceOf(product({ price: 5, currency: 'INR' }))).toEqual({ from: 5, to: 5, list: null });
+  });
+  it('places a near-real-size model of another shape at its own size, else scales it to the listed width', () => {
+    const m = (w: number, d: number, h: number) => ({ hash: 'a'.repeat(64), filename: 'm.glb', bytes: 1, width: w, depth: d, height: h });
+    // Listed 600 × 620 × 1265 mm; the model measures 73.7 × 70 × 105.8 cm: kept at 73.7 cm.
+    expect(placementWidth(product({ width: 600, depth: 620, height: 1265, model: m(73.7, 70, 105.8) }))).toBe(73.7);
+    // Same shape: scaled to the listed width.
+    expect(placementWidth(product({ width: 650, depth: 600, height: 1100, model: m(130, 120, 220) }))).toBe(65);
+    // Another shape but far from real size (a model in other units): scaled to the listed width.
+    expect(placementWidth(product({ width: 600, depth: 620, height: 1265, model: m(7370, 7000, 10580) }))).toBe(60);
+    // No model size known: the listed width.
+    expect(placementWidth(product({ model: { hash: 'a'.repeat(64), filename: 'm.glb', bytes: 1 } }))).toBe(65);
+  });
+  it('formats rupees with Indian grouping', () => {
+    expect(formatMoney(115000, 'INR')).toBe('₹1,15,000');
+    expect(formatMoney(19399, 'INR')).toBe('₹19,399');
+  });
+  it('checks prices, the currency, swatches and the link', () => {
+    expect(checkDraft(p, cats, [])).toEqual([]);
+    const fields = (over: Partial<CatalogueProduct>) => checkDraft({ ...p, ...over }, cats, []).map(x => x.field);
+    expect(fields({ currency: null })).toEqual(['currency']);
+    expect(fields({ currency: 'rs' })).toEqual(['currency']);
+    expect(fields({ listPrice: 100 })).toEqual(['listPrice']);
+    expect(fields({ price: -1 })).toEqual(['price']);
+    expect(fields({ url: 'javascript:alert(1)' })).toEqual(['url']);
+    expect(fields({ swatch: 'grey' })).toEqual(['swatch']);
+    expect(fields({ variants: [{ name: 'A', sku: 'AC-100-A', swatch: 'grey', price: 9, listPrice: 1 }] })).toEqual(['variants', 'variants']);
+    expect(checkDraft(product({ currency: null }), cats, [])).toEqual([]);   // no prices: no currency needed
+  });
 });
 
 describe('catalogue search, filters and sorting', () => {

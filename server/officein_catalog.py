@@ -500,6 +500,26 @@ UNITS = {"mm": 0.1, "cm": 1.0, "m": 100.0, "in": 2.54}   # → cm
 ITEM_ID = re.compile(r"^cp-[0-9a-f]{12}$")
 CAT_ID = re.compile(r"^cat-[0-9a-f]{10}$")
 VARIANT_ID = re.compile(r"^v-[0-9a-f]{8}$")
+CURRENCY = re.compile(r"^[A-Z]{3}$")
+SWATCH = re.compile(r"^#[0-9a-fA-F]{6}$")
+SHOP_URL = re.compile(r"^https?://[^\s]{3,500}$")
+MAX_PRICE = 1_000_000_000
+
+
+def prices(body, what):
+    """A price and a list price (both optional, in the product's currency); the list price is not below the price.
+    what: "" for the product, "Variant 2: " for a variant (messages then start with it)."""
+    def say(msg):
+        return f"{what}{msg}" if what else msg[0].upper() + msg[1:]
+    out = {}
+    for key, label in (("price", "the price"), ("listPrice", "the list price")):
+        v = body.get(key)
+        out[key] = None if v is None else number(v, 0, MAX_PRICE, say(label))
+    if out["price"] is not None and out["listPrice"] is not None and out["listPrice"] < out["price"]:
+        raise ValueError(say("the list price must not be below the price."))
+    return out
+
+
 MAX_VARIANTS = 50
 
 
@@ -580,6 +600,19 @@ def check_item(db, body):
         out[key] = size(body, key, what, True)
     w = body.get("weight")
     out["weight"] = None if w is None else number(w, 0, 100000, "Weight (kg)")
+    swatch = body.get("swatch") or None
+    if swatch is not None and (not isinstance(swatch, str) or not SWATCH.match(swatch)):
+        raise ValueError("The swatch must be a colour such as #838383.")
+    out["swatch"] = swatch
+    out.update(prices(body, ""))
+    currency = body.get("currency") or None
+    if currency is not None and (not isinstance(currency, str) or not CURRENCY.match(currency)):
+        raise ValueError("The currency must be a three-letter code, such as INR.")
+    out["currency"] = currency
+    url = body.get("url") or None
+    if url is not None and (not isinstance(url, str) or not SHOP_URL.match(url)):
+        raise ValueError("The shop link must be a web address starting with https:// (at most 500 characters).")
+    out["url"] = url
     out["image"] = asset_hash(db, body.get("image"), "The product image")
     out["model"] = check_model(db, body.get("model"), "The 3D model")
     variants = body.get("variants") or []
@@ -598,9 +631,17 @@ def check_item(db, body):
             variant[key] = optional_text(v, key, f"Variant {i}: {key}")
         for key in ("width", "depth", "height"):
             variant[key] = size(v, key, f"Variant {i}: {key}", False)
+        swatch = v.get("swatch") or None
+        if swatch is not None and (not isinstance(swatch, str) or not SWATCH.match(swatch)):
+            raise ValueError(f"Variant {i}: the swatch must be a colour such as #838383.")
+        variant["swatch"] = swatch
+        variant.update(prices(v, f"Variant {i}: "))
         variant["image"] = asset_hash(db, v.get("image"), f"Variant {i}: image")
         variant["model"] = check_model(db, v.get("model"), f"Variant {i}: 3D model")
         out["variants"].append(variant)
+    if out["currency"] is None and (any(out[k] is not None for k in ("price", "listPrice"))
+                                    or any(v[k] is not None for v in out["variants"] for k in ("price", "listPrice"))):
+        raise ValueError("Choose the currency of the prices.")
     keys = [out["sku"].lower()] + [v["sku"].lower() for v in out["variants"]]
     if len(set(keys)) != len(keys):
         raise ValueError("Each variant needs its own SKU, different from the product's.")

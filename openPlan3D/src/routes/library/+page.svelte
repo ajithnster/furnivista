@@ -23,7 +23,7 @@
   import { workstationSize } from '$lib/workstation/workstationItem';
   import { aiWorkstations, loadAiWorkstations, aiWorkstationThumbnail, workstationAiUrl, type AiWorkstation } from '$lib/workstation/aiWorkstations';
   import { catalogueAvailable, catalogueCategories, catalogueProducts, catalogueState, loadCatalogue } from '$lib/catalog/furnitureCatalogue';
-  import { distinct, fold, productMatches, sizeCm, sortProducts, type CatalogueProduct, type SortKey } from '$lib/catalog/catalogueQuery';
+  import { distinct, fold, formatMoney, priceOf, productMatches, sizeCm, sortProducts, type CatalogueProduct, type SortKey } from '$lib/catalog/catalogueQuery';
   import type { FurnitureDef } from '$lib/utils/furnitureCatalog';
 
   type Source = 'catalogue' | 'builtin' | 'workstation' | 'ai';
@@ -31,7 +31,7 @@
     key: string; source: Source; name: string; sku?: string; brand?: string; type?: string;
     /** 'c:<catalogue category id>' or 'b:<built-in category>'. */
     category: string; subcategory?: string | null; categoryName: string;
-    size: string; hasModel: boolean; createdAt?: number;
+    size: string; hasModel: boolean; createdAt?: number; price?: string;
     product?: CatalogueProduct; def?: FurnitureDef; ws?: WorkstationProduct; ai?: AiWorkstation;
   }
 
@@ -57,6 +57,12 @@
   const num = (v: number) => Math.round(v * 10) / 10;
   const cmText = (w: number, d: number, h: number) => `${num(w)} × ${num(d)} × ${num(h)} cm`;
 
+  const priceLabel = (p: CatalogueProduct): string | undefined => {
+    const pr = priceOf(p);
+    if (!pr) return undefined;
+    const m = (n: number) => formatMoney(n, p.currency ?? 'INR', $locale);
+    return pr.to > pr.from ? `${m(pr.from)} – ${m(pr.to)}` : m(pr.from);
+  };
   const entries = $derived.by((): Entry[] => {
     const out: Entry[] = [];
     for (const p of $catalogueProducts) {
@@ -64,7 +70,7 @@
       const s = sizeCm(p);
       out.push({ key: p.id, source: 'catalogue', name: p.name, sku: p.sku, brand: p.brand ?? undefined, type: p.type ?? undefined,
         category: `c:${p.category}`, subcategory: p.subcategory, categoryName: cats.get(p.category)?.name ?? '', size: cmText(s.width, s.depth, s.height),
-        hasModel: !!(p.model || p.variants.some(v => v.model)), createdAt: p.createdAt, product: p });
+        hasModel: !!(p.model || p.variants.some(v => v.model)), createdAt: p.createdAt, product: p, price: priceLabel(p) });
     }
     for (const f of furnitureCatalog.filter(offeredInCatalog)) {
       out.push({ key: `b:${f.id}`, source: 'builtin', name: furnitureName(f.id, $locale), category: `b:${f.category}`, categoryName: builtinLabel(f.category),
@@ -266,6 +272,7 @@
           {#if e.sku}<span class="sku">{e.sku}</span>{/if}
           <span class="sub">{[e.brand, e.categoryName].filter(Boolean).join(' · ')}</span>
           <span class="sub">{e.size}</span>
+          {#if e.price}<span class="price">{e.price}</span>{/if}
           <button type="button" class="card-hit" onclick={() => open(e)} aria-label={$t('shell.item.open', { name: e.name })}></button>
         </li>
       {/each}
@@ -336,6 +343,7 @@
   .src-catalogue { color: var(--sh-accent); }
   .nomodel { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #efede7; color: var(--sh-muted); }
   .name { font-size: 14px; font-weight: 650; line-height: 1.3; }
+  .price { font-size: 13px; font-weight: 600; color: var(--sh-ink); margin-top: 2px; }
   .sku { font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--sh-ink-2); }
   .sub { font-size: 12.5px; color: var(--sh-muted); }
   .skel .img { background: linear-gradient(90deg, #efede7, #f7f5f0, #efede7); background-size: 200% 100%; animation: shimmer 1.2s infinite; }

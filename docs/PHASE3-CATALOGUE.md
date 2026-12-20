@@ -25,8 +25,11 @@ Catalogue service (`server/officein_catalog.py`, the same SQLite file, the same 
   *Manage catalogue › Categories*). They are not hard-coded in the app.
 - `catalog_items (id, sku_key, data, status, created_at, updated_at)`. `data` is the product as JSON:
   `name, sku, brand, category, subcategory, type, description, symbol, unit (mm|cm|m|in), width, depth, height,
-  weight (kg), material, finish, colour, image (asset hash), model {hash, filename, bytes, width, depth, height}`,
-  `variants: [{id, name, sku, colour, finish, material, upholstery, width, depth, height, image, model}]`.
+  weight (kg), material, finish, colour, swatch (#rrggbb), price, listPrice, currency (ISO code), url (shop link),
+  image (asset hash), model {hash, filename, bytes, width, depth, height}`,
+  `variants: [{id, name, sku, colour, finish, material, upholstery, swatch, width, depth, height, price, listPrice,
+  image, model}]`. Prices are for reference only (shown in the library and details; no quotation yet); a variant
+  without its own price uses the product's, and prices need a currency. Older records read these fields as empty.
   `status` is `active` or `archived`.
 - `catalog_skus (sku_key, item)`: every product and variant SKU, case ignored, so a code is never used twice.
 
@@ -54,7 +57,10 @@ name, SKU or code, and a category narrows the list. ⓘ opens the details (varia
 Click-to-place and drag-and-drop work as on every other card.
 
 Placing goes through `catalogueProductInPlan` → `attachCustomModel` (the checked import). The plan gets its own
-copy of the GLB, scaled to the product's (or variant's) width with its proportions kept. Its model definition carries:
+copy of the GLB, scaled to the product's (or variant's) width with its proportions kept. One exception
+(`placementWidth`): a model already near real size (every side within half to twice the listed one) whose shape
+differs from the listed size by over 10% keeps its own size, because a manufacturer's real-scale model stretched to a
+width measured differently (often without the armrests) would come out too small or too large. Its model definition carries:
 
 ```ts
 catalogProduct?: { id: string; sku: string; name?: string; variantId?: string }   // CustomModelDef
@@ -93,8 +99,12 @@ archived or its model replaced.
 - **Variants** are recorded (SKU, colour, finish, material, upholstery, size, their own picture and model). A variant
   without its own model shows the product's model unchanged: its colour or finish is not applied to the 3D model. A
   variant with a different size scales the model proportionally (the width decides).
-- **Scaling**: placing scales to the width and keeps the model's proportions; the form warns when the model's
-  proportions differ from the entered size by more than 10%.
+- **Scaling**: placing scales to the width and keeps the model's proportions (or keeps a near-real-size model's own
+  size, see above); the form warns when the model's proportions differ from the entered size by more than 10%.
+- **Model size per plan**: a plan keeps its own copy of each model in every one of its last 10 saved versions, within
+  128 MB in all, so a plan holds roughly 9 MB of distinct models. Catalogue models should stay near 1.5–2 MB (the
+  imported Rockworth models are 1.4–2.0 MB); larger ones are refused when placed ("saved versions too large").
+- **Prices** are entered by hand (or imported) and are not refreshed from any shop.
 - **Existing sources stay where they are**: built-in furniture (including the Rockworth chairs already in the code),
   designer workstations and AI workstations are listed in the library but still managed where they were. They
   are not catalogue records.
@@ -105,9 +115,22 @@ archived or its model replaced.
 
 - **BOM**: group placed pieces by `customModels[].catalogProduct` (id + variantId → SKU), with workstations from their
   builds and built-in products from `products.json`.
-- Add **prices** per product and variant (and currency) to `catalog_items.data`. The record is JSON, so this needs no
-  schema change.
+- Prices are now recorded (product and variant, with list price and currency); a BOM can total them. Decide how
+  they are kept current (a periodic re-import from the manufacturer's shop, or dealer price lists).
+- Reference catalogue models from the plan instead of copying them into every saved version, so a plan can hold any
+  number of products; keep the copy only for export and backups.
 - Roles (catalogue admin vs. designer) when the site gets user accounts.
 - Optionally move the built-in office products (the Rockworth chairs) into catalogue records, so all products of
   every manufacturer are managed in one place, and offer per-manufacturer catalogues (`brand` is already a filter).
 - Apply a variant's colour or finish to the model's materials (the editor's part colours could carry this).
+
+## Rockworth import (2026-12-20)
+
+The 12 products on Rockworth's online shop (shop.rockworthindia.com: 17 colour SKUs, 10 GLB models) were imported as
+catalogue data, through the app's own upload path, not added to the code. Each product's SKU is its default colour's;
+the other colours are variants with their own SKU, swatch, price, list price, picture and model. Sizes, prices and the
+one-line description come from each product page, with a link back to it. The shop's GLBs (15–27 MB, using material
+extensions the editor does not accept) were made importable with gltf-transform: unsupported extensions removed,
+fabric tiling (`KHR_texture_transform`) baked into a second texture-coordinate set, textures limited to 512 px
+(JPEG where opaque), meshes simplified to about 50k triangles (1.4–2.0 MB each). Two oddities are the shop's own: the
+Aurex "White" colour uses the burgundy picture and model, and Poise Grey's SKU (RW-LC-04-GRY) follows Aurex's codes.

@@ -90,6 +90,27 @@ class FurnitureCatalogueTest(unittest.TestCase):
             self.assertEqual(code, 400, (over, err))
             self.assertIn(words.lower(), err["error"].lower(), over)
 
+    def test_prices_swatch_and_shop_link(self):
+        code, a = call("POST", "/items", {"item": self.product(sku="PR-1", swatch="#838383", price=19399, listPrice=22000, currency="INR",
+                                                                url="https://shop.example.com/product/pr-1",
+                                                                variants=[{"name": "Grey", "sku": "PR-1-G", "swatch": "#838383", "price": 19399, "listPrice": 23000}])})
+        self.assertEqual(code, 200, a)
+        self.assertEqual(a["swatch"], "#838383")
+        self.assertEqual((a["price"], a["listPrice"], a["currency"], a["url"]), (19399, 22000, "INR", "https://shop.example.com/product/pr-1"))
+        self.assertEqual((a["variants"][0]["swatch"], a["variants"][0]["price"], a["variants"][0]["listPrice"]), ("#838383", 19399, 23000))
+        # Older products, without any of these, read as empty.
+        code, b = call("POST", "/items", {"item": self.product(sku="PR-2")})
+        self.assertEqual((b["price"], b["listPrice"], b["currency"], b["url"]), (None, None, None, None))
+        for over, words in ((dict(price=100), "currency"), (dict(price=-1, currency="INR"), "price"),
+                            (dict(price=200, listPrice=100, currency="INR"), "list price must not be below"),
+                            (dict(currency="rupees"), "three-letter"), (dict(swatch="red"), "swatch"), (dict(url="javascript:alert(1)"), "shop link"),
+                            (dict(currency="INR", variants=[{"name": "A", "sku": "PR-3-A", "price": 5, "listPrice": 1}]), "Variant 1: the list price"),
+                            (dict(variants=[{"name": "A", "sku": "PR-3-A", "swatch": "grey"}]), "swatch"),
+                            (dict(variants=[{"name": "A", "sku": "PR-3-A", "price": 5}]), "currency")):
+            code, err = call("POST", "/items", {"item": self.product(sku="PR-3", **over)})
+            self.assertEqual(code, 400, over)
+            self.assertIn(words, err["error"])
+
     def test_variants_and_assets(self):
         code, up = call("POST", "/projects/assets", raw=b"Z2xURg==")
         self.assertEqual(code, 200)
