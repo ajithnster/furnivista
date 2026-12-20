@@ -10,7 +10,8 @@
   import ComponentThumb from './ComponentThumb.svelte';
   import { checkModelFile, imageSrc, IMAGE_TYPES, prepareImage, previewModel, uploadImage, type CheckedModel } from '$lib/catalog/furnitureCatalogue';
   import { componentCategories, componentPieces, components, setComponentArchived, updateComponent } from '$lib/catalog/componentLibrary';
-  import { checkComponent, COMPONENT_UNITS, draftOf, piecesOf, sizeMm, sizeText, type Component, type ComponentDraft, type ComponentField } from '$lib/catalog/componentQuery';
+  import { checkComponent, COMPONENT_UNITS, CONNECTIONS, MODEL_FITS, MODEL_TURNS, MOUNTINGS, draftOf, kindsOf, piecesOf, sizeMm, sizeText, type Component, type ComponentDraft, type ComponentField } from '$lib/catalog/componentQuery';
+  import { piecePrice } from '$lib/workstation/workstationBom';
   import { formatMoney } from '$lib/catalog/catalogueQuery';
   import type { PreparedCustomModel } from '$lib/services/customModelImport';
   import { formatRupees } from '$lib/workstation/workstationItem';
@@ -76,7 +77,15 @@
     if (i.weight != null) out.push({ label: $t('cat.weight'), value: `${num(i.weight)} kg` });
     if (i.unitPrice != null) out.push({ label: $t('parts.unitPrice'), value: formatMoney(i.unitPrice, i.currency ?? 'INR', $locale) });
     if (component.priceDouble != null) out.push({ label: $t('parts.costPrice'), value: formatRupees(component.priceDouble) });
-    out.push({ label: $t('parts.make'), value: $t(`parts.make.${component.kind}`) });
+    // The pedestal is a product of its own in the cost sheet: priced there, not as a part.
+    const pedestal = kindsOf(component.id, $componentPieces).includes('pedestal') && component.kind === 'uncosted';
+    out.push({ label: $t('parts.make'), value: pedestal ? $t('parts.pedestalPriced', { price: formatRupees(piecePrice('pedestal', 0) ?? 0) }) : $t(`parts.make.${component.kind}`) });
+    // How the workstation designer uses it (Phase 5).
+    if (i.modelFit) out.push({ label: $t('parts.modelFit'), value: $t(`parts.modelFit.${i.modelFit}`) });
+    if (i.modelTurn) out.push({ label: $t('parts.modelTurn'), value: $t(`parts.modelTurn.${i.modelTurn}`) });
+    if (i.connection) out.push({ label: $t('parts.connection'), value: $t(`assembly.conn.${i.connection}`) });
+    if (i.mounting) out.push({ label: $t('parts.mounting'), value: $t(`assembly.mount.${i.mounting}`) });
+    if (i.fitsWith?.length) out.push({ label: $t('parts.fitsWith'), value: i.fitsWith.map(id => $components.find(c => c.id === id)?.name ?? id).join(', ') });
     out.push({ label: $t('cat.updated'), value: dateTime(component.updatedAt) });
     return out;
   });
@@ -108,6 +117,14 @@
     if (h) void imageSrc(h).then(s => picture = s).catch(() => picture = null);
   });
   const subs = $derived($componentCategories.filter(c => c.parent === draft.category));
+  // Compatible components: any other component, found by name, code or SKU.
+  let fitsFilter = $state('');
+  const fitsChoices = $derived.by(() => {
+    const q = fitsFilter.trim().toLowerCase();
+    return $components.filter(c => c.id !== component.id && (c.status === 'active' || draft.fitsWith.includes(c.id))
+      && (!q || [c.name, c.id, c.info.sku].some(v => v?.toLowerCase().includes(q))));
+  });
+  function toggleFits(id: string) { draft.fitsWith = draft.fitsWith.includes(id) ? draft.fitsWith.filter(f => f !== id) : [...draft.fitsWith, id]; }
   const taken = $derived(new Set($components.filter(c => c.id !== component.id && c.info.sku).map(c => c.info.sku!.toLowerCase())));
 
   async function pickImage(e: Event) {
@@ -304,6 +321,44 @@
         <p class="cp-muted">{$t('parts.modelHelp')}</p>
       </section>
 
+      <section class="cp-sec" aria-labelledby="cp-assembly">
+        <h3 id="cp-assembly">{$t('parts.assembly')}</h3>
+        <p class="cp-muted">{$t('parts.assemblyHelp')}</p>
+        <div class="cp-grid">
+          <label><span class="sh-label">{$t('parts.modelFit')}</span>
+            <select class="sh-select" id="cp-modelFit" bind:value={draft.modelFit}>
+              <option value="">{$t('parts.modelFit.fixed')}</option>
+              {#each MODEL_FITS.filter(f => f !== 'fixed') as f (f)}<option value={f}>{$t(`parts.modelFit.${f}`)}</option>{/each}
+            </select></label>
+          <label><span class="sh-label">{$t('parts.modelTurn')}</span>
+            <select class="sh-select" id="cp-modelTurn" bind:value={draft.modelTurn}>
+              {#each MODEL_TURNS as turn (turn)}<option value={turn}>{$t(`parts.modelTurn.${turn}`)}</option>{/each}
+            </select></label>
+          <label><span class="sh-label">{$t('parts.connection')}</span>
+            <select class="sh-select" id="cp-connection" bind:value={draft.connection}>
+              <option value="">{$t('parts.notGiven')}</option>
+              {#each CONNECTIONS as c (c)}<option value={c}>{$t(`assembly.conn.${c}`)}</option>{/each}
+            </select></label>
+          <label><span class="sh-label">{$t('parts.mounting')}</span>
+            <select class="sh-select" id="cp-mounting" bind:value={draft.mounting}>
+              <option value="">{$t('parts.notGiven')}</option>
+              {#each MOUNTINGS as m (m)}<option value={m}>{$t(`assembly.mount.${m}`)}</option>{/each}
+            </select></label>
+        </div>
+        <details class="cp-fits">
+          <summary><span class="sh-label">{$t('parts.fitsWith')}</span>
+            <span class="cp-muted">{draft.fitsWith.length ? $t('parts.fitsWithCount', { count: draft.fitsWith.length }) : $t('parts.anyComponent')}</span></summary>
+          <p class="cp-muted">{$t('parts.fitsWithHelp')}</p>
+          <input class="sh-input" type="search" bind:value={fitsFilter} placeholder={$t('parts.fitsWithFilter')} aria-label={$t('parts.fitsWithFilter')} />
+          <ul>
+            {#each fitsChoices as c (c.id)}
+              <li><label><input type="checkbox" checked={draft.fitsWith.includes(c.id)} onchange={() => toggleFits(c.id)} />
+                <span>{c.name}</span> <code>{c.id}</code></label></li>
+            {/each}
+          </ul>
+        </details>
+      </section>
+
       {#if error}<p class="sh-alert" role="alert">{error}</p>{/if}
       <div class="cp-foot">
         <span class="cp-status" role="status">{busy}</span>
@@ -327,6 +382,11 @@
   .cp-x { width: 34px; height: 34px; border-radius: 8px; border: 0; background: transparent; color: var(--sh-ink-2); display: grid; place-items: center; cursor: pointer; align-self: start; }
   .cp-x:hover { background: #efece5; }
   .cp-x:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 2px; }
+  .cp-fits summary { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+  .cp-fits ul { max-height: 180px; overflow-y: auto; margin: 6px 0 0; padding: 0; list-style: none; border: 1px solid var(--sh-line); border-radius: 8px; }
+  .cp-fits li label { display: flex; gap: 8px; align-items: center; padding: 5px 8px; font-size: 13px; }
+  .cp-fits code { margin-left: auto; font-size: 11.5px; color: var(--sh-muted); }
+  .cp-fits input[type=search] { margin-top: 6px; }
   .cp-body { padding: 14px 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
   .cp-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .cp-desc { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--sh-ink-2); white-space: pre-line; }

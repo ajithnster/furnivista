@@ -68,6 +68,15 @@ export async function addParts(list: StretchedPart[]): Promise<void> {
   take(await request('/parts', { method: 'POST', body: JSON.stringify({ parts: list.map(s => ({ part: s.part, piece: s.piece })) }) }));
 }
 
+/** A new component (Parts Library): a part bought in at a price or not costed, the size the designer lays it
+ *  out at (a piece of a kind) and its description, in one change. Resolves with its part code. */
+export interface NewComponent { name: string; kind: string; w: number; d: number; h: number; make: 'bought' | 'uncosted'; price?: number; info?: Record<string, unknown> }
+export async function addComponent(c: NewComponent): Promise<string> {
+  const { added, ...catalog } = await request('/components', { method: 'POST', body: JSON.stringify(c) }) as CatalogResponse & { added: string };
+  take(catalog);
+  return added;
+}
+
 export const saveProductRemote = (p: { id?: string; name: string; build: WorkstationBuild; partColors: Record<string, string> }): Promise<StoredProduct> =>
   request('/products', { method: 'POST', body: JSON.stringify(p) });
 export const deleteProductRemote = (id: string): Promise<unknown> => request(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' });

@@ -9,7 +9,7 @@
  * from Phase 4, the part id and model version they were placed with), so archiving a component never
  * changes a design.
  */
-import type { CatalogPart, CatalogPiece, FreePart, PartKind } from '$lib/workstation/workstationBom';
+import type { CatalogPart, CatalogPiece, Connection, FreePart, Mounting, PartInfo, PartKind } from '$lib/workstation/workstationBom';
 import { CURRENCY_PATTERN, type CatalogueCategory } from './catalogueQuery';
 
 export const COMPONENT_UNITS = ['mm', 'cm', 'm', 'in'] as const;
@@ -19,15 +19,16 @@ const TO_MM: Record<ComponentUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4 
 export interface ComponentModel { hash: string; filename: string; bytes: number; width?: number; depth?: number; height?: number }
 export interface ComponentModelVersion extends ComponentModel { version: number; replacedAt: number }
 
-/** What the library knows of a part beyond the cost sheet. Every field is optional. */
-export interface ComponentInfo {
-  sku?: string; manufacturer?: string; category?: string; subcategory?: string; description?: string;
+/** What the library knows of a part beyond the cost sheet. Every field is optional. The SKU, model (with its
+ *  versions) and how it fits an assembly (Phase 5: model sizing and turn, connection, mounting, compatible
+ *  components) are PartInfo, which the workstation reads. */
+export interface ComponentInfo extends PartInfo {
+  manufacturer?: string; category?: string; subcategory?: string; description?: string;
   material?: string; finish?: string; colour?: string;
   /** Length × width × height in `unit` (the specified size; the laid-out sizes are the pieces). */
   dimensions?: { l?: number; w?: number; h?: number }; unit?: ComponentUnit;
   /** kg */ weight?: number; unitPrice?: number; currency?: string;
   /** Picture: an uploaded asset hash. */ image?: string;
-  model?: ComponentModel; modelVersion?: number; modelHistory?: ComponentModelVersion[];
 }
 
 export type ComponentStatus = 'active' | 'archived';
@@ -97,7 +98,15 @@ export interface ComponentDraft {
   name: string; sku: string; manufacturer: string; category: string; subcategory: string; description: string;
   material: string; finish: string; colour: string; unit: ComponentUnit; l: NumText; w: NumText; h: NumText;
   weight: NumText; unitPrice: NumText; currency: string; image: string | null; model: ComponentModel | null;
+  /** Assembly (Phase 5): how its model may be sized and turned, how it is fixed, where it mounts, and the
+   *  components it is explicitly compatible with ('' and 0: not given). */
+  modelFit: '' | NonNullable<PartInfo['modelFit']>; modelTurn: 0 | 90 | 180 | 270; connection: '' | Connection; mounting: '' | Mounting;
+  fitsWith: string[];
 }
+export const MODEL_FITS = ['fixed', 'uniform', 'stretch'] as const;
+export const MODEL_TURNS = [0, 90, 180, 270] as const;
+export const CONNECTIONS: Connection[] = ['bolt', 'clamp', 'bracket', 'cutout', 'clip', 'freestanding'];
+export const MOUNTINGS: Mounting[] = ['floor', 'on-frame', 'top-edge', 'under-top', 'in-top', 'on-screen'];
 export type ComponentField = keyof ComponentDraft;
 
 const str = (v: number | undefined) => v === undefined || v === null ? '' : String(v);
@@ -108,6 +117,7 @@ export function draftOf(c: Component): ComponentDraft {
     description: i.description ?? '', material: i.material ?? '', finish: i.finish ?? '', colour: i.colour ?? '', unit: i.unit ?? 'mm',
     l: str(i.dimensions?.l), w: str(i.dimensions?.w), h: str(i.dimensions?.h), weight: str(i.weight), unitPrice: str(i.unitPrice),
     currency: i.currency ?? '', image: i.image ?? null, model: i.model ?? null,
+    modelFit: i.modelFit ?? '', modelTurn: i.modelTurn ?? 0, connection: i.connection ?? '', mounting: i.mounting ?? '', fitsWith: [...(i.fitsWith ?? [])],
   };
 }
 
@@ -159,6 +169,11 @@ export function infoOf(d: ComponentDraft): Record<string, unknown> {
   if (price !== undefined) { out.unitPrice = price; out.currency = d.currency; }
   if (d.image) out.image = d.image;
   if (d.model) out.model = d.model;
+  if (d.modelFit) out.modelFit = d.modelFit;
+  if (d.modelTurn) out.modelTurn = d.modelTurn;
+  if (d.connection) out.connection = d.connection;
+  if (d.mounting) out.mounting = d.mounting;
+  if (d.fitsWith.length) out.fitsWith = [...d.fitsWith];
   return out;
 }
 

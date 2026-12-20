@@ -8,10 +8,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { WorkstationConfig } from './workstationBom';
 import { createWorkstationModel } from './workstationModel3d';
 import type { WorkstationColors } from './workstationItem';
+import type { PartModelStatus } from './componentModels3d';
+import { disposeModel } from '$lib/utils/furnitureModelResources';
 
 export const BACKDROP = '#f3f1ec';
 
-export function createWorkstationPreview(host: HTMLElement) {
+/** onstatus: how each part is drawn once its component models are in (Phase 5); onpick: a part clicked in 3D. */
+export function createWorkstationPreview(host: HTMLElement, opts: { onstatus?: (status: Record<string, PartModelStatus>) => void; onpick?: (id: string | null) => void } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
@@ -44,11 +47,36 @@ export function createWorkstationPreview(host: HTMLElement) {
   let framedFor = '';
   let frame = 0, disposed = false;
 
-  function dispose3d(object: THREE.Object3D) {
-    object.traverse(o => {
-      if (o instanceof THREE.Mesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose()); }
-    });
+  // The chosen part, outlined (its visible drawing: the component's model where it has one).
+  let selectedId: string | null = null, outline: THREE.Box3Helper | null = null;
+  function placeOutline() {
+    if (outline) { scene.remove(outline); outline.geometry.dispose(); (outline.material as THREE.Material).dispose(); outline = null; }
+    const node = selectedId && model ? model.getObjectByName(`part_${selectedId}`) : null;
+    if (!node) return;
+    node.updateWorldMatrix(true, true);
+    const box = new THREE.Box3();
+    node.traverseVisible(o => { if ((o as THREE.Mesh).isMesh) box.expandByObject(o); });
+    if (box.isEmpty()) return;
+    box.expandByScalar(0.6);
+    outline = new THREE.Box3Helper(box, new THREE.Color('#2f6fde'));
+    outline.name = 'selection';
+    scene.add(outline);
   }
+  // A click (not a drag of the view) on a part picks it.
+  const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+  let downAt: { x: number; y: number } | null = null;
+  const visible = (o: THREE.Object3D | null): boolean => !o || (o.visible && visible(o.parent));
+  renderer.domElement.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY }; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!downAt || !opts.onpick || !model || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObject(model, true).find(h => visible(h.object));
+    let o: THREE.Object3D | null = hit?.object ?? null;
+    while (o && !o.userData.workstationPart) o = o.parent;
+    opts.onpick((o?.userData.workstationPart as { id: string } | undefined)?.id ?? null);
+  });
 
   function frameModel() {
     if (!model) return;
@@ -68,9 +96,15 @@ export function createWorkstationPreview(host: HTMLElement) {
   }
 
   function update(build: WorkstationConfig, colors: WorkstationColors) {
-    if (model) { scene.remove(model); dispose3d(model); }
-    model = createWorkstationModel(build, colors);
+    if (model) { scene.remove(model); disposeModel(model); }
+    const built = model = createWorkstationModel(build, colors);
     scene.add(model);
+    placeOutline();
+    // Then each component's own model, where it has one (loaded once, shared); a newer build replaces this one.
+    import('./componentModels3d').then(m => m.attachComponentModels(built)).then(status => {
+      if (built !== model) return;
+      placeOutline(); opts.onstatus?.(status);
+    }).catch(() => {});
     // Reframe only when the size changes, so a colour change keeps the view the person chose.
     const key = `${build.sides}-${build.seats}`;
     if (key !== framedFor) { framedFor = key; frameModel(); }
@@ -99,9 +133,12 @@ export function createWorkstationPreview(host: HTMLElement) {
     update,
     /** Back to the starting view. */
     reset: () => frameModel(),
+    /** Outline a part (null: none). */
+    select(id: string | null) { selectedId = id; placeOutline(); },
     dispose() {
       disposed = true; cancelAnimationFrame(frame); observer.disconnect(); controls.dispose();
-      if (model) dispose3d(model);
+      if (model) disposeModel(model);
+      selectedId = null; placeOutline();
       floor.geometry.dispose(); (floor.material as THREE.Material).dispose();
       renderer.dispose(); renderer.domElement.remove();
     },

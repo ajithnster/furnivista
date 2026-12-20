@@ -3,7 +3,7 @@
  * other's edges and centres), stretching them by an edge, turning and duplicating them. Pure functions
  * on parts (cm, the piece's frame); the designer keeps the state and the undo history.
  */
-import { PARTS, PIECES, pieceOf, STRETCH, STRETCH_LIMITS, type FreePart, type PartKind } from './workstationBom';
+import { PARTS, PIECES, componentIdentity, pieceOf, STRETCH, STRETCH_LIMITS, type FreePart, type PartKind } from './workstationBom';
 import { newPart, partBox, type Rect } from './workstationGeometry';
 
 /** What a part dragged from the palette carries: "kind:piece". */
@@ -93,26 +93,24 @@ export function duplicateOf(p: FreePart, id: string): FreePart {
   return box.w >= box.h ? { ...p, id, x: r1(p.x + box.w) } : { ...p, id, y: r1(p.y + box.h) };
 }
 
-/** A component's identity for a part laid out as its piece: the part id, and the model version when it has a model. */
-function identity(partId: string): Pick<FreePart, 'partId' | 'partVersion'> {
-  const info = (PARTS[partId] as { info?: { model?: unknown; modelVersion?: number } } | undefined)?.info;
-  return { partId, ...(info?.model && info.modelVersion ? { partVersion: info.modelVersion } : {}) };
-}
-
-/** A new standard piece at a point, its front facing the front row's way. */
+/** A new standard piece at a point, its front facing the front row's way, as its component (id, current model
+ *  version, SKU). */
 export function placePiece(parts: FreePart[], kind: PartKind, piece: number, x: number, y: number): FreePart {
   const i = Math.min(piece, PIECES[kind].length - 1);
-  return { ...newPart(kind, nextId(parts), x, y, 0, i), ...identity(PIECES[kind][i].part) };
+  return { ...newPart(kind, nextId(parts), x, y, 0, i), ...componentIdentity(PIECES[kind][i].part) };
 }
 
-/** Parts as a design is saved with them: each one that is exactly a costed piece names that component (and
- *  the model version it has now); a part at a size no piece has, or stretched, names none. Placed, resized,
- *  duplicated and standard-build parts all end up named the way the BOM prices them (pieceOf). */
+/** Parts as a design is saved with them. A part keeps the component it was placed or replaced as (and the
+ *  model version and SKU it had then) while it is at one of that component's sizes, or stretched from one.
+ *  A part at exactly another component's size (resized to a standard size, or a stretched size since kept as a
+ *  part of its own) becomes that component, as it is now; so does a part that names none yet. */
 export function stampParts(parts: FreePart[]): FreePart[] {
   return parts.map(p => {
-    const { partId: _id, partVersion: _v, ...rest } = p;
     const { piece, ratio } = pieceOf(p);
-    return ratio === 1 && PARTS[piece.part] ? { ...rest, ...identity(piece.part) } : rest;
+    const exact = ratio === 1 && PARTS[piece.part] ? piece.part : null;
+    if (!exact || exact === p.partId) return p;
+    const { partId: _id, partVersion: _v, sku: _s, ...rest } = p;
+    return { ...rest, ...componentIdentity(exact) };
   });
 }
 
