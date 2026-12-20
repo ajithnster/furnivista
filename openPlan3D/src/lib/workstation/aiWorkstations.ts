@@ -51,8 +51,9 @@ export const aiWorkstationGlb = (product: AiWorkstation): string => api(product.
 
 /** A card picture, rendered from the GLB once per product. */
 const thumbnails = new Map<string, Promise<string | null>>();
-export function aiWorkstationThumbnail(product: AiWorkstation): Promise<string | null> {
-  let promise = thumbnails.get(product.id);
+export function aiWorkstationThumbnail(product: AiWorkstation, size?: number): Promise<string | null> {
+  const key = `${product.id}@${size ?? ''}`;
+  let promise = thumbnails.get(key);
   if (!promise) {
     promise = (async () => {
       const [{ loadLocalGLBModel }, { renderThumbnail }] = await Promise.all([
@@ -60,9 +61,9 @@ export function aiWorkstationThumbnail(product: AiWorkstation): Promise<string |
       const response = await fetch(aiWorkstationGlb(product), { credentials: 'same-origin' });
       if (!response.ok) return null;
       const model = await loadLocalGLBModel(new Uint8Array(await response.arrayBuffer()));
-      try { return renderThumbnail(model.scene); } finally { model.dispose(); }
+      try { return renderThumbnail(model.scene, size); } finally { model.dispose(); }
     })().catch(() => null);
-    thumbnails.set(product.id, promise);
+    thumbnails.set(key, promise);
   }
   return promise;
 }

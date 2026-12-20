@@ -7,6 +7,7 @@
   import { t, locale, type TranslationKey } from '$lib/i18n';
   import AppShell from '$lib/components/shell/AppShell.svelte';
   import Icon from '$lib/components/shell/Icon.svelte';
+  import LibraryItemDialog, { type LibraryItem } from '$lib/components/shell/LibraryItemDialog.svelte';
   import FurnitureThumbnail from '$lib/components/sidebar/FurnitureThumbnail.svelte';
   import { furnitureCatalog, offeredInCatalog } from '$lib/utils/furnitureCatalog';
   import { furnitureName } from '$lib/i18n/furnitureNames';
@@ -19,6 +20,8 @@
   let tab = $state<Tab>('all');
   let query = $state('');
   let aiError = $state(false);
+  /** The card whose details are open. */
+  let opened = $state<LibraryItem | null>(null);
 
   onMount(() => {
     void loadCatalog().catch(() => {});
@@ -101,7 +104,8 @@
       <ul class="cards">
         {#each products as f (f.id)}
           <li class="sh-card card"><span class="img"><FurnitureThumbnail catalogId={f.id} name={furnitureName(f.id, $locale)} color={f.color} /></span>
-            <span class="name">{furnitureName(f.id, $locale)}</span><span class="sub">{dims(f.width, f.depth, f.height)}</span></li>
+            <span class="name">{furnitureName(f.id, $locale)}</span><span class="sub">{dims(f.width, f.depth, f.height)}</span>
+            <button type="button" class="card-hit" onclick={() => opened = { kind: 'catalog', def: f }} aria-label={$t('shell.item.open', { name: furnitureName(f.id, $locale) })}></button></li>
         {/each}
       </ul>
     </section>
@@ -115,7 +119,8 @@
           {#each workstations as p (p.id)}
             <li class="sh-card card"><span class="img" class:icon={!wsThumbs[wsKey(p)]}>{#if wsThumbs[wsKey(p)]}<img src={wsThumbs[wsKey(p)]} alt="" />{:else}<Icon name="workstation" size={40} />{/if}</span>
               <span class="name">{p.build.name}</span>
-              <span class="sub">{p.build.seats === 1 ? $t('shell.lib.seat') : $t('shell.lib.seats', { count: p.build.seats })}{#if price(p.build)}{' · '}{price(p.build)}{/if}</span></li>
+              <span class="sub">{p.build.seats === 1 ? $t('shell.lib.seat') : $t('shell.lib.seats', { count: p.build.seats })}{#if price(p.build)}{' · '}{price(p.build)}{/if}</span>
+              <button type="button" class="card-hit" onclick={() => opened = { kind: 'workstation', product: p }} aria-label={$t('shell.item.open', { name: p.build.name })}></button></li>
           {/each}
         </ul>
       {:else}<p class="sh-note">{$t('shell.lib.noWorkstations')}</p>{/if}
@@ -129,7 +134,8 @@
         <ul class="cards">
           {#each ai as p (p.id)}
             <li class="sh-card card"><span class="img">{#if thumbs[p.id]}<img src={thumbs[p.id]} alt="" />{:else}<Icon name="sparkles" size={36} />{/if}</span>
-              <span class="name">{p.name}</span><span class="sub" title={p.summary}>{aiDims(p)}</span></li>
+              <span class="name">{p.name}</span><span class="sub" title={p.summary}>{aiDims(p)}</span>
+              <button type="button" class="card-hit" onclick={() => opened = { kind: 'ai', product: p }} aria-label={$t('shell.item.open', { name: p.name })}></button></li>
           {/each}
         </ul>
       {:else}<p class="sh-note">{aiError ? $t('shell.lib.aiUnavailable') : $t('shell.lib.noAi')}</p>{/if}
@@ -142,11 +148,14 @@
       <ul class="cards">
         {#each furniture as f (f.id)}
           <li class="sh-card card"><span class="img"><FurnitureThumbnail catalogId={f.id} name={furnitureName(f.id, $locale)} color={f.color} /></span>
-            <span class="name">{furnitureName(f.id, $locale)}</span><span class="sub">{dims(f.width, f.depth, f.height)}</span></li>
+            <span class="name">{furnitureName(f.id, $locale)}</span><span class="sub">{dims(f.width, f.depth, f.height)}</span>
+            <button type="button" class="card-hit" onclick={() => opened = { kind: 'catalog', def: f }} aria-label={$t('shell.item.open', { name: furnitureName(f.id, $locale) })}></button></li>
         {/each}
       </ul>
     </section>
   {/if}
+
+  {#if opened}<LibraryItemDialog item={opened} onclose={() => opened = null} />{/if}
 </AppShell>
 
 <style>
@@ -165,7 +174,11 @@
   .sh-empty { margin-top: 24px; }
   .first { margin-top: 24px; }
   .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
-  .card { display: flex; flex-direction: column; gap: 3px; padding: 10px 10px 12px; }
+  .card { display: flex; flex-direction: column; gap: 3px; padding: 10px 10px 12px; position: relative; transition: box-shadow .15s, border-color .15s, transform .15s; }
+  .card:hover { border-color: var(--sh-line-strong); box-shadow: var(--sh-shadow); transform: translateY(-1px); }
+  .card-hit { position: absolute; inset: 0; border: 0; background: transparent; border-radius: inherit; cursor: pointer; }
+  .card-hit:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .card, .card:hover { transition: none; transform: none; } }
   .img { aspect-ratio: 1; border-radius: 8px; background: #f4f2ed; display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 8px; color: #b9b3a4; }
   .img :global(img) { width: 100%; height: 100%; object-fit: contain; }
   .name { font-size: 13.5px; font-weight: 600; line-height: 1.3; }

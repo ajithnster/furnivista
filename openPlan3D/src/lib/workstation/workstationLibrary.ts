@@ -73,8 +73,8 @@ export function saveWorkstationProduct(build: WorkstationBuild, name: string, pa
 /** A card picture of a product, rendered from its build and colours the way the plan's 3D view builds it.
  *  Loaded on demand (three.js stays out of whatever imports the library); cached per build. */
 const thumbnails = new Map<string, Promise<string | null>>();
-export function workstationProductThumbnail(product: WorkstationProduct): Promise<string | null> {
-  const key = JSON.stringify([product.build, product.partColors]);
+export function workstationProductThumbnail(product: WorkstationProduct, size?: number): Promise<string | null> {
+  const key = JSON.stringify([product.build, product.partColors, size]);
   let promise = thumbnails.get(key);
   if (!promise) {
     promise = (async () => {
@@ -82,7 +82,7 @@ export function workstationProductThumbnail(product: WorkstationProduct): Promis
         import('./workstationModel3d'), import('./workstationItem'),
         import('$lib/utils/furnitureThumbnails'), import('$lib/utils/furnitureModelResources')]);
       const model = createWorkstationModel(product.build, workstationColors(product.build, product.partColors));
-      try { return renderThumbnail(model); } finally { disposeModel(model); }
+      try { return renderThumbnail(model, size); } finally { disposeModel(model); }
     })().catch(() => null);
     thumbnails.set(key, promise);
   }
