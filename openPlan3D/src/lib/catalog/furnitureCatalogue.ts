@@ -19,6 +19,7 @@ import { projectsEndpoint } from '$lib/services/datastore';
 import { commitItemDetails, currentProject } from '$lib/stores/project';
 import { getSnapshots } from '$lib/stores/versionHistory';
 import type { PreparedCustomModel } from '$lib/services/customModelImport';
+import { OPTIMIZE_ABOVE_BYTES, OPTIMIZE_MAX_BYTES, type OptimizeReport } from './modelOptimizer';
 import { modelOf, placementWidth, replacedBuiltins, variantOf, type CatalogueCategory, type CatalogueDraft, type CatalogueModel, type CatalogueProduct } from './catalogueQuery';
 
 export const catalogueProducts = writable<CatalogueProduct[]>([]);
@@ -156,20 +157,43 @@ export async function uploadImage(dataUrl: string): Promise<string> {
 }
 
 /** A GLB checked for the catalogue: the same checks as a plan import (static glTF 2.0 binary, embedded
- *  resources, up to 16 MiB; WebP textures converted). Preview it with `prepared`; `upload()` stores it. */
-export interface CheckedModel { prepared: PreparedCustomModel; size: { width: number; depth: number; height: number }; upload(): Promise<CatalogueModel> }
+ *  resources, up to 16 MiB; WebP textures converted). A model over 3 MB, or one the checks refuse, is optimised for
+ *  plans first (see modelOptimizer); `optimized` then says what changed. Preview it with `prepared`; `upload()` stores it. */
+export interface CheckedModel {
+  prepared: PreparedCustomModel; size: { width: number; depth: number; height: number };
+  optimized?: OptimizeReport;
+  upload(): Promise<CatalogueModel>;
+}
 
-export async function checkModelFile(file: File, signal?: AbortSignal): Promise<CheckedModel> {
+export async function checkModelFile(file: File, signal?: AbortSignal, onProgress?: (step: 'checking' | 'optimizing') => void): Promise<CheckedModel> {
   if (!/\.glb$/i.test(file.name)) throw new Error('Choose a GLB file (.glb). Other 3D formats are not supported yet.');
+  if (file.size > OPTIMIZE_MAX_BYTES) throw new Error(`Choose a GLB file up to ${OPTIMIZE_MAX_BYTES / 1024 / 1024} MB.`);
   const [{ prepareCustomModel }, { normalizeImportedGLB }] = await Promise.all([
     import('$lib/services/customModelImport'), import('$lib/services/glbTextureConversion')]);
-  const normalized = await normalizeImportedGLB(file);
-  const prepared = await prepareCustomModel(normalized, signal);
-  const size = { width: prepared.dimensions.width * 100, depth: prepared.dimensions.depth * 100, height: prepared.dimensions.height * 100 };
+  onProgress?.('checking');
+  let model = await normalizeImportedGLB(file), optimized: OptimizeReport | undefined, prepared: PreparedCustomModel;
+  let refused: unknown = null;
+  if (model.size <= OPTIMIZE_ABOVE_BYTES) {
+    try { prepared = await prepareCustomModel(model, signal); }
+    catch (e) { if (signal?.aborted) throw e; refused = e; }
+  }
+  if (model.size > OPTIMIZE_ABOVE_BYTES || refused) {
+    onProgress?.('optimizing');
+    const { optimizeModel, canvasEncodeImage } = await import('./modelOptimizer');
+    let result;
+    try { result = await optimizeModel(new Uint8Array(await model.arrayBuffer()), { encodeImage: canvasEncodeImage }); }
+    catch (e) { throw refused ?? e; }
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    optimized = { ...result.report, bytesBefore: file.size };
+    model = new File([result.bytes as BlobPart], file.name, { type: 'model/gltf-binary' });
+    prepared = await prepareCustomModel(model, signal);
+  }
+  const ready = model, checked = prepared!;
+  const size = { width: checked.dimensions.width * 100, depth: checked.dimensions.depth * 100, height: checked.dimensions.height * 100 };
   return {
-    prepared, size,
+    prepared: checked, size, optimized,
     async upload() {
-      const bytes = new Uint8Array(await normalized.arrayBuffer());
+      const bytes = new Uint8Array(await ready.arrayBuffer());
       let binary = '';
       for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       const text = `data:model/gltf-binary;base64,${btoa(binary)}`;

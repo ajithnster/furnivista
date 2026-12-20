@@ -1,5 +1,10 @@
 # Catalogue models
 
+**You normally do not need this script.** Manage catalogue does the same in the browser: choose the GLB in the
+product form, and a model over 3 MB (or one the editor would refuse) is optimised automatically, with the result
+(size, triangles, removed effects) shown above the 3D preview (`openPlan3D/src/lib/catalog/modelOptimizer.ts`).
+Use the script for batches, or to tune the settings.
+
 Manufacturers' GLBs are often too large for a plan (each plan keeps a copy of every model in its last 10 saved
 versions, 128 MB in all) or use material extensions the editor's import refuses. `shrink.mjs` makes one importable:
 

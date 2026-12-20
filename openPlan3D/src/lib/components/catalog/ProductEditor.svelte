@@ -40,7 +40,7 @@
   const initial = untrack(() => JSON.stringify(draft));
 
   // Pictures and models chosen but not yet uploaded (the product's, then each variant's).
-  type Pending = { image?: string | null; model?: CheckedModel | null; modelBusy?: boolean; modelError?: string; imageError?: string };
+  type Pending = { image?: string | null; model?: CheckedModel | null; modelBusy?: boolean; modelStep?: 'checking' | 'optimizing'; modelError?: string; imageError?: string };
   let pending = $state<Pending>({});
   let vpending = $state<Pending[]>(untrack(() => draft.variants.map(() => ({}))));
   let picture = $state<string | null>(null);
@@ -91,7 +91,7 @@
     target.model?.prepared.dispose();
     target.model = undefined; target.modelError = ''; target.modelBusy = true;
     try {
-      const [checked, c] = await Promise.all([checkModelFile(file), Preview ? null : import('$lib/components/sidebar/CustomModelPreview.svelte')]);
+      const [checked, c] = await Promise.all([checkModelFile(file, undefined, step => { target.modelStep = step; }), Preview ? null : import('$lib/components/sidebar/CustomModelPreview.svelte')]);
       if (c) Preview = c.default as typeof Preview;
       target.model = checked;
       // A new product takes the model's size until one is typed.
@@ -112,6 +112,11 @@
   const mismatch = $derived(draft.width && draft.depth && draft.height ? proportionMismatch(modelMeta, sizeCm(draft)) : 0);
   const modelName = $derived(pending.model ? null : draft.model?.filename);
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 1024 * 1024 ? 2 : 1)} MB`;
+  const count = (n: number) => n.toLocaleString($locale === 'en' ? 'en-GB' : $locale);
+  // What the optimiser removed, in plain words (tiling it baked in and WebP it converted are not losses).
+  const removedEffects = (o: NonNullable<CheckedModel['optimized']>) => o.removed
+    .filter(n => n !== 'EXT_texture_webp' && !(n === 'KHR_texture_transform' && o.baked))
+    .map(n => n === 'KHR_texture_transform' ? 'texture tiling' : n.replace(/^KHR_materials_/, '').replace(/^(KHR|EXT)_/, '').replace(/_/g, ' '));
 
   // ---- Variants ----
   function addVariant() {
@@ -276,9 +281,13 @@
         </div>
         <div>
           <h3>{$t('cat.model3d')}</h3>
-          {#if pending.modelBusy}<p class="pe-status" role="status"><span class="spin" aria-hidden="true"></span>{$t('cat.modelChecking')}</p>
+          {#if pending.modelBusy}<p class="pe-status" role="status"><span class="spin" aria-hidden="true"></span>{pending.modelStep === 'optimizing' ? $t('cat.modelOptimizing') : $t('cat.modelChecking')}</p>
           {:else if pending.model}
             <p class="pe-status ok" role="status"><Icon name="cube" size={15} />{$t('cat.modelReady', { size: `${round(pending.model.size.width)} × ${round(pending.model.size.depth)} × ${round(pending.model.size.height)} cm` })}</p>
+            {#if pending.model.optimized}{@const o = pending.model.optimized}
+              <p class="pe-status ok" data-optimized>{$t('cat.modelOptimized', { before: mb(o.bytesBefore), after: mb(o.bytesAfter), trisBefore: count(o.trianglesBefore), trisAfter: count(o.trianglesAfter) })}
+                {#if removedEffects(o).length}{' '}{$t('cat.modelOptimizedRemoved', { list: removedEffects(o).join(', ') })}{/if}</p>
+            {/if}
             {#if Preview && showPreview}<div class="pe-preview"><Preview model={pending.model.prepared} /></div>{/if}
           {:else if modelName && draft.model}
             <p class="pe-status ok"><Icon name="cube" size={15} />{$t('cat.modelCurrent', { file: modelName, size: mb(draft.model.bytes) })}</p>
@@ -327,7 +336,7 @@
               <label class="sh-btn sh-btn-sm pe-file"><Icon name="cube" size={15} />{v.model || vp.model ? $t('cat.replaceModel') : $t('cat.ownModel')}
                 <input type="file" accept=".glb,model/gltf-binary" disabled={vp.modelBusy} onchange={(e) => pickModel(e, i)} /></label>
               {#if v.model || vp.model}<button type="button" class="sh-btn sh-btn-sm sh-btn-ghost" onclick={() => removeModel(i)}>{$t('cat.removeModel')}</button>{/if}
-              <span class="pe-vstate">{#if vp.modelBusy}{$t('cat.modelChecking')}{:else if vp.model}{$t('cat.variantModelReady')}{:else if v.model}{v.model.filename}{:else}{$t('cat.variantUsesProduct')}{/if}</span>
+              <span class="pe-vstate">{#if vp.modelBusy}{vp.modelStep === 'optimizing' ? $t('cat.modelOptimizing') : $t('cat.modelChecking')}{:else if vp.model}{$t('cat.variantModelReady')}{#if vp.model.optimized} ({$t('cat.modelOptimizedShort', { before: mb(vp.model.optimized.bytesBefore), after: mb(vp.model.optimized.bytesAfter) })}){/if}{:else if v.model}{v.model.filename}{:else}{$t('cat.variantUsesProduct')}{/if}</span>
             </div>
             {#if vp.modelError}<p class="pe-err" role="alert">{$t('cat.modelInvalid', { reason: vp.modelError })}</p>{/if}
             {#if vp.imageError}<p class="pe-err" role="alert">{vp.imageError}</p>{/if}

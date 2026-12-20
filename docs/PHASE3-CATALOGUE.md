@@ -104,6 +104,10 @@ archived or its model replaced.
 - **Model size per plan**: a plan keeps its own copy of each model in every one of its last 10 saved versions, within
   128 MB in all, so a plan holds roughly 9 MB of distinct models. Catalogue models should stay near 1.5–2 MB (the
   imported Rockworth models are 1.4–2.0 MB); larger ones are refused when placed ("saved versions too large").
+- **Model optimisation**: a GLB over 3 MB (up to 128 MB), or one the import refuses, is optimised in the browser
+  when chosen in the product form (`modelOptimizer.ts`: unsupported extensions removed, texture tiling baked in,
+  textures at most 512 px, about 50k triangles). Simplification can soften fine details; the form shows the result
+  and the preview before saving. A model the optimiser cannot fix is refused with the import's own message.
 - **Prices** are entered by hand (or imported) and are not refreshed from any shop.
 - **Built-in products replaced by catalogue products**: a built-in product (e.g. a built-in Rockworth chair) is hidden
   from the library and the editor's Products list once an active catalogue product with a 3D model has one of its
