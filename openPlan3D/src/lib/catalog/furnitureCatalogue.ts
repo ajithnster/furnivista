@@ -215,9 +215,13 @@ export async function previewModel(model: CatalogueModel, signal?: AbortSignal):
 const thumbs = new Map<string, Promise<string | null>>();
 /** A card picture: the product's (or variant's) picture, else its model drawn, else null. */
 export function productThumbnail(p: CatalogueDraft, variantId?: string | null, size?: number): Promise<string | null> {
-  const image = variantOf(p, variantId)?.image ?? p.image;
+  return assetThumbnail(variantOf(p, variantId)?.image ?? p.image, modelOf(p, variantId), size);
+}
+
+/** A picture for an uploaded picture or model (the picture if there is one, else the model drawn), or null.
+ *  Also used for components in the Parts Library. */
+export function assetThumbnail(image: string | null | undefined, model: { hash: string } | null | undefined, size?: number): Promise<string | null> {
   if (image) return imageSrc(image).catch(() => null);
-  const model = modelOf(p, variantId);
   if (!model) return Promise.resolve(null);
   const key = `${model.hash}@${size ?? ''}`;
   let promise = thumbs.get(key);

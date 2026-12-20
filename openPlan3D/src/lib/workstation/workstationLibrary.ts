@@ -8,6 +8,7 @@
 import { get, writable } from 'svelte/store';
 import type { WorkstationBuild } from '$lib/models/types';
 import { catalogEndpoint, deleteProductRemote, loadCatalog, onCatalog, saveProductRemote } from './workstationCatalog';
+import { stampParts } from './workstationLayout';
 
 export interface WorkstationProduct { id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string> }
 
@@ -63,7 +64,7 @@ export function saveWorkstationProduct(build: WorkstationBuild, name: string, pa
   let saved!: WorkstationProduct;
   workstationProducts.update(list => {
     const old = editing ?? list.find(p => sameName(p.build.name, clean));
-    saved = { id: old?.id ?? `wsp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, build: { ...build, name: clean }, partColors: { ...partColors } };
+    saved = { id: old?.id ?? `wsp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, build: { ...build, name: clean, ...(build.parts ? { parts: stampParts(build.parts) } : {}) }, partColors: { ...partColors } };
     return old ? list.map(p => p.id === old.id ? saved : p) : [...list, saved];
   });
   push(saved);

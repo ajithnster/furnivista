@@ -151,6 +151,8 @@ export function readProject(value: unknown): Project {
             number(part.x, `${pp}.x`, -2000, 2000); number(part.y, `${pp}.y`, -2000, 2000);
             for (const key of ['w', 'd', 'h']) number(part[key], `${pp}.${key}`, 0.1, 500);
             if (![0, 90, 180, 270].includes(part.rot)) fail(`${pp}.rot`, 'must be 0, 90, 180 or 270');
+            if (part.partId !== undefined) text(part.partId, `${pp}.partId`, true);
+            if (part.partVersion !== undefined && !(Number.isInteger(part.partVersion) && part.partVersion > 0)) fail(`${pp}.partVersion`, 'must be a whole number above 0');
           });
           if (!Number.isInteger(ws.seats) || ws.seats !== ws.parts.filter((p: any) => p.kind === 'top').length) fail(`${at}.seats`, 'must count the tops');
         } else if (!seats.includes(ws.seats)) fail(`${at}.seats`, `must be one of ${seats.join(', ')}`);

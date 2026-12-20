@@ -1,20 +1,27 @@
 <script lang="ts">
   /** The catalogue's categories and subcategories: add, rename, reorder and delete them (one in use by a
-   *  product, or with subcategories, is kept and the reason shown). */
+   *  product, or with subcategories, is kept and the reason shown). The Parts Library passes its component
+   *  categories, their requests and its own count of what uses each. */
   import { t } from '$lib/i18n';
   import { modalDialog } from '$lib/utils/modalDialog';
   import Icon from '$lib/components/shell/Icon.svelte';
   import '$lib/components/shell/shell.css';
+  import type { Readable } from 'svelte/store';
   import { addCategory, catalogueCategories, catalogueProducts, deleteCategory, updateCategory } from '$lib/catalog/furnitureCatalogue';
   import type { CatalogueCategory } from '$lib/catalog/catalogueQuery';
 
-  let { onclose }: { onclose: () => void } = $props();
+  type Api = { add: typeof addCategory; update: typeof updateCategory; remove: typeof deleteCategory };
+  let { onclose, categories = catalogueCategories, api = { add: addCategory, update: updateCategory, remove: deleteCategory }, usedBy, components = false }: {
+    onclose: () => void;
+    /** Component categories (the Parts Library) in place of product categories. */
+    categories?: Readable<CatalogueCategory[]>; api?: Api; usedBy?: (id: string) => number; components?: boolean;
+  } = $props();
   let name = $state(''), parent = $state(''), error = $state(''), busy = $state(false), status = $state('');
   let editing = $state<string | null>(null), editName = $state('');
 
-  const tops = $derived($catalogueCategories.filter(c => !c.parent));
-  const subs = (id: string) => $catalogueCategories.filter(c => c.parent === id);
-  const used = (id: string) => $catalogueProducts.filter(p => p.category === id || p.subcategory === id).length;
+  const tops = $derived($categories.filter(c => !c.parent));
+  const subs = (id: string) => $categories.filter(c => c.parent === id);
+  const used = (id: string) => usedBy ? usedBy(id) : $catalogueProducts.filter(p => p.category === id || p.subcategory === id).length;
 
   async function run(fn: () => Promise<void>, done: string) {
     if (busy) return;
@@ -25,21 +32,21 @@
     e.preventDefault();
     const n = name.trim();
     if (!n) { error = $t('cat.catNameNeeded'); return; }
-    void run(async () => { await addCategory(n, parent || null); name = ''; }, $t('cat.catAdded', { name: n }));
+    void run(async () => { await api.add(n, parent || null); name = ''; }, $t('cat.catAdded', { name: n }));
   }
   function rename(c: CatalogueCategory) {
     const n = editName.trim();
     if (!n || n === c.name) { editing = null; return; }
-    void run(async () => { await updateCategory(c.id, { name: n }); editing = null; }, $t('cat.catRenamed', { name: n }));
+    void run(async () => { await api.update(c.id, { name: n }); editing = null; }, $t('cat.catRenamed', { name: n }));
   }
   function move(c: CatalogueCategory, by: -1 | 1) {
     const list = c.parent ? subs(c.parent) : tops, i = list.indexOf(c), other = list[i + by];
     if (!other) return;
-    void run(async () => { await updateCategory(c.id, { sort: other.sort }); await updateCategory(other.id, { sort: c.sort === other.sort ? c.sort + by : c.sort }); }, $t('cat.catMoved', { name: c.name }));
+    void run(async () => { await api.update(c.id, { sort: other.sort }); await api.update(other.id, { sort: c.sort === other.sort ? c.sort + by : c.sort }); }, $t('cat.catMoved', { name: c.name }));
   }
   function remove(c: CatalogueCategory) {
     if (!confirm($t('cat.catDeleteConfirm', { name: c.name }))) return;
-    void run(() => deleteCategory(c.id), $t('cat.catDeleted', { name: c.name }));
+    void run(() => api.remove(c.id), $t('cat.catDeleted', { name: c.name }));
   }
 </script>
 
@@ -53,13 +60,13 @@
       </form>
     {:else}
       <span class="cm-name">{c.name}</span>
-      <span class="cm-n">{$t(used(c.id) === 1 ? 'cat.productsOne' : 'cat.products', { count: used(c.id) })}</span>
+      <span class="cm-n">{$t(components ? (used(c.id) === 1 ? 'parts.countOne' : 'parts.count') : (used(c.id) === 1 ? 'cat.productsOne' : 'cat.products'), { count: used(c.id) })}</span>
       <span class="cm-acts">
         <button type="button" class="ic" disabled={busy || i === 0} onclick={() => move(c, -1)} aria-label={$t('cat.catUp', { name: c.name })} title={$t('cat.catUp', { name: c.name })}>↑</button>
         <button type="button" class="ic" disabled={busy || i === list.length - 1} onclick={() => move(c, 1)} aria-label={$t('cat.catDown', { name: c.name })} title={$t('cat.catDown', { name: c.name })}>↓</button>
         <button type="button" class="sh-btn sh-btn-sm sh-btn-ghost" disabled={busy} onclick={() => { editing = c.id; editName = c.name; }}>{$t('cat.rename')}</button>
         <button type="button" class="sh-btn sh-btn-sm sh-btn-ghost danger" disabled={busy} onclick={() => remove(c)}
-          title={used(c.id) ? $t('cat.catInUse') : undefined}>{$t('cat.delete')}</button>
+          title={used(c.id) ? $t(components ? 'parts.catInUse' : 'cat.catInUse') : undefined}>{$t('cat.delete')}</button>
       </span>
     {/if}
   </li>
@@ -67,11 +74,11 @@
 
 <dialog use:modalDialog class="sh-dialog sh-root cm" aria-labelledby="cm-title" oncancel={(e) => { e.preventDefault(); onclose(); }}>
   <header class="cm-head">
-    <div><p class="cm-kicker">{$t('cat.admin')}</p><h2 id="cm-title">{$t('cat.categories')}</h2></div>
+    <div><p class="cm-kicker">{$t('cat.admin')}</p><h2 id="cm-title">{$t(components ? 'parts.categories' : 'cat.categories')}</h2></div>
     <button type="button" class="cm-x" onclick={onclose} aria-label={$t('shell.item.close')} title={$t('shell.item.close')}><Icon name="close" size={18} /></button>
   </header>
   <div class="cm-body">
-    <p class="cm-help">{$t('cat.categoriesHelp')}</p>
+    <p class="cm-help">{$t(components ? 'parts.categoriesHelp' : 'cat.categoriesHelp')}</p>
     <ul class="cm-list">
       {#each tops as c, i (c.id)}
         {@render row(c, tops, i)}

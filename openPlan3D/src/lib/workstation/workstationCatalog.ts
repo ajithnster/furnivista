@@ -15,6 +15,9 @@ export const catalogEndpoint = (): string => (env.PUBLIC_CATALOG_ENDPOINT ?? '')
 export interface StoredProduct { id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string> }
 export type CatalogResponse = Catalog & { products: StoredProduct[] };
 
+/** The catalogue as last loaded, parts with their Parts Library description (see componentLibrary). */
+export const catalogData = writable<CatalogResponse | null>(null);
+
 /** Bumped whenever a catalogue is loaded: what lists parts or prices reads it to follow. */
 export const catalogVersion = writable(0);
 export const catalogState = writable<'builtin' | 'loading' | 'ready' | 'offline'>('builtin');
@@ -25,12 +28,24 @@ export function onCatalog(fn: (c: CatalogResponse) => void) { listeners.push(fn)
 
 function take(c: CatalogResponse) {
   applyCatalog(c);
+  catalogData.set(c);
   catalogVersion.update(v => v + 1);
   catalogState.set('ready');
   for (const fn of listeners) fn(c);
 }
 
-async function request(path: string, init?: RequestInit) {
+/** Take one part as changed in the Parts Library (its name, description or status) into the catalogue. */
+export function takePart(part: CatalogResponse['parts'][number]) {
+  catalogData.update(c => {
+    if (!c) return c;
+    const next = { ...c, parts: c.parts.some(p => p.id === part.id) ? c.parts.map(p => p.id === part.id ? part : p) : [...c.parts, part] };
+    applyCatalog({ materials: [], parts: [part], pieces: [] });
+    return next;
+  });
+  catalogVersion.update(v => v + 1);
+}
+
+export async function request(path: string, init?: RequestInit) {
   const res = await fetch(catalogEndpoint() + path, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body?.error || `The catalogue answered ${res.status}.`);

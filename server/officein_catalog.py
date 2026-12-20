@@ -72,6 +72,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8098"))
@@ -120,6 +121,21 @@ CREATE TABLE IF NOT EXISTS catalog_skus (sku_key TEXT PRIMARY KEY, item TEXT NOT
 """
 
 # The categories a new catalogue starts with (editable data: renamed, added to or removed in the library).
+# Component (part) categories offered on a new catalogue: data, renamed or removed in the Parts Library.
+COMPONENT_CATEGORIES = [
+    ("Structural components", ["Metal frames", "Legs", "Supporting panels", "Brackets", "Connectors"]),
+    ("Work surfaces", ["Tabletops", "Side extensions", "Return tables", "Countertops"]),
+    ("Screens and partitions", ["Glass screens", "Fabric screens", "Acoustic panels", "Privacy panels"]),
+    ("Storage", ["Pedestals", "Drawer units", "Cabinets", "Shelves"]),
+    ("Accessories", ["Cable trays", "Cable ducts", "Power modules", "Monitor arms"]),
+]
+# The suggested category of a part by the kind of piece the workstation designer lays it out as.
+KIND_CATEGORY = {"top": ("Work surfaces", "Tabletops"), "b1Leg": ("Structural components", "Legs"), "midLeg": ("Structural components", "Legs"),
+                 "endPanel": ("Structural components", "Supporting panels"), "glass": ("Screens and partitions", "Glass screens"),
+                 "fabric": ("Screens and partitions", "Fabric screens"), "modesty": ("Screens and partitions", "Privacy panels"),
+                 "wireTray": ("Accessories", "Cable trays"), "flipbox": ("Accessories", "Power modules"), "namePlate": ("Accessories", None),
+                 "pedestal": ("Storage", "Pedestals")}
+
 DEFAULT_CATEGORIES = ["Workstations", "Office desks", "Executive desks", "Meeting tables", "Conference tables", "Office chairs",
                       "Visitor chairs", "Sofas and lounge furniture", "Storage cabinets", "Pedestals", "Partitions and screens",
                       "Accessories"]
@@ -147,6 +163,7 @@ def init():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     with _lock, connect() as db:
         db.executescript(SCHEMA)
+        migrate(db)
         if db.execute("SELECT COUNT(*) FROM parts").fetchone()[0] == 0 and os.path.exists(SEED_FILE):
             with open(SEED_FILE, encoding="utf-8") as f:
                 seed = json.load(f)
@@ -162,8 +179,66 @@ def init():
         if not seeded and db.execute("SELECT COUNT(*) FROM catalog_categories").fetchone()[0] == 0:
             now = time.time()
             for i, name in enumerate(DEFAULT_CATEGORIES):
-                db.execute("INSERT INTO catalog_categories VALUES (?,?,?,?,?,?)", (f"cat-{secrets.token_hex(5)}", name, None, i, now, now))
+                db.execute("INSERT INTO catalog_categories (id, name, parent, sort, created_at, updated_at, scope) VALUES (?,?,?,?,?,?,?)",
+                           (f"cat-{secrets.token_hex(5)}", name, None, i, now, now, "product"))
             record(db, "seed", "categories", "default", None, {"names": DEFAULT_CATEGORIES})
+        seed_component_categories(db)
+
+
+def migrate(db):
+    """Columns added after the first release (Phase 4: parts as components; categories for products or components)."""
+    cols = {r[1] for r in db.execute("PRAGMA table_info(parts)")}
+    if "info" not in cols:
+        db.execute("ALTER TABLE parts ADD COLUMN info TEXT")
+    if "status" not in cols:
+        db.execute("ALTER TABLE parts ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    if "scope" not in {r[1] for r in db.execute("PRAGMA table_info(catalog_categories)")}:
+        db.execute("ALTER TABLE catalog_categories ADD COLUMN scope TEXT NOT NULL DEFAULT 'product'")
+
+
+def kind_category(db, kinds):
+    """The suggested component category and subcategory ids for a part laid out as one of these piece kinds,
+    found by the suggested names (None where they were renamed or removed)."""
+    for kind in kinds:
+        if kind not in KIND_CATEGORY:
+            continue
+        top_name, sub_name = KIND_CATEGORY[kind]
+        top = db.execute("SELECT id FROM catalog_categories WHERE scope = 'component' AND parent IS NULL AND lower(name) = ?",
+                         (top_name.lower(),)).fetchone()
+        if not top:
+            return None, None
+        sub = db.execute("SELECT id FROM catalog_categories WHERE scope = 'component' AND parent = ? AND lower(name) = ?",
+                         (top["id"], sub_name.lower())).fetchone() if sub_name else None
+        return top["id"], sub["id"] if sub else None
+    return None, None
+
+
+def seed_component_categories(db):
+    """Once: the suggested component categories (editable data), and a category for each part already in the
+    catalogue, suggested by the kind of piece it is laid out as (its base part's for a stretched size)."""
+    if db.execute("SELECT 1 FROM changes WHERE action = 'seed' AND entity = 'component-categories'").fetchone():
+        return
+    now = time.time()
+    if not db.execute("SELECT 1 FROM catalog_categories WHERE scope = 'component'").fetchone():
+        for i, (name, subs) in enumerate(COMPONENT_CATEGORIES):
+            cid = f"cat-{secrets.token_hex(5)}"
+            db.execute("INSERT INTO catalog_categories (id, name, parent, sort, created_at, updated_at, scope) VALUES (?,?,?,?,?,?,?)",
+                       (cid, name, None, i, now, now, "component"))
+            for j, sub in enumerate(subs):
+                db.execute("INSERT INTO catalog_categories (id, name, parent, sort, created_at, updated_at, scope) VALUES (?,?,?,?,?,?,?)",
+                           (f"cat-{secrets.token_hex(5)}", sub, cid, j, now, now, "component"))
+    placed = 0
+    for r in db.execute("SELECT id, based_on, info FROM parts").fetchall():
+        info = json.loads(r["info"]) if r["info"] else {}
+        if info.get("category"):
+            continue
+        kinds = [k[0] for k in db.execute("SELECT kind FROM pieces WHERE part IN (?, ?) ORDER BY id", (r["id"], r["based_on"] or r["id"]))]
+        top, sub = kind_category(db, kinds)
+        if top:
+            info.update(category=top, subcategory=sub)
+            db.execute("UPDATE parts SET info = ? WHERE id = ?", (json.dumps(info), r["id"]))
+            placed += 1
+    record(db, "seed", "component-categories", "default", None, {"categories": [c[0] for c in COMPONENT_CATEGORIES], "partsPlaced": placed})
 
 
 def known_materials(db):
@@ -230,11 +305,13 @@ def check_piece(piece, part_id):
     return {"part": part_id, "kind": piece["kind"], **{k: number(piece.get(k), 0.1, 2000, f"{part_id}: {k}") for k in ("w", "d", "h")}}
 
 
-def insert_part(db, p, source):
+def insert_part(db, p, source, info=None):
     now = time.time()
-    db.execute("INSERT INTO parts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    db.execute("INSERT INTO parts (id, name, size, make, recipe, labour, other, price_double, price_single, based_on, source,"
+               " created_at, updated_at, info, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (p["id"], p["name"], p["size"], p["kind"], None if p["recipe"] is None else json.dumps(p["recipe"]),
-                p["labour"], p["other"], p["priceDouble"], p["priceSingle"], p["basedOn"], source, now, now))
+                p["labour"], p["other"], p["priceDouble"], p["priceSingle"], p["basedOn"], source, now, now,
+                None if info is None else json.dumps(info), "active"))
 
 
 def part_row(r):
@@ -247,6 +324,9 @@ def part_row(r):
         if r[col] is not None:
             out[key] = r[col]
     out["source"] = r["source"]
+    out["info"] = json.loads(r["info"]) if r["info"] else {}
+    out["status"] = r["status"]
+    out["createdAt"], out["updatedAt"] = r["created_at"], r["updated_at"]
     return out
 
 
@@ -283,7 +363,11 @@ def add_parts(body):
                 if not same:
                     raise Conflict(f"A different part {p['id']} is already in the catalogue.")
             else:
-                insert_part(db, p, "designer")
+                base = db.execute("SELECT info FROM parts WHERE id = ?", (p["basedOn"],)).fetchone() if p["basedOn"] else None
+                base_info = json.loads(base["info"]) if base and base["info"] else {}
+                top, sub = (base_info.get("category"), base_info.get("subcategory")) if base_info.get("category") else \
+                    kind_category(db, [piece["kind"]] if piece else [])
+                insert_part(db, p, "designer", {"category": top, "subcategory": sub} if top else None)
                 record(db, "add", "part", p["id"], None, p)
             if piece:
                 cur = db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES (?,?,?,?,?)",
@@ -575,7 +659,7 @@ def check_item(db, body):
     if not isinstance(body, dict):
         raise ValueError("Send {item}.")
     out = {"name": text(body.get("name"), "The product name", 120), "sku": sku(body.get("sku"), "The SKU / product code")}
-    cats = {r["id"]: r["parent"] for r in db.execute("SELECT id, parent FROM catalog_categories")}
+    cats = {r["id"]: r["parent"] for r in db.execute("SELECT id, parent FROM catalog_categories WHERE scope = 'product'")}
     cat = body.get("category")
     if cat not in cats or cats[cat] is not None:
         raise ValueError("Choose a category.")
@@ -652,12 +736,135 @@ def item_row(r):
     return {**json.loads(r["data"]), "id": r["id"], "status": r["status"], "createdAt": r["created_at"], "updatedAt": r["updated_at"]}
 
 
+# ---- Components: the parts of the workstation designer, described for the Parts Library ----
+# A part (a cost-sheet line the designer lays out) is a component. Its id, name, cost and sizes stay as they are;
+# the library adds what describes it (`info`) and whether it is offered (`status`). Nothing here deletes a part:
+# saved designs and products refer to parts by kind and size, and an archived part keeps resolving for them.
+
+COMPONENT_TEXT = {"manufacturer": ("The manufacturer", 80), "description": ("The description", 2000),
+                  "material": ("The material", 80), "finish": ("The finish", 80), "colour": ("The colour", 60)}
+COMPONENT_UNITS = ("mm", "cm", "m", "in")
+MODEL_HISTORY = 10
+
+
+def existing_part(db, pid):
+    if not isinstance(pid, str) or not 0 < len(pid) <= 80:
+        raise NotFound("No such component.")
+    r = db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone()
+    if not r:
+        raise NotFound("No such component.")
+    return r
+
+
+def check_component(db, pid, body, old_info):
+    """The library's description of a part. The model is versioned: a new upload makes the next version and keeps
+    the earlier ones in modelHistory, so a design can name the version it was made with."""
+    if not isinstance(body, dict):
+        raise ValueError("Send {info, updatedAt}.")
+    out = {}
+    if body.get("sku") not in (None, ""):
+        out["sku"] = sku(body["sku"], "The SKU")
+        clash = next((r["id"] for r in db.execute("SELECT id, info FROM parts WHERE id != ? AND info IS NOT NULL", (pid,))
+                      if (json.loads(r["info"]).get("sku") or "").lower() == out["sku"].lower()), None)
+        if clash:
+            raise Conflict(f"Another component ({clash}) already has the SKU {out['sku']}.")
+    for key, (what, most) in COMPONENT_TEXT.items():
+        v = optional_text(body, key, what, most)
+        if v is not None:
+            out[key] = v
+    cats = {r["id"]: r["parent"] for r in db.execute("SELECT id, parent FROM catalog_categories WHERE scope = 'component'")}
+    cat, sub = body.get("category") or None, body.get("subcategory") or None
+    if cat is not None and (cat not in cats or cats[cat] is not None):
+        raise ValueError("Choose a component category.")
+    if sub is not None and (cat is None or cats.get(sub) != cat):
+        raise ValueError("The subcategory must belong to the category.")
+    if cat:
+        out["category"] = cat
+    if sub:
+        out["subcategory"] = sub
+    unit = body.get("unit") or "cm"
+    if unit not in COMPONENT_UNITS:
+        raise ValueError("The unit is mm, cm, m or in.")
+    dims = body.get("dimensions")
+    if dims is not None:
+        if not isinstance(dims, dict):
+            raise ValueError("The dimensions are a length, width and height.")
+        d = {k: number(dims[k], 0.01, 100000, f"The {name}") for k, name in (("l", "length"), ("w", "width"), ("h", "height"))
+             if dims.get(k) not in (None, "")}
+        if d:
+            out["dimensions"], out["unit"] = d, unit
+    for key, what, hi in (("weight", "The weight (kg)", 100000), ("unitPrice", "The unit price", MAX_PRICE)):
+        if body.get(key) not in (None, ""):
+            out[key] = number(body[key], 0, hi, what)
+    if "unitPrice" in out:
+        cur = body.get("currency")
+        if not isinstance(cur, str) or not CURRENCY.match(cur):
+            raise ValueError("Choose the currency of the unit price.")
+        out["currency"] = cur
+    image = asset_hash(db, body.get("image") or None, "The picture")
+    if image:
+        out["image"] = image
+    # The model: kept, replaced (next version, the old one into the history) or removed (history kept).
+    model = check_model(db, body.get("model"), "The 3D model")
+    old_model, version = old_info.get("model"), old_info.get("modelVersion") or 0
+    history = list(old_info.get("modelHistory") or [])
+    if model and (not old_model or model["hash"] != old_model["hash"]):
+        if old_model:
+            history = (history + [{**old_model, "version": version, "replacedAt": time.time()}])[-MODEL_HISTORY:]
+        version += 1
+    elif model and old_model:
+        model = {**old_model, **model}
+    if model:
+        out["model"], out["modelVersion"] = model, version
+    elif old_model:
+        history = (history + [{**old_model, "version": version, "replacedAt": time.time()}])[-MODEL_HISTORY:]
+        out["modelVersion"] = version
+    elif version:
+        out["modelVersion"] = version
+    if history:
+        out["modelHistory"] = history
+    if len(json.dumps(out)) > 32 * 1024:
+        raise ValueError("The description is too large.")
+    return out
+
+
+def update_component(pid, body):
+    """Change a part's name and its library description (not its cost or sizes, which the cost sheet owns)."""
+    if not isinstance(body, dict):
+        raise ValueError("Send {info, updatedAt}.")
+    with _lock, connect() as db:
+        old = existing_part(db, pid)
+        if body.get("updatedAt") != old["updated_at"]:
+            raise Conflict("This component was changed elsewhere since you opened it. Reload it and make your change again.")
+        name = text(body.get("name"), "The component name", 120) if body.get("name") is not None else old["name"]
+        info = check_component(db, pid, body.get("info"), json.loads(old["info"]) if old["info"] else {})
+        now = max(time.time(), old["updated_at"] + 0.001)
+        db.execute("UPDATE parts SET name = ?, info = ?, updated_at = ? WHERE id = ?", (name, json.dumps(info), now, pid))
+        row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
+        record(db, "update", "component", pid, part_row(old), row)
+        return row
+
+
+def set_component_status(pid, status):
+    """Archive (no longer offered for new designs; saved ones keep it) or restore a component."""
+    with _lock, connect() as db:
+        old = existing_part(db, pid)
+        db.execute("UPDATE parts SET status = ?, updated_at = ? WHERE id = ?", (status, max(time.time(), old["updated_at"] + 0.001), pid))
+        row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
+        record(db, "archive" if status == "archived" else "restore", "component", pid, part_row(old), row)
+        return row
+
+
 def category_row(r):
     return {"id": r["id"], "name": r["name"], "parent": r["parent"], "sort": r["sort"]}
 
 
-def list_categories(db):
-    return [category_row(r) for r in db.execute("SELECT * FROM catalog_categories ORDER BY sort, name")]
+SCOPES = ("product", "component")
+
+
+def list_categories(db, scope="product"):
+    """Product categories (the Furniture Library's) or component categories (the Parts Library's)."""
+    return [category_row(r) for r in db.execute("SELECT * FROM catalog_categories WHERE scope = ? ORDER BY sort, name", (scope,))]
 
 
 def list_items():
@@ -744,32 +951,36 @@ def check_category(db, body, cid=None):
     if not isinstance(body, dict):
         raise ValueError("Send {name, parent?}.")
     old = db.execute("SELECT * FROM catalog_categories WHERE id = ?", (cid,)).fetchone() if cid else None
+    scope = old["scope"] if old else body.get("scope", "product")
+    if scope not in SCOPES:
+        raise ValueError("A category is for products or components.")
     name = text(body.get("name"), "The category name", 60) if "name" in body or not old else old["name"]
     parent = (body.get("parent") or None) if "parent" in body or not old else old["parent"]
     if parent is not None:
-        p = db.execute("SELECT parent FROM catalog_categories WHERE id = ?", (parent,)).fetchone()
+        p = db.execute("SELECT parent FROM catalog_categories WHERE id = ? AND scope = ?", (parent, scope)).fetchone()
         if not p or p["parent"] is not None or parent == cid:
             raise ValueError("A subcategory belongs to a top-level category.")
         if cid and db.execute("SELECT 1 FROM catalog_categories WHERE parent = ?", (cid,)).fetchone():
             raise ValueError("A category with subcategories cannot become a subcategory.")
-    clash = db.execute("SELECT id FROM catalog_categories WHERE lower(name) = ? AND parent IS ? AND id IS NOT ?",
-                       (name.lower(), parent, cid)).fetchone()
+    clash = db.execute("SELECT id FROM catalog_categories WHERE lower(name) = ? AND parent IS ? AND id IS NOT ? AND scope = ?",
+                       (name.lower(), parent, cid, scope)).fetchone()
     if clash:
         raise Conflict(f"There is already a category called {name} there.")
     sort = body.get("sort", old["sort"] if old else None)
     if sort is None:
-        sort = (db.execute("SELECT MAX(sort) FROM catalog_categories").fetchone()[0] or 0) + 1
-    return name, parent, int(number(sort, -100000, 100000, "The order"))
+        sort = (db.execute("SELECT MAX(sort) FROM catalog_categories WHERE scope = ?", (scope,)).fetchone()[0] or 0) + 1
+    return name, parent, int(number(sort, -100000, 100000, "The order")), scope
 
 
 def add_category(body):
     with _lock, connect() as db:
-        name, parent, sort = check_category(db, body)
+        name, parent, sort, scope = check_category(db, body)
         cid, now = f"cat-{secrets.token_hex(5)}", time.time()
-        db.execute("INSERT INTO catalog_categories VALUES (?,?,?,?,?,?)", (cid, name, parent, sort, now, now))
+        db.execute("INSERT INTO catalog_categories (id, name, parent, sort, created_at, updated_at, scope) VALUES (?,?,?,?,?,?,?)",
+                   (cid, name, parent, sort, now, now, scope))
         row = category_row(db.execute("SELECT * FROM catalog_categories WHERE id = ?", (cid,)).fetchone())
         record(db, "add", "category", cid, None, row)
-        return list_categories(db)
+        return list_categories(db, scope)
 
 
 def existing_category(db, cid):
@@ -782,19 +993,24 @@ def existing_category(db, cid):
 
 
 def category_users(db, cid):
-    return sum(1 for r in db.execute("SELECT data FROM catalog_items")
-               if cid in (json.loads(r["data"]).get("category"), json.loads(r["data"]).get("subcategory")))
+    """Products (or, for a component category, parts) filed under it."""
+    if db.execute("SELECT scope FROM catalog_categories WHERE id = ?", (cid,)).fetchone()["scope"] == "component":
+        rows = [json.loads(r["info"]) for r in db.execute("SELECT info FROM parts WHERE info IS NOT NULL")]
+    else:
+        rows = [json.loads(r["data"]) for r in db.execute("SELECT data FROM catalog_items")]
+    return sum(1 for d in rows if cid in (d.get("category"), d.get("subcategory")))
 
 
 def update_category(cid, body):
     with _lock, connect() as db:
         old = existing_category(db, cid)
-        name, parent, sort = check_category(db, body, cid)
+        name, parent, sort, scope = check_category(db, body, cid)
+        what = "Components" if scope == "component" else "Products"
         if parent != old["parent"] and category_users(db, cid):
-            raise Conflict("Products use this category; move them to another before changing where it sits.")
+            raise Conflict(f"{what} use this category; move them to another before changing where it sits.")
         db.execute("UPDATE catalog_categories SET name = ?, parent = ?, sort = ?, updated_at = ? WHERE id = ?", (name, parent, sort, time.time(), cid))
         record(db, "update", "category", cid, category_row(old), category_row(db.execute("SELECT * FROM catalog_categories WHERE id = ?", (cid,)).fetchone()))
-        return list_categories(db)
+        return list_categories(db, scope)
 
 
 def delete_category(cid):
@@ -804,10 +1020,11 @@ def delete_category(cid):
             raise Conflict("Delete or move its subcategories first.")
         n = category_users(db, cid)
         if n:
-            raise Conflict(f"{n} product{'s are' if n != 1 else ' is'} in this category; move {'them' if n != 1 else 'it'} to another first.")
+            what = "component" if old["scope"] == "component" else "product"
+            raise Conflict(f"{n} {what}{'s are' if n != 1 else ' is'} in this category; move {'them' if n != 1 else 'it'} to another first.")
         db.execute("DELETE FROM catalog_categories WHERE id = ?", (cid,))
         record(db, "delete", "category", cid, category_row(old), None)
-        return list_categories(db)
+        return list_categories(db, old["scope"])
 
 
 def missing_assets(body):
@@ -902,8 +1119,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/items":
             return self.send(200, list_items())
         if path == "/categories":
+            scope = "component" if re.search(r"(?:^|&)scope=component(?:&|$)", self.path.partition("?")[2]) else "product"
             with connect() as db:
-                return self.send(200, list_categories(db))
+                return self.send(200, list_categories(db, scope))
         return self.error(404, "not found")
 
     def write(self, fn, limit=None):
@@ -971,6 +1189,10 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/items/([^/]+)$", path)
         if m:
             return self.write(lambda: self.send(200, update_item(m.group(1), self.body())))
+        m = re.match(r"^/parts/([^/]+)$", path)
+        if m:
+            pid = urllib.parse.unquote(m.group(1))
+            return self.write(lambda: self.send(200, update_component(pid, self.body())))
         m = re.match(r"^/categories/([^/]+)$", path)
         if m:
             return self.write(lambda: self.send(200, update_category(m.group(1), self.body())))
@@ -1001,6 +1223,10 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/items/([^/]+)/(archive|restore)$", path)
         if m:
             return self.write(lambda: self.send(200, set_item_status(m.group(1), "archived" if m.group(2) == "archive" else "active")))
+        m = re.match(r"^/parts/([^/]+)/(archive|restore)$", path)
+        if m:
+            pid = urllib.parse.unquote(m.group(1))
+            return self.write(lambda: self.send(200, set_component_status(pid, "archived" if m.group(2) == "archive" else "active")))
         if path == "/categories":
             return self.write(lambda: self.send(200, add_category(self.body())))
         return self.error(404, "not found")
