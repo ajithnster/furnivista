@@ -7,10 +7,18 @@
  */
 import { get, writable } from 'svelte/store';
 import type { WorkstationBuild } from '$lib/models/types';
-import { catalogEndpoint, deleteProductRemote, loadCatalog, onCatalog, saveProductRemote } from './workstationCatalog';
+import { catalogEndpoint, deleteProductRemote, loadCatalog, onCatalog, saveProductRemote, type ConfigStatus } from './workstationCatalog';
 import { stampParts } from './workstationLayout';
 
-export interface WorkstationProduct { id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string> }
+export interface WorkstationProduct {
+  id: string; build: WorkstationBuild & { name: string }; partColors: Record<string, string>;
+  /** Phase 7: lifecycle status and revision, as the database keeps them (none: a draft at revision 1). */
+  status?: ConfigStatus; revision?: number; createdAt?: number; updatedAt?: number;
+}
+/** A configuration is changed only as its next revision once submitted, approved or superseded (Phase 7). */
+export const isFrozen = (p: Pick<WorkstationProduct, 'status'> | undefined) => !!p?.status && ['submitted', 'approved', 'superseded'].includes(p.status);
+/** Offered for placing in plans: not archived. */
+export const isOffered = (p: Pick<WorkstationProduct, 'status'>) => p.status !== 'archived';
 
 const KEY = 'officein.workstationProducts';
 const valid = (p: any): p is WorkstationProduct => p && typeof p.id === 'string' && p.build && typeof p.build.name === 'string';
@@ -43,12 +51,13 @@ onCatalog(c => {
 if (typeof window !== 'undefined') loadCatalog();
 
 /** Keep a product in the database; the library then holds it under the database's id. */
-function push(p: WorkstationProduct) {
+function push(p: WorkstationProduct, newRevision = false) {
   if (!catalogEndpoint()) return;
-  saveProductRemote({ id: p.id, name: p.build.name, build: p.build, partColors: p.partColors })
+  saveProductRemote({ id: p.id, name: p.build.name, build: p.build, partColors: p.partColors, ...(newRevision ? { newRevision } : {}) })
     .then(stored => {
       librarySyncError.set('');
-      workstationProducts.update(list => list.map(q => sameName(q.build.name, stored.build.name) ? { id: stored.id, build: stored.build, partColors: stored.partColors } : q));
+      workstationProducts.update(list => list.map(q => sameName(q.build.name, stored.build.name)
+        ? { id: stored.id, build: stored.build, partColors: stored.partColors, status: stored.status, revision: stored.revision, createdAt: stored.createdAt, updatedAt: stored.updatedAt } : q));
       editingProduct.update(e => e && (e.id === p.id || sameName(e.name, stored.build.name)) ? { id: stored.id, name: stored.build.name } : e);
     })
     .catch(e => librarySyncError.set(e instanceof Error ? e.message : String(e)));
@@ -56,7 +65,9 @@ function push(p: WorkstationProduct) {
 
 /** Save a design as a finished product; a product of the same name is replaced. Returns it.
  *  `id`: the product being edited, updated (and renamed) in place; a name another product has is refused. */
-export function saveWorkstationProduct(build: WorkstationBuild, name: string, partColors: Record<string, string> = {}, id?: string): WorkstationProduct {
+export function saveWorkstationProduct(build: WorkstationBuild, name: string, partColors: Record<string, string> = {}, id?: string,
+  /** Phase 7: the product is submitted, approved or superseded: the change is saved as its next revision. */
+  newRevision = false): WorkstationProduct {
   const clean = name.trim();
   const list = get(workstationProducts), editing = id ? list.find(p => p.id === id) : undefined;
   const named = list.find(p => sameName(p.build.name, clean));
@@ -64,10 +75,11 @@ export function saveWorkstationProduct(build: WorkstationBuild, name: string, pa
   let saved!: WorkstationProduct;
   workstationProducts.update(list => {
     const old = editing ?? list.find(p => sameName(p.build.name, clean));
-    saved = { id: old?.id ?? `wsp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, build: { ...build, name: clean, ...(build.parts ? { parts: stampParts(build.parts) } : {}) }, partColors: { ...partColors } };
+    saved = { id: old?.id ?? `wsp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, build: { ...build, name: clean, ...(build.parts ? { parts: stampParts(build.parts) } : {}) }, partColors: { ...partColors },
+      ...(old ? { status: newRevision ? 'draft' : old.status, revision: newRevision ? (old.revision ?? 1) + 1 : old.revision, createdAt: old.createdAt } : {}) };
     return old ? list.map(p => p.id === old.id ? saved : p) : [...list, saved];
   });
-  push(saved);
+  push(saved, newRevision);
   return saved;
 }
 

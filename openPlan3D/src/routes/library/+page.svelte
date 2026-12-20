@@ -18,7 +18,7 @@
   import { getModelFile } from '$lib/utils/furnitureModelFiles';
   import { catalogCategoryLabels } from '$lib/i18n/catalogCategories';
   import { furnitureName } from '$lib/i18n/furnitureNames';
-  import { workstationProducts, workstationProductThumbnail, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
+  import { isOffered, workstationProducts, workstationProductThumbnail, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import { loadCatalog } from '$lib/workstation/workstationCatalog';
   import { workstationSize } from '$lib/workstation/workstationItem';
   import { aiWorkstations, loadAiWorkstations, aiWorkstationThumbnail, workstationAiUrl, type AiWorkstation } from '$lib/workstation/aiWorkstations';
@@ -79,8 +79,9 @@
       out.push({ key: `b:${f.id}`, source: 'builtin', name: furnitureName(f.id, $locale), category: `b:${f.category}`, categoryName: builtinLabel(f.category),
         size: cmText(f.width, f.depth, f.height), hasModel: !!getModelFile(f.id), def: f });
     }
-    // A customer's design (Phase 6) is that customer's, not the general catalogue's: it is not listed here.
-    for (const p of $workstationProducts.filter(p => p.build.config?.use !== 'customer')) {
+    // A customer's design (Phase 6) is that customer's, not the general catalogue's: it is not listed here. An archived
+    // configuration (Phase 7) is no longer offered.
+    for (const p of $workstationProducts.filter(p => p.build.config?.use !== 'customer' && isOffered(p))) {
       const s = workstationSize(p.build);
       out.push({ key: `w:${p.id}`, source: 'workstation', name: p.build.name, category: 'b:workstations', categoryName: $t('shell.lib.workstations'),
         size: cmText(s.width, s.depth, s.height), hasModel: true, ws: p });

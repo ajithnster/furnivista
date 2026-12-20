@@ -69,8 +69,24 @@ export interface PartInfo {
   resize?: 'parametric' | 'scale' | 'variants'; scaleRange?: [number, number];
   /** Phase 6: the materials of its 3D model a finish may recolour (model material names, each with the finish
    *  group it takes: wood, solid, metal, glass, fabric). None: its model keeps its own finish. */
-  finishSlots?: { material: string; group: FinishSlotGroup }[];
+  finishSlots?: FinishSlot[];
+  /** Phase 7 (Parts Library, Sizes): the sizes a component made to size or scaled may change (unset: its kind's), the
+   *  least and most each may be (cm; unset: its kind's limits), and other components offered as its variants first. */
+  scaleAxes?: ('w' | 'd' | 'h')[]; sizeLimits?: Partial<Record<'w' | 'd' | 'h', [number, number]>>; variants?: string[];
+  /** Phase 7: what it is in a manufacturing bill of materials (a physical component, visual only or a process such as a
+   *  machining operation) and the unit it is counted in. Unset: the cost sheet's (BOM_DEFAULTS), else component, pcs. */
+  bomRole?: BomRole; uom?: Uom;
 }
+/** A material of a component's 3D model that takes a finish: the group of finishes it takes, the finishes (colours)
+ *  the manufacturer offers on it (unset: any of the group) and the one it comes in (unset: the model's own). */
+export interface FinishSlot { material: string; group: FinishSlotGroup; options?: string[]; default?: string }
+export type BomRole = 'component' | 'visual' | 'process';
+export type Uom = 'pcs' | 'set' | 'pair' | 'm' | 'sqm' | 'kg';
+/** How the cost sheet's own lines go into a bill of materials, where not a physical component counted in pieces
+ *  (scallop cutting is an operation on the tabletop; hardware is a kit per seat). A component's info overrides it. */
+export const BOM_DEFAULTS: Record<string, { role?: BomRole; uom?: Uom }> = { scallopCut: { role: 'process' }, hardware: { uom: 'set' } };
+export const bomRole = (id: string): BomRole => PARTS[id]?.info?.bomRole ?? BOM_DEFAULTS[id]?.role ?? 'component';
+export const bomUom = (id: string): Uom => PARTS[id]?.info?.uom ?? BOM_DEFAULTS[id]?.uom ?? 'pcs';
 export type FinishSlotGroup = 'wood' | 'solid' | 'metal' | 'glass' | 'fabric';
 export type Connection = 'bolt' | 'clamp' | 'bracket' | 'cutout' | 'clip' | 'freestanding';
 export type Mounting = 'floor' | 'on-frame' | 'top-edge' | 'under-top' | 'in-top' | 'on-screen';
@@ -164,6 +180,8 @@ export interface WorkstationConfigRecord {
   id: string; family?: string; familyVersion?: number; preset?: string; basedOn?: string;
   /** standard: offered in the catalogue as it is; customer: one customer's design (never offered to others). */
   use?: 'standard' | 'customer'; customer?: string;
+  /** Phase 7: the customer's project or order reference (customer designs). */
+  project?: string;
   /** The parts as saved (sizes, components and their model versions), and the parameters they were laid out from
    *  (snapshotKey): while the build's parameters are these, it is drawn as saved, so a later change in the Parts
    *  Library or its family does not alter a saved design. Changing a parameter lays it out afresh. */
@@ -364,6 +382,12 @@ function stretchedSize(p: Pick<FreePart, 'kind' | 'w' | 'd' | 'h'>): string {
     case 'b1Leg': case 'midLeg': return `${mm(p.d)} deep`;
     default: return `${mm(p.w)} × ${mm(p.h)}`;
   }
+}
+
+/** The cost line a laid-out part counts in (as freeLines keys it): its piece's part, or that part at its own size. */
+export function lineKeyOf(p: FreePart): string {
+  const { piece, ratio } = pieceOf(p);
+  return ratio === 1 ? piece.part : `${piece.part}@${stretchedSize(p)}`;
 }
 
 /** Faces both ways: some tops face opposite to others. */

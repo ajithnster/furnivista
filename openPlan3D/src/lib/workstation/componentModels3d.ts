@@ -15,7 +15,7 @@
  */
 import * as THREE from 'three';
 import { partInfo, type FreePart, type PartKind } from './workstationBom';
-import { finishGroup, type WorkstationPart } from './workstationItem';
+import { slotFinish, type WorkstationPart } from './workstationItem';
 import { fitModel, modelFor, type ModelSize, type NoModel } from './componentModelFit';
 import { isModelDisposed } from '$lib/utils/furnitureModelResources';
 
@@ -101,25 +101,30 @@ const FINISH_OF: Record<PartKind, WorkstationPart | null> = {
 };
 /** A chosen finish on a component's model (Phase 6): only on the materials its Parts Library entry names as
  *  finishable, and only a finish of the group each takes (a wood finish on a wood material, not on its metal
- *  frame). Each instance gets its own copy of those materials; the model file and its template are untouched,
- *  and a part without a chosen finish keeps the model's own. Returns the materials recoloured. */
+ *  frame). Phase 7: only a finish the manufacturer offers on that material (its options); without a chosen finish
+ *  it offers, the material takes its default finish where one is given, else keeps the model's own. Each instance
+ *  gets its own copy of those materials; the model file and its template are untouched. Returns the materials
+ *  recoloured. */
 export function applyFinish(root: THREE.Object3D, part: Pick<FreePart, 'kind' | 'partId'>, finishes: Partial<Record<WorkstationPart, string>> | undefined): number {
-  const which = FINISH_OF[part.kind], color = which ? finishes?.[which] : undefined;
-  const slots = partInfo(part.partId)?.finishSlots;
-  if (!which || !color || !slots?.length) return 0;
-  const group = finishGroup(which, color), takes = (g: string) => g === group || (g === 'metal' && group === 'chrome');
-  const names = new Set(slots.filter(s => takes(s.group)).map(s => s.material.toLowerCase()));
-  if (!names.size) return 0;
+  const which = FINISH_OF[part.kind], slots = partInfo(part.partId)?.finishSlots;
+  if (!slots?.length) return 0;
+  const colours = new Map<string, { color: string; wood: boolean }>();
+  for (const s of slots) {
+    const c = slotFinish(s, which, which ? finishes?.[which] : undefined);
+    if (c) colours.set(s.material.toLowerCase(), { color: c, wood: s.group === 'wood' });
+  }
+  if (!colours.size) return 0;
   let n = 0;
   root.traverse(o => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const recolour = (m: THREE.Material) => {
-      if (!names.has((m.name || '').toLowerCase())) return m;
+      const finish = colours.get((m.name || '').toLowerCase());
+      if (!finish) return m;
       const c = m.clone() as THREE.MeshStandardMaterial;
       c.userData = { ...c.userData, finishClone: true };
-      c.color?.set(color);
-      if (c.map && group !== 'wood') c.map = null;       // a plain colour, not the model's own pattern under it
+      c.color?.set(finish.color);
+      if (c.map && !finish.wood) c.map = null;   // a plain colour, not the model's own pattern under it
       n++; return c;
     };
     const before = mesh.material, after = Array.isArray(before) ? before.map(recolour) : recolour(before);
@@ -127,6 +132,7 @@ export function applyFinish(root: THREE.Object3D, part: Pick<FreePart, 'kind' | 
   });
   return n;
 }
+
 
 /** For tests: forget the loaded models. */
 export function clearComponentModels() { templates.clear(); failedAt.clear(); Object.assign(componentModelStats, { loads: 0, failures: 0, instances: 0 }); }

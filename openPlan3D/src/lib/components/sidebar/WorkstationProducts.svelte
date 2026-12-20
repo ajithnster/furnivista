@@ -8,7 +8,7 @@
   import { currentProject, placingFurnitureId, selectedTool, workstationBlock, workstationToPlace } from '$lib/stores/project';
   import { SINGLE_PLACEMENT, WORKSTATION_ID, clusterCosting, finishShort, formatRupees, workstationColors, workstationLabel, workstationSize, workstationSpec } from '$lib/workstation/workstationItem';
   import { drawWorkstationPlan } from '$lib/workstation/workstationPlan';
-  import { removeWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
+  import { isOffered, removeWorkstationProduct, workstationProducts, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
   import WorkstationDesigner from './WorkstationDesigner.svelte';
 
   /** A product open in the designer to edit it. */
@@ -30,7 +30,7 @@
     }
     return [...seen.values()];
   });
-  let listed = $derived(inLayout ? placed : $workstationProducts);
+  let listed = $derived(inLayout ? placed : $workstationProducts.filter(isOffered));
   let shown = $derived.by(() => {
     const q = normalizeCatalogSearch(search);
     return q ? listed.filter(p => [p.build.name, workstationSpec(p.build)].some(v => normalizeCatalogSearch(v).includes(q))) : listed;

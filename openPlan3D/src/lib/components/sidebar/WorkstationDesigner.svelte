@@ -405,9 +405,10 @@
                 <span class="wd-saved-text">
                   <span class="wd-saved-name">{product.build.name}</span>
                   <span class="wd-saved-spec">{workstationSpec(product.build)} · {formatRupees(clusterCosting(product.build).price)}</span>
-                  {#if product.build.config?.use === 'customer' || product.build.config?.basedOn}
+                  {#if product.build.config?.use === 'customer' || product.build.config?.basedOn || (product.status && product.status !== 'draft') || (product.revision ?? 1) > 1}
                     {@const from = $workstationProducts.find(q => q.build.config?.id === product.build.config?.basedOn)}
                     <span class="wd-saved-tags">
+                      {#if (product.status && product.status !== 'draft') || (product.revision ?? 1) > 1}<span class="wd-tag wd-tag-plain" data-testid="saved-status">{$t('config.revisionStatus', { revision: product.revision ?? 1, status: $t(`config.status.${product.status ?? 'draft'}`) })}</span>{/if}
                       {#if product.build.config?.use === 'customer'}<span class="wd-tag">{$t('config.customerDesign')}{product.build.config.customer ? ` · ${product.build.config.customer}` : ''}</span>{/if}
                       {#if from}<span class="wd-tag wd-tag-plain">{$t('config.variationOf', { name: from.build.name })}</span>{/if}
                     </span>

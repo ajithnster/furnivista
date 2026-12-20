@@ -1,0 +1,32 @@
+PASS  P1 a component shows its sizing and BOM role  — Sizing
+Made to size (parametric) (from the model)
+PASS  P2 a predefined size is added  — [[25,10,1.2],[30,10,1.2]]
+PASS  P3 and removed again
+PASS  P4 sizing, axes, limits (mm → cm) and unit are saved  — {"sku":"T-FLIPBOX","category":"cat-eabf01f2bb","subcategory":"cat-89992be2ef","resize":"scale","scaleRange":[0.8,1.5],"scaleAxes":["w"],"sizeLimits":{"w":[20,40]},"uom":"set"}
+PASS  P5 finishable materials come from the model; offered finishes and default saved  — Materials in the model: powder grey, leveller | [{"material":"powder grey","group":"metal","options":["#b8bcc2","#55595e"]}]
+PASS  1 a standard configuration opens with its ID, family, revision and status
+PASS  2 a customer configuration opens with its customer; it is not in the Furniture Library  — library has ACME: false
+PASS  3 clone: a new draft with its own configuration ID, based on the original  — cfg-ef4df89963
+PASS  4 the clone is changed and saved (same product, still revision 1)  — {"seatW":140,"height":74,"screenH":40,"pedestal":"left"}
+PASS  5 the original is unchanged
+PASS  6 submitted for review (kept as submitted)  — Submitted for review
+PASS  7 approved by a named reviewer; the revision is kept as approved  — Revision Status Submitted Decided Note Rev 1 (current) Approved 12/21/2026, 1:37:52 AM 12/21/2026, 1:37:53 AM · QA Reviewer Customer sign-off pending 
+PASS  8 a BOM is generated from the approved revision, with no blocking problems  — 20 lines, Ready · 15 warning(s)
+PASS  9 every line carries the component's SKU from the Parts Library  — WS-TOP-OAK-1200,T-WOODSUPPORT,T-ENDPANEL1200,WS-LEG-B1D,T-ENDMODESTY
+PASS  10 quantities: 4 tabletops, 4 pedestals, 2 B1 leg pairs for a 4-seat double  — 1	WS-TOP-OAK-1200	 | legs 4 WS-LEG-B1D B1 leg double (2 aluminium legs with levellers) b1LegDouble · v1 St
+PASS  11 dimensions and finishes: overall size, a 1400 tabletop, its finish  — 2850 × 1200 × 1140 mm | 1 WS-TOP-OAK-1200 Oak tabletop 1200 oak-tabletop-1200 · v1 Oak tabletop 1200 has no material recorded. Work surfaces 4 pcs 1400 × 600 × 25 — Walnut
+PASS  12 a shallow hierarchy: assemblies with sub-assemblies  — Work surface / Frame / End frames / Middle legs / Rails and tie bars / Screens / Modesty panels / Cable management / Storage / Accessories and hardware
+PASS  16 nothing counted twice: one line per component and size, the leg pair one line  — oak-tabletop-1200,woodSupport,endPanel1200,b1LegDouble,endModesty,midLegDouble,tieBar,accRail,glass350,glassHolder,modestyDouble,wireTrayDouble,flipbox,grommetVertebrae,grommetCap,endClamp,mastCover,pedestal,namePlate,ha
+PASS  8b table view filters lines  — 2 of 20
+PASS  17 kept, reopened after a reload exactly as generated, and made final  — Draft 20 final
+PASS  20 Excel: Summary, BOM, Validation and Cost sheets; SKUs and quantities in the BOM sheet  — P7 Acme revised - BOM r1.xlsx
+PASS  21 CSV: a header and one row per line (flat)  — 21 rows · No.,Line ID,Parent assembly,Component ID,SKU,Component,Category,Qty,Unit,Length (mm),Depth (mm),Heig
+PASS  22 PDF specification: a PDF with the preview picture  — P7 Acme revised - BOM r1.pdf 1668536 bytes
+PASS  13 a missing SKU is a blocking error, linked to the component; nothing invented  — /parts?id=glassHolder
+PASS  14 an archived component is a blocking error  — Name plate is archived in the Parts Library: replace it or restore it.
+PASS  15 a visual-only object is listed, not counted  — 2 listed, not counted
+PASS  18 changing an approved configuration saves revision 2 as a draft; revision 1 stays approved, unchanged  — Save as revision 2 | rev 2 draft
+PASS  19 the earlier BOM is unchanged (still final, from revision 1, 1400 wide); the new one is revision 2 with its changes listed  — Changes since BOM rev 1: + 4 × Oak tabletop 1200 1600 × 600 × 25 + 2 × 8 mm lacquered glass privacy panel 1600 × 8 × 400 + 2 × MS mid modesty, double 1520 × 18 
+PASS  23 the designer's price of a product is the same after BOM work  — ₹38,040 → ₹38,040
+PASS  24 an existing (pre-Phase 6) design opens in the designer and its BOM generates  — 20 lines
+PASS  no page errors

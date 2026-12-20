@@ -11,7 +11,12 @@
   import { checkModelFile, imageSrc, IMAGE_TYPES, prepareImage, previewModel, uploadImage, type CheckedModel } from '$lib/catalog/furnitureCatalogue';
   import { componentCategories, componentPieces, components, setComponentArchived, updateComponent } from '$lib/catalog/componentLibrary';
   import { checkComponent, COMPONENT_UNITS, CONNECTIONS, MODEL_FITS, MODEL_TURNS, MOUNTINGS, draftOf, kindsOf, piecesOf, sizeMm, sizeText, type Component, type ComponentDraft, type ComponentField } from '$lib/catalog/componentQuery';
-  import { piecePrice } from '$lib/workstation/workstationBom';
+  import { piecePrice, type PartKind } from '$lib/workstation/workstationBom';
+  import { AXES, BOM_ROLES, FINISH_SLOT_GROUPS, RESIZES, UOMS, type Axis } from '$lib/catalog/componentQuery';
+  import { PART_PALETTES, type FinishGroup } from '$lib/workstation/workstationItem';
+  import { changePiece } from '$lib/workstation/workstationCatalog';
+  import { resizeStrategy } from '$lib/workstation/workstationParams';
+  import type { FinishSlotGroup } from '$lib/workstation/workstationBom';
   import { formatMoney } from '$lib/catalog/catalogueQuery';
   import type { PreparedCustomModel } from '$lib/services/customModelImport';
   import { formatRupees } from '$lib/workstation/workstationItem';
@@ -86,6 +91,17 @@
     if (i.connection) out.push({ label: $t('parts.connection'), value: $t(`assembly.conn.${i.connection}`) });
     if (i.mounting) out.push({ label: $t('parts.mounting'), value: $t(`assembly.mount.${i.mounting}`) });
     if (i.fitsWith?.length) out.push({ label: $t('parts.fitsWith'), value: i.fitsWith.map(id => $components.find(c => c.id === id)?.name ?? id).join(', ') });
+    // Sizes, finishes and manufacturing (Phase 7).
+    out.push({ label: $t('parts.resize'), value: $t(`parts.resize.${resizeStrategy(component.id)}`) + (i.resize ? '' : ` (${$t('parts.resizeFromModel')})`) });
+    if (i.scaleRange) out.push({ label: $t('parts.scaleRange'), value: `${Math.round(i.scaleRange[0] * 100)}–${Math.round(i.scaleRange[1] * 100)}%` });
+    if (i.scaleAxes?.length) out.push({ label: $t('parts.scaleAxes'), value: i.scaleAxes.map(a => $t(`parts.axis.${a}`)).join(', ') });
+    if (i.sizeLimits && Object.keys(i.sizeLimits).length) out.push({ label: $t('parts.sizeLimits'),
+      value: (Object.entries(i.sizeLimits) as [Axis, [number, number]][]).map(([a, [lo, hi]]) => `${$t(`parts.axis.${a}`)} ${mm(lo)}–${mm(hi)} mm`).join(' · ') });
+    if (i.variants?.length) out.push({ label: $t('parts.variants'), value: i.variants.map(id => $components.find(c => c.id === id)?.name ?? id).join(', ') });
+    if (i.finishSlots?.length) out.push({ label: $t('parts.finishSlots'),
+      value: i.finishSlots.map(f => `${f.material} (${$t(`parts.finishGroup.${f.group}`)}${f.options?.length ? `, ${$t('parts.finishCount', { count: f.options.length })}` : ''}${f.default ? `, ${$t('parts.defaultFinish')} ${finishLabel(f.default)}` : ''})`).join(' · ') });
+    out.push({ label: $t('parts.bomRole'), value: $t(`bom.role.${i.bomRole ?? 'component'}`) });
+    if (i.uom) out.push({ label: $t('parts.uom'), value: $t(`bom.uom.${i.uom}`) });
     out.push({ label: $t('cat.updated'), value: dateTime(component.updatedAt) });
     return out;
   });
@@ -174,6 +190,78 @@
     finally { busy = ''; }
   }
   const p = (f: ComponentField) => problems[f];
+
+  // ---- Sizes and finishes (Phase 7) ----
+  const kinds = $derived(kindsOf(component.id, $componentPieces));
+  /** The finishes the designer offers in a group (each colour once): what a material's offered finishes are chosen from. */
+  function groupFinishes(g: FinishSlotGroup): { colour: string; name: string }[] {
+    const seen = new Set<string>(), out: { colour: string; name: string }[] = [];
+    for (const list of Object.values(PART_PALETTES)) for (const [colour, key, grp] of list) {
+      const takes = grp === g || (g === 'metal' && (grp as FinishGroup) === 'chrome');
+      if (takes && !seen.has(colour.toLowerCase())) { seen.add(colour.toLowerCase()); out.push({ colour: colour.toLowerCase(), name: $t(key) }); }
+    }
+    return out;
+  }
+  function finishLabel(colour: string): string {
+    for (const list of Object.values(PART_PALETTES)) for (const [c, key] of list) if (c.toLowerCase() === colour.toLowerCase()) return $t(key);
+    return colour;
+  }
+  /** The material names of the model being edited (the new one, else the saved one): what finishes can apply to. */
+  let modelMats = $state<string[] | null>(null), matsBusy = $state(false), matsFailed = $state(false);
+  function namesOf(scene: unknown): string[] {
+    const names: string[] = [];
+    (scene as { traverse(fn: (o: { isMesh?: boolean; material?: unknown }) => void): void }).traverse(o => {
+      if (!o.isMesh) return;
+      for (const m of [o.material].flat() as { name?: string }[]) if (m?.name && !names.includes(m.name)) names.push(m.name);
+    });
+    return names;
+  }
+  $effect(() => {
+    matsFailed = false;
+    if (mode !== 'edit') { modelMats = null; return; }
+    if (checked) { modelMats = namesOf(checked.prepared.scene); return; }
+    const m = draft.model;
+    if (!m) { modelMats = null; return; }
+    const controller = new AbortController();
+    matsBusy = true;
+    void previewModel(m, controller.signal).then(pm => { if (!controller.signal.aborted) modelMats = namesOf(pm.scene); pm.dispose(); })
+      .catch(() => { if (!controller.signal.aborted) { modelMats = null; matsFailed = true; } })
+      .finally(() => { if (!controller.signal.aborted) matsBusy = false; });
+    return () => controller.abort();
+  });
+  function addSlot() { draft.finishSlots = [...draft.finishSlots, { material: modelMats?.find(n => !draft.finishSlots.some(f => f.material === n)) ?? '', group: 'wood', options: [], default: '' }]; }
+  function toggleOption(i: number, colour: string) {
+    const f = draft.finishSlots[i];
+    f.options = f.options.includes(colour) ? f.options.filter(o => o !== colour) : [...f.options, colour];
+    if (f.default && f.options.length && !f.options.includes(f.default)) f.default = '';
+  }
+  function toggleAxis(a: Axis) { draft.scaleAxes = draft.scaleAxes.includes(a) ? draft.scaleAxes.filter(x => x !== a) : [...draft.scaleAxes, a]; }
+  let variantFilter = $state('');
+  const variantChoices = $derived.by(() => {
+    const q = variantFilter.trim().toLowerCase();
+    return $components.filter(c => c.id !== component.id && (c.status === 'active' || draft.variants.includes(c.id))
+      && kindsOf(c.id, $componentPieces).some(k => kinds.includes(k))
+      && (!q || [c.name, c.id, c.info.sku].some(v => v?.toLowerCase().includes(q))));
+  });
+  function toggleVariant(id: string) { draft.variants = draft.variants.includes(id) ? draft.variants.filter(v => v !== id) : [...draft.variants, id]; }
+  // Predefined sizes: kept straight away (not with the form).
+  let newSize = $state<{ kind: PartKind | ''; l: number | null; d: number | null; h: number | null }>({ kind: '', l: null, d: null, h: null });
+  let sizeBusy = $state(false), sizeError = $state('');
+  async function addSize() {
+    sizeError = '';
+    const kind = newSize.kind || kinds[0];
+    if (!kind || !newSize.l || !newSize.d || !newSize.h || [newSize.l, newSize.d, newSize.h].some(v => !(v! >= 1 && v! <= 20000))) { sizeError = $t('parts.sizeNeeded'); return; }
+    sizeBusy = true;
+    try { await changePiece(component.id, { kind, w: newSize.l / 10, d: newSize.d / 10, h: newSize.h / 10 }); newSize = { kind: '', l: null, d: null, h: null }; }
+    catch (e) { sizeError = e instanceof Error ? e.message : String(e); }
+    finally { sizeBusy = false; }
+  }
+  async function removeSize(pc: { kind: PartKind; w: number; d: number; h: number }) {
+    if (!confirm($t('parts.removeSizeConfirm', { size: `${mm(pc.w)} × ${mm(pc.d)} × ${mm(pc.h)} mm` }))) return;
+    sizeBusy = true; sizeError = '';
+    try { await changePiece(component.id, pc, true); } catch (e) { sizeError = e instanceof Error ? e.message : String(e); }
+    finally { sizeBusy = false; }
+  }
 </script>
 
 {#snippet err(f: ComponentField)}{#if p(f)}<span class="cp-ferr" id="cp-{f}-err">{p(f)}</span>{/if}{/snippet}
@@ -207,10 +295,29 @@
       <section class="cp-sec">
         <h3>{$t('parts.layoutSizes')}</h3>
         {#if pieces.length}
-          <ul class="cp-pieces">
-            {#each pieces as pc, i (i)}<li><span>{$t(`workstation.kind.${pc.kind}`)}</span><span class="mono">{mm(pc.w)} × {mm(pc.d)} × {mm(pc.h)} mm</span></li>{/each}
+          <ul class="cp-pieces" data-testid="cp-sizes">
+            {#each pieces as pc, i (i)}<li><span>{$t(`workstation.kind.${pc.kind}`)}</span><span class="mono">{mm(pc.w)} × {mm(pc.d)} × {mm(pc.h)} mm</span>
+              {#if pieces.length > 1}<button type="button" class="cp-rm" disabled={sizeBusy} onclick={() => removeSize(pc)} aria-label={$t('parts.removeSize', { size: `${mm(pc.w)} × ${mm(pc.d)} × ${mm(pc.h)} mm` })}>×</button>{/if}</li>{/each}
           </ul>
         {:else}<p class="cp-muted">{$t('parts.notLaidOut')}</p>{/if}
+        {#if component.status === 'active'}
+          <details class="cp-addsize">
+            <summary>{$t('parts.addSize')}</summary>
+            <p class="cp-muted">{$t('parts.addSizeHelp')}</p>
+            <div class="cp-addsize-row">
+              {#if kinds.length !== 1}
+                <select class="sh-select" bind:value={newSize.kind} aria-label={$t('parts.layoutAs')}>
+                  {#each (kinds.length ? kinds : ['top', 'endPanel', 'b1Leg', 'midLeg', 'glass', 'fabric', 'modesty', 'wireTray', 'pedestal', 'flipbox', 'namePlate'] as PartKind[]) as k (k)}<option value={k}>{$t(`workstation.kind.${k}`)}</option>{/each}
+                </select>
+              {/if}
+              <input class="sh-input" id="cp-newsize-l" type="number" min="1" bind:value={newSize.l} placeholder={$t('parts.lengthShort')} aria-label={$t('parts.length')} />
+              <input class="sh-input" id="cp-newsize-d" type="number" min="1" bind:value={newSize.d} placeholder={$t('parts.widthShort')} aria-label={$t('parts.width')} />
+              <input class="sh-input" id="cp-newsize-h" type="number" min="1" bind:value={newSize.h} placeholder={$t('parts.heightShort')} aria-label={$t('parts.height')} />
+              <button type="button" class="sh-btn sh-btn-sm" disabled={sizeBusy} onclick={addSize}>{$t('parts.addSizeButton')}</button>
+            </div>
+          </details>
+        {/if}
+        {#if sizeError}<p class="sh-alert" role="alert">{sizeError}</p>{/if}
         <p class="cp-muted">{usage ? $t(usage === 1 ? 'parts.usedByOne' : 'parts.usedBy', { count: usage }) : $t('parts.usedByNone')}</p>
       </section>
 
@@ -359,6 +466,115 @@
         </details>
       </section>
 
+      <section class="cp-sec" aria-labelledby="cp-sizing">
+        <h3 id="cp-sizing">{$t('parts.sizing')}</h3>
+        <p class="cp-muted">{$t('parts.sizingHelp')}</p>
+        <div class="cp-grid">
+          <label><span class="sh-label">{$t('parts.resize')}</span>
+            <select class="sh-select" id="cp-resize" bind:value={draft.resize}>
+              <option value="">{$t('parts.resizeAuto')}</option>
+              {#each RESIZES as r (r)}<option value={r}>{$t(`parts.resize.${r}`)}</option>{/each}
+            </select></label>
+          {#if draft.resize === 'scale' || (!draft.resize && (draft.modelFit === 'stretch' || draft.modelFit === 'uniform'))}
+            <fieldset class="cp-pair"><legend class="sh-label">{$t('parts.scaleRange')}</legend>
+              <input class="sh-input" id="cp-scaleMin" type="number" min="0.1" max="1" step="0.05" bind:value={draft.scaleMin} placeholder="0.5" aria-label={$t('parts.scaleLeast')} />
+              <input class="sh-input" id="cp-scaleMax" type="number" min="1" max="10" step="0.05" bind:value={draft.scaleMax} placeholder="2" aria-label={$t('parts.scaleMost')} />
+            </fieldset>
+          {/if}
+        </div>
+        {@render err('scaleMin')}
+        {#if draft.resize !== 'variants'}
+          <fieldset class="cp-axes"><legend class="sh-label">{$t('parts.scaleAxes')}</legend>
+            {#each AXES as a (a)}<label><input type="checkbox" checked={draft.scaleAxes.includes(a)} onchange={() => toggleAxis(a)} /> {$t(`parts.axis.${a}`)}</label>{/each}
+            <span class="cp-muted">{draft.scaleAxes.length ? '' : $t('parts.scaleAxesAll')}</span>
+          </fieldset>
+          <fieldset class="cp-limits"><legend class="sh-label">{$t('parts.sizeLimits')} (mm)</legend>
+            {#each AXES as a (a)}
+              <span class="cp-limit"><span>{$t(`parts.axis.${a}`)}</span>
+                <input class="sh-input" id="cp-limit-{a}-min" type="number" min="1" bind:value={draft.limits[a][0]} placeholder={$t('parts.least')} aria-label="{$t(`parts.axis.${a}`)} {$t('parts.least')}" />
+                <input class="sh-input" id="cp-limit-{a}-max" type="number" min="1" bind:value={draft.limits[a][1]} placeholder={$t('parts.most')} aria-label="{$t(`parts.axis.${a}`)} {$t('parts.most')}" /></span>
+            {/each}
+          </fieldset>
+          {@render err('limits')}
+        {/if}
+        <details class="cp-fits">
+          <summary><span class="sh-label">{$t('parts.variants')}</span>
+            <span class="cp-muted">{draft.variants.length ? $t('parts.fitsWithCount', { count: draft.variants.length }) : $t('parts.variantsNone')}</span></summary>
+          <p class="cp-muted">{$t('parts.variantsHelp')}</p>
+          <input class="sh-input" type="search" bind:value={variantFilter} placeholder={$t('parts.fitsWithFilter')} aria-label={$t('parts.fitsWithFilter')} />
+          <ul>
+            {#each variantChoices as c (c.id)}
+              <li><label><input type="checkbox" checked={draft.variants.includes(c.id)} onchange={() => toggleVariant(c.id)} />
+                <span>{c.name}</span> <code>{c.id}</code></label></li>
+            {:else}<li class="cp-muted">{$t('parts.variantsNoneOfKind')}</li>{/each}
+          </ul>
+        </details>
+      </section>
+
+      <section class="cp-sec" aria-labelledby="cp-finishing">
+        <h3 id="cp-finishing">{$t('parts.finishSlots')}</h3>
+        {#if !draft.model && !checked}
+          <p class="cp-muted">{$t('parts.finishNeedsModel')}</p>
+        {:else}
+          <p class="cp-muted">{$t('parts.finishSlotsHelp')}</p>
+          {#if matsBusy}<p class="cp-status" role="status"><span class="spin" aria-hidden="true"></span>{$t('parts.readingMaterials')}</p>
+          {:else if modelMats}<p class="cp-muted" data-testid="cp-model-materials">{$t('parts.modelMaterials', { names: modelMats.join(', ') || '—' })}</p>
+          {:else if matsFailed}<p class="cp-muted" data-testid="cp-model-materials-failed">{$t('parts.materialsUnread')}</p>{/if}
+          {#each draft.finishSlots as f, i (i)}
+            <div class="cp-slot" data-testid="cp-slot">
+              <div class="cp-grid">
+                <label><span class="sh-label">{$t('parts.material')}</span>
+                  {#if modelMats?.length}
+                    <select class="sh-select" id="cp-slot-{i}-material" bind:value={f.material}>
+                      {#if f.material && !modelMats.includes(f.material)}<option value={f.material}>{f.material} ({$t('parts.notInModel')})</option>{/if}
+                      {#each modelMats as n (n)}<option value={n}>{n}</option>{/each}
+                    </select>
+                  {:else}<input class="sh-input" id="cp-slot-{i}-material" bind:value={f.material} maxlength="80" />{/if}</label>
+                <label><span class="sh-label">{$t('parts.finishGroup')}</span>
+                  <select class="sh-select" id="cp-slot-{i}-group" bind:value={f.group} onchange={() => { f.options = []; f.default = ''; }}>
+                    {#each FINISH_SLOT_GROUPS as g (g)}<option value={g}>{$t(`parts.finishGroup.${g}`)}</option>{/each}
+                  </select></label>
+              </div>
+              <span class="sh-label">{$t('parts.offeredFinishes')}</span>
+              <div class="cp-swatches" role="group" aria-label={$t('parts.offeredFinishes')}>
+                {#each groupFinishes(f.group) as o (o.colour)}
+                  <label class="cp-swatch" title={o.name}><input type="checkbox" checked={f.options.includes(o.colour)} onchange={() => toggleOption(i, o.colour)} />
+                    <span class="cp-chip" style:background={o.colour}></span>{o.name}</label>
+                {/each}
+              </div>
+              <p class="cp-muted">{f.options.length ? '' : $t('parts.allFinishes')}</p>
+              <div class="cp-grid">
+                <label><span class="sh-label">{$t('parts.defaultFinish')}</span>
+                  <select class="sh-select" id="cp-slot-{i}-default" bind:value={f.default}>
+                    <option value="">{$t('parts.modelsOwn')}</option>
+                    {#each groupFinishes(f.group).filter(o => !f.options.length || f.options.includes(o.colour)) as o (o.colour)}<option value={o.colour}>{o.name}</option>{/each}
+                  </select></label>
+                <div class="cp-slot-rm"><button type="button" class="sh-btn sh-btn-sm sh-btn-ghost" onclick={() => draft.finishSlots = draft.finishSlots.filter((_, j) => j !== i)}>{$t('cat.remove')}</button></div>
+              </div>
+            </div>
+          {/each}
+          {@render err('finishSlots')}
+          <button type="button" class="sh-btn sh-btn-sm" id="cp-add-slot" onclick={addSlot} disabled={draft.finishSlots.length >= 12}>{$t('parts.addFinishSlot')}</button>
+        {/if}
+      </section>
+
+      <section class="cp-sec" aria-labelledby="cp-manufacturing">
+        <h3 id="cp-manufacturing">{$t('parts.manufacturing')}</h3>
+        <div class="cp-grid">
+          <label><span class="sh-label">{$t('parts.bomRole')}</span>
+            <select class="sh-select" id="cp-bomRole" bind:value={draft.bomRole}>
+              <option value="">{$t('bom.role.component')} ({$t('parts.default')})</option>
+              {#each BOM_ROLES.filter(r => r !== 'component') as r (r)}<option value={r}>{$t(`bom.role.${r}`)}</option>{/each}
+            </select></label>
+          <label><span class="sh-label">{$t('parts.uom')}</span>
+            <select class="sh-select" id="cp-uom" bind:value={draft.uom}>
+              <option value="">{$t('bom.uom.pcs')} ({$t('parts.default')})</option>
+              {#each UOMS.filter(u => u !== 'pcs') as u (u)}<option value={u}>{$t(`bom.uom.${u}`)}</option>{/each}
+            </select></label>
+        </div>
+        <p class="cp-muted">{$t('parts.manufacturingHelp')}</p>
+      </section>
+
       {#if error}<p class="sh-alert" role="alert">{error}</p>{/if}
       <div class="cp-foot">
         <span class="cp-status" role="status">{busy}</span>
@@ -423,6 +639,20 @@
   .cp-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; position: sticky; bottom: -18px; background: #fff; padding: 10px 0 4px; border-top: 1px solid var(--sh-line); }
   .cp-foot .cp-status { margin-right: auto; }
   .mono { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .cp-rm { margin-left: 6px; width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--sh-line); background: #fff; color: var(--sh-ink-2); cursor: pointer; line-height: 1; }
+  .cp-rm:hover { background: #f6e9e7; color: var(--sh-danger); }
+  .cp-addsize summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--sh-accent); }
+  .cp-addsize-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; margin-top: 6px; align-items: center; }
+  .cp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; border: 0; padding: 0; margin: 0; }
+  .cp-axes { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; border: 0; padding: 0; margin: 10px 0 0; font-size: 13px; }
+  .cp-axes label { flex-direction: row !important; align-items: center; gap: 6px !important; }
+  .cp-limits { display: grid; gap: 6px; border: 0; padding: 0; margin: 10px 0 0; }
+  .cp-limit { display: grid; grid-template-columns: 70px 1fr 1fr; gap: 6px; align-items: center; font-size: 13px; }
+  .cp-slot { border: 1px solid var(--sh-line); border-radius: 10px; padding: 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+  .cp-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cp-swatch { flex-direction: row !important; align-items: center; gap: 5px !important; font-size: 12px; padding: 3px 8px 3px 4px; border: 1px solid var(--sh-line); border-radius: 999px; }
+  .cp-chip { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgb(0 0 0 / 0.15); }
+  .cp-slot-rm { display: flex; align-items: flex-end; justify-content: flex-end; }
   @media (max-width: 1100px) { .cp { position: static; max-height: none; } }
   @media (max-width: 520px) { .cp-grid { grid-template-columns: 1fr; } .cp-size { grid-template-columns: 1fr 1fr; } .cp-rows div { grid-template-columns: 1fr; gap: 2px; } }
 </style>

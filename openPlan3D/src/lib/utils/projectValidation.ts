@@ -184,7 +184,7 @@ export function readProject(value: unknown): Project {
         }
         if (ws.config !== undefined) {
           record(ws.config, `${at}.config`); text(ws.config.id, `${at}.config.id`, true);
-          for (const key of ['family', 'preset', 'basedOn', 'customer']) if (ws.config[key] !== undefined) text(ws.config[key], `${at}.config.${key}`);
+          for (const key of ['family', 'preset', 'basedOn', 'customer', 'project']) if (ws.config[key] !== undefined) text(ws.config[key], `${at}.config.${key}`);
           if (ws.config.use !== undefined) choice(ws.config.use, ['standard', 'customer'], `${at}.config.use`);
           if (ws.config.familyVersion !== undefined && !Number.isInteger(ws.config.familyVersion)) fail(`${at}.config.familyVersion`, 'must be a whole number');
           const snap = ws.config.snapshot;
