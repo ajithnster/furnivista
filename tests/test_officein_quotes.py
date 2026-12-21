@@ -179,6 +179,43 @@ class QuoteTest(unittest.TestCase):
         l = self.preview([{"kind": "workstation", "build": gone["build"], "qty": 1}])["lines"][0]
         self.assertEqual((l["status"], l["reason"], l["unitPrice"]), ("unavailable", "archived", None))
 
+    def test_older_placement_matches_resaved_product_by_layout(self):
+        # A plan placed the product before configurations were recorded; the designer saved the product again since
+        # (part links added, its slot list written out as parts): the plan's copy is found by what it lays out to.
+        parts = [{"id": "p1", "kind": "top", "x": 0, "y": 35, "w": 141, "d": 70, "h": 2.5, "rot": 0, "slot": "top:f:0", "partId": "tabletop"},
+                 {"id": "p2", "kind": "pedestal", "x": 50, "y": 30, "w": 40, "d": 50, "h": 60, "rot": 0, "slot": "seat:f:0", "partId": "pedestal"}]
+        cfg = {"id": "cfg-ws-resaved", "priced": {"price": 31234, "at": 1766275200000}}
+        code, p = call("POST", "/products", {"name": "WS Resaved", "build": {**BUILD, "seats": 1, "sides": "single", "parts": parts, "config": cfg}, "partColors": {}})
+        self.assertEqual(code, 200, p)
+        old = {**BUILD, "seats": 1, "sides": "single", "assembly": [{"kind": "top", "slot": "top:f:0"}, {"kind": "pedestal", "slot": "seat:f:0"}]}
+        laid = [{k: v for k, v in x.items() if k not in ("id", "partId")} for x in parts]
+        l = self.preview([{"kind": "workstation", "build": old, "layout": laid, "qty": 2}])["lines"][0]
+        self.assertEqual((l["status"], l["name"], l["unitPrice"], l["lineTotal"], l["ref"]["productId"], l["ref"].get("matchedBy")),
+                         ("priced", "WS Resaved", 31234, 62468, p["id"], "layout"))
+        # Not the same parts, a part naming another component, a placement with its own configuration, nonsense: no match.
+        moved = [dict(laid[0]), {**laid[1], "x": 51}]
+        other = [{**laid[0], "partId": "tabletop-1400x700"}, laid[1]]
+        for entry in ({"build": old, "layout": moved}, {"build": old, "layout": other}, {"build": old, "layout": laid[:1]},
+                      {"build": {**old, "config": {"id": "cfg-elsewhere"}}, "layout": laid},
+                      {"build": old, "layout": [{"kind": "top", "x": "0"}]}, {"build": old, "layout": "parts"}, {"build": old}):
+            l = self.preview([{"kind": "workstation", "qty": 1, **entry}])["lines"][0]
+            self.assertEqual((l["status"], l["reason"], l["unitPrice"]), ("price_on_request", "not_saved", None), entry)
+        # A standard build saved again keeps a layout snapshot: an older copy without it is found by that snapshot.
+        snap = {"of": "k", "parts": [{**x, "id": f"s{i}"} for i, x in enumerate(laid)]}
+        snap["parts"][1]["y"] = 31
+        code, s = call("POST", "/products", {"name": "WS Snapshot", "build": {**BUILD, "seats": 2, "sides": "single",
+                                             "config": {"id": "cfg-ws-snap", "priced": {"price": 22000, "at": 1766275200000}, "snapshot": snap}}, "partColors": {}})
+        self.assertEqual(code, 200, s)
+        older = {**BUILD, "seats": 2, "sides": "single"}
+        l = self.preview([{"kind": "workstation", "build": older, "layout": [laid[0], {**laid[1], "y": 31}], "qty": 1}])["lines"][0]
+        self.assertEqual((l["status"], l["unitPrice"], l["ref"]["productId"]), ("priced", 22000, s["id"]))
+        # Two products laying out the same: neither is assumed.
+        code, twin = call("POST", "/products", {"name": "WS Twin", "build": {**BUILD, "seats": 1, "sides": "single", "privacy": "fabric", "parts": parts,
+                                                "config": {"id": "cfg-ws-twin", "priced": {"price": 1, "at": 1766275200000}}}, "partColors": {}})
+        self.assertEqual(code, 200, twin)
+        l = self.preview([{"kind": "workstation", "build": old, "layout": laid, "qty": 1}])["lines"][0]
+        self.assertEqual((l["status"], l["reason"]), ("price_on_request", "not_saved"))
+
     # ---- Furniture Library ----
 
     def test_library_desks_tables_and_storage(self):

@@ -20,6 +20,7 @@
     type PlanQuote, type PlanQuoteSummary, type QuoteEntry, type QuoteLine, type QuotePricing,
   } from '$lib/services/planQuote';
   import { downloadPlanQuotePdf } from '$lib/services/planQuotePdf';
+  import { loadCatalog } from '$lib/workstation/workstationCatalog';
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -44,6 +45,7 @@
 
   async function price() {
     loading = true; failed = '';
+    await loadCatalog();   // workstations are laid out with the Parts Library as loaded (see collectPlanQuote)
     entries = collectPlanQuote($currentProject, id => furnitureName(id, $locale));
     if (!entries.length) { pricing = null; loading = false; return; }
     try { pricing = await previewPlanQuote(entries); }

@@ -1882,6 +1882,54 @@ def canonical_build(build):
     return json.dumps(out, sort_keys=True, separators=(",", ":"))
 
 
+MAX_LAYOUT_PARTS = 2000
+_LAYOUT_NUM = ("x", "y", "w", "d", "h")
+
+
+def _layout_part(p):
+    if not isinstance(p, dict) or not isinstance(p.get("kind"), str) or p.get("rot") not in (0, 90, 180, 270):
+        return None
+    if not all(isinstance(p.get(k), (int, float)) and not isinstance(p.get(k), bool) and math.isfinite(p[k]) for k in _LAYOUT_NUM):
+        return None
+    slot, part_id = p.get("slot"), p.get("partId")
+    return (p["kind"], *(round(float(p[k]), 2) for k in _LAYOUT_NUM), p["rot"], slot if isinstance(slot, str) else None,
+            part_id if isinstance(part_id, str) else None)
+
+
+def layout_key(parts):
+    """A workstation's laid-out parts (kind, place, size, turn, slot, component), in a set order; None if not a layout."""
+    if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_LAYOUT_PARTS:
+        return None
+    out = [_layout_part(p) for p in parts]
+    return None if any(p is None for p in out) else sorted(out, key=repr)
+
+
+def saved_layout(build):
+    """The parts a saved workstation product lays out to: its own parts, or the layout snapshot kept when saved."""
+    if not isinstance(build, dict):
+        return None
+    if isinstance(build.get("parts"), list):
+        return layout_key(build["parts"])
+    snap = (build.get("config") or {}).get("snapshot") if isinstance(build.get("config"), dict) else None
+    return layout_key(snap.get("parts")) if isinstance(snap, dict) else None
+
+
+def layout_matches(placed, saved):
+    """The same parts in the same places; a placed part that names its component must name the saved one's."""
+    if placed is None or saved is None or len(placed) != len(saved):
+        return False
+    strip = lambda ps: sorted((p[:-1] for p in ps), key=repr)
+    if strip(placed) != strip(saved):
+        return False
+    named = {}
+    for p in saved:
+        named.setdefault(p[:-1], []).append(p[-1])
+    for p in placed:
+        if p[-1] is not None and p[-1] not in named.get(p[:-1], []):
+            return False
+    return True
+
+
 def workstation_spec(build):
     seats, sides = build.get("seats"), build.get("sides")
     bits = []
@@ -1983,6 +2031,16 @@ def _workstation_line(db, it):
                     break
             if found:
                 break
+    matched_by = None
+    if found is None and not config.get("id"):
+        # Placed before configurations were recorded (no configuration id): the plan's copy predates the designer's
+        # later save of the product (which adds part links, a layout snapshot, or writes a slot list out as parts), so
+        # compare what the two lay out to. Only a single product with exactly those parts counts.
+        placed = layout_key(it.get("layout"))
+        if placed is not None:
+            hits = [r for r in rows if layout_matches(placed, saved_layout(json.loads(r["build"])))]
+            if len(hits) == 1:
+                found, matched_by = hits[0], "layout"
     spec = workstation_spec(build)
     if found is None:
         return _line(key, status="price_on_request", reason="not_saved", name=quote_label(build.get("name"), 80) or "Workstation",
@@ -1992,6 +2050,8 @@ def _workstation_line(db, it):
     rev_no = revision["revision"] if revision else found["revision"]
     ref = {"kind": "workstation", "productId": found["id"], "configId": (saved.get("config") or {}).get("id"), "revision": rev_no,
            "productStatus": found["status"]}
+    if matched_by:
+        ref["matchedBy"] = matched_by
     common = dict(name=(revision or found)["name"], sku=(saved.get("config") or {}).get("id"), description=spec, ref=ref,
                   configuration={"build": {**saved, "name": (revision or found)["name"]},
                                  "partColors": json.loads((revision or found)["part_colors"])})

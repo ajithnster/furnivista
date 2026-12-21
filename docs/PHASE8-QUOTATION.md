@@ -48,7 +48,7 @@ that matches it:
 
 | Piece | Sent as | Grouped by |
 |---|---|---|
-| A workstation (`workstation_b1` with a build) | `{kind: workstation, build, partColors}` | the build and its part colours |
+| A workstation (`workstation_b1` with a build) | `{kind: workstation, build, partColors}`; also `layout` (its laid-out parts) if the build has no configuration id | the build and its part colours |
 | A piece whose model names a library product | `{kind: library, productId, variantId}` | product and variant |
 | Anything else except 2D symbols | `{kind: plan, catalogId, finish}` | catalog id and finish |
 
@@ -59,7 +59,7 @@ Prices in the build (`config.priced`) or in a piece's details are never used as 
 | Source | Price | Shown as Price on request when | Unavailable when |
 |---|---|---|---|
 | Legacy store product (catalog id in `LEGACY_PRODUCTS_FILE`, default `/var/www/officein/products.json`) | The variant of the chosen finish, or else the cheapest available variant. This is the "from" price the original quote page starts from. | n/a | The finish is not offered, or no variant is available. |
-| Workstation | The saved product's `config.priced` (its designer price when saved, in INR). The product is found by exact build: configuration id first, then any product or kept revision whose build is the same. | The build matches no saved product (never saved, or changed in the plan since), or it was saved before prices were kept. | The product is archived. |
+| Workstation | The saved product's `config.priced` (its designer price when saved, in INR). The product is found by exact build: configuration id first, then any product or kept revision whose build is the same. A placement made before configurations were recorded (no configuration id) is also found by its laid-out parts, if exactly one product lays out to them (see section 7). | The build matches no saved product (never saved, or changed in the plan since), or it was saved before prices were kept. | The product is archived. |
 | Furniture Library | The variant's price, else the product's price, in the product's currency. | Neither has a price. | The product is archived or deleted, or the variant is gone. |
 | Generic piece (desk symbol, plant, drawn table, imported model without a product) | none | n/a | Not a quote line. It is listed under "Not catalogue products". |
 
@@ -120,10 +120,10 @@ validation are unchanged, because `clean_finish` itself was not changed.
 
 | Suite | Result |
 |---|---|
-| `tests/test_officein_quotes.py` (new, 13 tests) | OK. Covers: all six Rockworth chairs; a finish selects its variant and an unknown finish is unavailable; generic pieces not quoted; an unavailable variant and a missing price file; a workstation at its saved price; a client-side price ignored; different configurations as separate lines; a workstation never priced, changed or archived; library desks, tables, storage and a variant; unpriced, archived and deleted library products and a deleted variant; a mixed quote kept unchanged after price changes and after an attempted database `UPDATE`; contact and entry validation. |
+| `tests/test_officein_quotes.py` (new, 14 tests) | OK. Covers: an older placement found by its layout (section 7), with no match for moved parts, another component, a placement with its own configuration, malformed layouts, or two products with the same layout; all six Rockworth chairs; a finish selects its variant and an unknown finish is unavailable; generic pieces not quoted; an unavailable variant and a missing price file; a workstation at its saved price; a client-side price ignored; different configurations as separate lines; a workstation never priced, changed or archived; library desks, tables, storage and a variant; unpriced, archived and deleted library products and a deleted variant; a mixed quote kept unchanged after price changes and after an attempted database `UPDATE`; contact and entry validation. |
 | `tests/test_showroom_quote.py` (new, 4 tests) | OK: a plain quote, room-composer finishes unchanged, the `o-` finish now confirms, a finish must be the variant's own. Runs in either order with `test_handoff`. |
-| `openPlan3D/tests/plan-quote.test.ts` (new, 9 tests) | OK. Covers: collection for the six chairs; workstations (same build counted, different and recoloured builds apart); library products over two floors; each piece once and symbols left out; the office-site switch; the showroom link unchanged; the PDF. |
-| Full vitest | 2072 passed. 2 failed: the known TRELLIS tests in `ai-furniture.test.ts`, which also fail on `main`. |
+| `openPlan3D/tests/plan-quote.test.ts` (new, 10 tests) | OK. Covers: collection for the six chairs; workstations (same build counted, different and recoloured builds apart; an older placement also sends its layout); library products over two floors; each piece once and symbols left out; the office-site switch; the showroom link unchanged; the PDF. |
+| Full vitest | 2073 passed. 2 failed: the known TRELLIS tests in `ai-furniture.test.ts`, which also fail on `main`. |
 | svelte-check | 0 errors, 1 warning (`FloorPlanCanvas`, there before Phase 8). |
 | Python suites | All pass except the known `test_officein_aivideo` prompt-wording failure, which also fails on `main`. |
 | Browser, Phase 8 (`docs/phase8-samples/browser-results.txt`) | 27/27. Library products placed through the editor; more instances, the six chairs, workstations and generic pieces added to the saved plan; every line checked against the catalogue; subtotal equals priced lines only; confirm, PDF, saved list, snapshot unchanged after price changes, a new quote at the new prices, an empty plan; no page errors. |
@@ -142,9 +142,9 @@ Sample PDF: `docs/phase8-samples/quote-sample.pdf`.
 
 ## 6. Known limitations
 
-- **No live workstation product has a saved price yet.** Price recording (`config.priced`) was added in Phase 6, and
-  the 11 workstation products on the live site were saved before that. Until each is saved again in the designer, its
-  lines are **Price on request**. This is by design: the engine does not recalculate or invent a price.
+- **5 of the 11 live workstation products still have no saved price** (section 7). Each needs a decision before it
+  is saved in the designer. Until then their lines are **Price on request**: the engine does not recalculate or
+  invent a price.
 - A workstation changed in the plan after it was placed (a different build from every saved product and revision) is
   Price on request until it is saved as a product.
 - Prices typed into a piece's Properties (`details.price`) are not used. They have no currency and are not catalogue
@@ -155,3 +155,69 @@ Sample PDF: `docs/phase8-samples/quote-sample.pdf`.
 - Kept quotes cannot be edited, withdrawn or given a sales status (sent, accepted) in the interface. The PDF has no
   pictures.
 - The original quote page stays at `/officein/quote/` but the office editor no longer links to it.
+
+## 7. Live workstation prices (review follow-up, 2026-12-21)
+
+All 11 live workstation products were saved before Phase 6, so none had a designer price. No price was bulk-written.
+Each product was checked like this:
+1. A dry run with the designer's own functions against a copy of the live catalogue. It gave the part lines before and
+   after saving, the cost (parts, packing, overhead), the price, whether saving is blocked, and whether saving would add
+   new part sizes to the Parts Library.
+2. A rehearsal on a copy of the live database: each product was saved through the designer UI ("Update …"), the
+   component lines were compared again, and real live plans were quoted.
+3. The same on the live site, after deploying the matching fix below.
+
+**Matching fix.** Saving in the designer adds bookkeeping to the stored build:
+- part links (`partId`) to the existing Parts Library parts
+- a layout snapshot, for a standard build
+- for B11, its slot list written out as parts
+
+The parts, quantities and price stay the same. Plans placed before configurations existed hold the old copy, with no
+configuration id. Exact-build matching would have turned their 237 live placements from "saved without price" into
+"not saved". The placement now also sends what it lays out to, computed in the browser with the plan's own geometry
+code. The server matches that against each product's own parts or its saved layout snapshot, and accepts a product
+only when exactly one matches:
+- The check covers part kind, position, size, rotation and slot.
+- A component the placement names must be the product's own.
+
+The line records `ref.matchedBy: "layout"`. Placements that have a configuration id still need the exact build.
+
+| Product | Designer price (INR) | Outcome |
+|---|---|---|
+| B1 1-seat single, glass (`wsp-a34db7d06452`) | 6,852 | Saved. Lines unchanged. 96 placements in a live plan now priced. |
+| B1 4-seat double, glass (`wsp-c9342f7402d4`) | 37,268 | Saved. Lines unchanged. 1 placement priced. |
+| B11 Single Seat Glass Top (`wsp-f3c2073dfde8`) | 9,232 | Saved. Lines unchanged. 97 placements priced. |
+| B12 seater (`wsp-818a71ad16d5`) | 13,063 | Saved. Lines unchanged. 43 placements priced. |
+| new single (`wsp-e9a3ea2ee883`) | 13,328 | Saved. Lines unchanged. |
+| B1 1-seat single, fabric (`wsp-765fb5507c6e`) | 10,537 | Saved. Lines unchanged. |
+| B1 2-seat single, glass (`wsp-e6714b9fca77`) | (17,716) | **Not saved.** Saving asks to add 2 new part sizes to the Parts Library (`flipbox-781x100-791x100`, `glass300-597x300`). Used in 2 live plans (9 placements). |
+| B1 0-seat single, glass (`wsp-dd1135f2ced5`) | (296,323) | **Not saved.** 0 seats, stretched parts far out of range (a 35,593 cm modesty panel), and 9 new part sizes. It looks like a broken or test design. |
+| B1 5-seat double, glass (`wsp-f5e08eaad098`) | (27,628) | **Not saved.** A double-sided build with an odd seat count, which the configurator does not offer, and no glass parts although the name says glass. |
+| B1 6-seat double, glass (`wsp-2d0290a60e0e`) | (31,300) | **Not saved.** No glass, modesty or 746 legs although the name says glass. Used in 2 live plans. |
+| B1 4-seat single, glass (`wsp-4cc7b0c1cc73`) | (28,297) | **Not saved.** No glass parts although the name says glass. Used in 1 live plan. |
+
+The amounts in brackets are what saving would record. They were not written.
+
+Several builds include parts that the Parts Library prices at nothing: tie bar, grommet vertebrae, glass holder, mast
+cover, scallop cut, end modesty and fabric privacy. Their designer price leaves these out. This belongs to Phase 8
+Step 2 (costing).
+
+Live verification:
+- The saved prices are in INR.
+- All 11 products have the same component lines and costs as before, and are still draft revision 1.
+- The Parts Library is unchanged (43 parts).
+- A fresh placement of each of the six is priced by exact build. Every live-plan placement of them is priced by
+  layout. All other lines are as before.
+- The plans were opened with plan writes blocked, and only previews were run: no quote, plan or project was created.
+- The temporary login was removed.
+
+Backup: `/root/p8ws-20261221-064734` (frontend, catalogue server, database, htpasswd).
+
+**`/opt/showroom-api` (the `/showroom` site): not deployed.** It runs `clear_room.py` from commit 24a4ca9
+(2026-11-26):
+- Its quote page sends `{productId, variantId, qty}` only, never a finish.
+- That version of `make_quote` never reads a finish, so the refused-finish bug cannot occur there.
+- No quote has ever been stored there.
+
+It is not the same quotation workflow, and the fix would mean replacing the whole service with a month of unrelated
+changes, so it was left unchanged.

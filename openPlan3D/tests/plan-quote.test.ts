@@ -53,6 +53,20 @@ describe('collecting the plan', () => {
       .toEqual([['workstation', 'cfg-b4', 2, undefined], ['workstation', 'cfg-b6', 1, undefined], ['workstation', 'cfg-b4', 1, { top: '#7a5236' }]]);
     // The build goes as placed; its price when saved is checked on the server against the saved product, not trusted.
     expect((items[0] as { build: WorkstationBuild }).build).toEqual(B4);
+    expect(items.some(i => 'layout' in i)).toBe(false);
+  });
+
+  it('a workstation placed before configurations were recorded also sends what it lays out to', () => {
+    const { config: _, ...older } = B4;
+    const [entry] = collectPlanQuote(plan([workstation(older as WorkstationBuild), workstation(older as WorkstationBuild)]));
+    expect(entry.kind === 'workstation' && entry.qty).toBe(2);
+    const layout = entry.kind === 'workstation' ? entry.layout ?? [] : [];
+    expect(layout.length).toBeGreaterThan(5);
+    for (const p of layout) {
+      expect(Object.keys(p).every(k => ['kind', 'x', 'y', 'w', 'd', 'h', 'rot', 'slot', 'partId'].includes(k))).toBe(true);
+      expect([p.x, p.y, p.w, p.d, p.h].every(Number.isFinite)).toBe(true);
+    }
+    expect(layout.some(p => p.kind === 'top') && layout.some(p => p.kind === 'pedestal')).toBe(true);
   });
 
   it('sends Furniture Library products (desks, tables, storage) by product and variant, counted over every floor', () => {

@@ -14,12 +14,16 @@ import { env } from '$env/dynamic/public';
 import type { FurnitureItem, Project, WorkstationBuild } from '$lib/models/types';
 import { catalogEndpoint } from '$lib/workstation/workstationCatalog';
 import { WORKSTATION_ID } from '$lib/workstation/workstationItem';
+import { freePartsOf } from '$lib/workstation/workstationGeometry';
+import type { FreePart, WorkstationConfig } from '$lib/workstation/workstationBom';
 import { getCatalogItem } from '$lib/utils/furnitureCatalog';
 
 export type QuoteEntry =
   | { kind: 'plan'; catalogId: string; finish?: string; name: string; qty: number }
   | { kind: 'library'; productId: string; variantId?: string; name: string; sku?: string; qty: number }
-  | { kind: 'workstation'; build: WorkstationBuild; partColors?: Record<string, string>; qty: number };
+  | { kind: 'workstation'; build: WorkstationBuild; partColors?: Record<string, string>; layout?: QuoteLayoutPart[]; qty: number };
+/** A laid-out workstation part, as sent to match a placement made before configurations were recorded. */
+export type QuoteLayoutPart = Pick<FreePart, 'kind' | 'x' | 'y' | 'w' | 'd' | 'h' | 'rot' | 'slot' | 'partId'>;
 
 export type QuoteLineStatus = 'priced' | 'price_on_request' | 'unavailable';
 export type QuotePriceSource = 'legacy' | 'library' | 'workstation';
@@ -69,6 +73,16 @@ export const planQuoteEnabled = (): boolean => env.PUBLIC_TEMPLATE_SET === 'work
 /** 2D symbols (sockets, water points) are drawing marks, not furniture to quote. */
 const isSymbol = (fi: FurnitureItem) => !!getCatalogItem(fi.catalogId)?.symbol;
 
+/** A workstation placed before configurations were recorded (no configuration id) also says what it lays out to:
+ *  the product may have been saved again since (part links, a layout snapshot, a slot list written out as parts),
+ *  and the server then finds it by these parts. Laid out with the catalogue as loaded (the plan's own geometry). */
+function layoutOf(build: WorkstationBuild): QuoteLayoutPart[] | undefined {
+  try {
+    return freePartsOf(build as WorkstationConfig).map(({ kind, x, y, w, d, h, rot, slot, partId }) =>
+      ({ kind, x, y, w, d, h, rot, ...(slot ? { slot } : {}), ...(partId ? { partId } : {}) }));
+  } catch { return undefined; }
+}
+
 /** What the plan holds, every floor, by identity and count. nameOf names a generic piece (its catalog name). */
 export function collectPlanQuote(project: Project | null, nameOf: (catalogId: string) => string = id => id): QuoteEntry[] {
   const entries = new Map<string, QuoteEntry>();
@@ -81,7 +95,8 @@ export function collectPlanQuote(project: Project | null, nameOf: (catalogId: st
   for (const floor of project?.floors ?? []) for (const fi of floor.furniture ?? []) {
     if (fi.catalogId === WORKSTATION_ID && fi.workstation) {
       const build = fi.workstation, partColors = fi.partColors ?? {};
-      add(`ws|${JSON.stringify([build, partColors])}`, () => ({ kind: 'workstation', build, ...(Object.keys(partColors).length ? { partColors } : {}), qty: 1 }));
+      add(`ws|${JSON.stringify([build, partColors])}`, () => ({ kind: 'workstation', build, ...(Object.keys(partColors).length ? { partColors } : {}),
+        ...(build.config?.id ? {} : { layout: layoutOf(build) }), qty: 1 }));
       continue;
     }
     const model = fi.customModelId ? models.get(fi.customModelId) : undefined;
