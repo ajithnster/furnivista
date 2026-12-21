@@ -23,9 +23,21 @@
   import AssistantShareDialog from '$lib/components/AssistantShareDialog.svelte';
   import { onMount, onDestroy } from 'svelte';
   import { loadShopProducts, openQuote, quoteItems, quoteUrl, shopProducts } from '$lib/services/shopQuote';
+  import { planQuoteEnabled } from '$lib/services/planQuote';
+  import PlanQuoteDialog from '$lib/components/quote/PlanQuoteDialog.svelte';
   import { base } from '$app/paths';
   import { orderedFloors } from '$lib/utils/floors';
   let quoteHint = $state(false);
+  /** Office site (Phase 8): the quote is made here from everything in the plan that is a product, priced by the
+   *  catalogue server. Elsewhere the store pieces go to the hosting site's quote page, as before. */
+  const planQuotes = planQuoteEnabled();
+  let planQuoteOpen = $state(false);
+  function startQuote() {
+    if (planQuotes) { planQuoteOpen = true; return; }
+    const counts = quoteItems($currentProject, $shopProducts);
+    if (Object.keys(counts).length) openQuote(counts); else quoteHint = true;
+  }
+  const quoteTip = () => planQuotes ? $t('planQuote.tooltip') : quoteHint ? $t('quote.empty') : $t('quote.tooltip');
   onMount(() => loadShopProducts());
   import type { FloorPosition, FloorSeed } from '$lib/stores/project';
   import { currentProject, viewMode, undo, redo, addFloor, removeFloor, renameFloor, setActiveFloor, updateProjectName, createDefaultProject, snapEnabled, canvasZoom, canvasMinimumZoom, panMode, showFurnitureStore, layerVisibility, activeFloor, selectedElementId, elevationWallId, elevationPickMode, selectedTool, activateMeasurementTool } from '$lib/stores/project';
@@ -613,10 +625,10 @@
       {/if}
     </div>
 
-    {#if quoteUrl()}
-      <button class="ed-quote" onclick={() => { const counts = quoteItems($currentProject, $shopProducts); if (Object.keys(counts).length) openQuote(counts); else quoteHint = true; }}
-        onmouseenter={() => { loadShopProducts(); quoteHint = false; }} onfocus={loadShopProducts}
-        title={quoteHint ? $t('quote.empty') : $t('quote.tooltip')} aria-label={$t('quote.button')}>
+    {#if quoteUrl() || planQuotes}
+      <button class="ed-quote" onclick={startQuote}
+        onmouseenter={() => { if (!planQuotes) loadShopProducts(); quoteHint = false; }} onfocus={() => { if (!planQuotes) loadShopProducts(); }}
+        title={quoteTip()} aria-label={$t('quote.button')}>
         <EdIcon name="quote" size={16} /><span class="ed-label-quote"><span class="ed-long">{quoteHint ? $t('quote.empty') : $t('quote.button')}</span><span class="ed-short">{$t('editor.quoteShort')}</span></span>
       </button>
     {/if}
@@ -903,13 +915,13 @@
 
   <div class="tb-sep h-5 w-px bg-white/20 max-xl:hidden"></div>
 
-  {#if quoteUrl()}
+  {#if quoteUrl() || planQuotes}
     <!-- Quote for the store furniture placed in the plan (hosting site's quote page) -->
     <button
-      onclick={() => { const counts = quoteItems($currentProject, $shopProducts); if (Object.keys(counts).length) openQuote(counts); else quoteHint = true; }}
-      onmouseenter={() => { loadShopProducts(); quoteHint = false; }} onfocus={loadShopProducts}
+      onclick={startQuote}
+      onmouseenter={() => { if (!planQuotes) loadShopProducts(); quoteHint = false; }} onfocus={() => { if (!planQuotes) loadShopProducts(); }}
       class="tb-quote px-3 py-1.5 max-xl:px-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-      title={quoteHint ? $t('quote.empty') : $t('quote.tooltip')}
+      title={quoteTip()}
       aria-label={$t('quote.button')}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>
@@ -1054,6 +1066,7 @@
 {#if packageOpen}<ProjectPackageDialog onclose={() => packageOpen = false} onimported={openImportedPackage} />{/if}
 {#if restoreFile}<LibraryRestoreDialog file={restoreFile} onclose={() => restoreFile = null} onrestored={async () => {}} />{/if}
 {#if assistantShareProject}<AssistantShareDialog project={assistantShareProject} onclose={() => assistantShareProject = null} />{/if}
+{#if planQuoteOpen}<PlanQuoteDialog onclose={() => planQuoteOpen = false} />{/if}
 
 <ExportNotice />
 

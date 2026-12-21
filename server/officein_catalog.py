@@ -39,6 +39,19 @@ what it became) so any edit can be looked up and undone.
     POST   /boms/<id>/final       {by?}: make it final (approved configuration revision, no blocking errors only)
     GET    /changes          the latest changes (newest first)
 
+Quotations from a plan (Phase 8). The editor sends what is placed in the plan, by identity only (a Furniture Library
+product and variant, a workstation's build, a legacy store product's catalog id and finish); every price is looked up
+here, never taken from the request. A product without a price is "price on request"; an archived, deleted or
+unavailable one is listed as unavailable. Neither is counted as zero. A confirmed quote keeps a snapshot of every line
+(name, SKU, picture, configuration, unit price and where it came from) and is never changed afterwards, so a later
+price change does not alter it.
+
+    POST   /quotes/preview   {items}: → {lines, notQuoted, subtotals, counts} priced as of now (nothing kept)
+    POST   /quotes           {items, contact: {name, email, phone?, company?, notes?}, project?: {id, name}}:
+                             price and keep the quote. 200 → the quote (its number, e.g. OQ-261221-4F2A)
+    GET    /quotes           the quotes kept, newest first (summaries)
+    GET    /quotes/<number>  one quote, as it was confirmed
+
 The furniture catalogue (the Furniture Library: products of any manufacturer, with their picture and 3D model).
 Pictures and GLB models are kept in the plan assets below (sent there first; an item names them by hash).
 
@@ -84,6 +97,8 @@ Environment:
     SEED_FILE        default officein_catalog_seed.json next to this file
     WRITES_PER_IP_HOUR  default 120
     PROJECT_WRITES_PER_IP_HOUR  default 20000 (autosaves; an office may share one address)
+    LEGACY_PRODUCTS_FILE  default /var/www/officein/products.json (the store products of the original quote page)
+    QUOTES_PER_IP_HOUR    default 60
 """
 import base64
 import contextlib
@@ -105,6 +120,8 @@ DB_PATH = os.environ.get("CATALOG_DB", "/var/lib/officein-catalog/catalog.db")
 SEED_FILE = os.environ.get("SEED_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "officein_catalog_seed.json"))
 WRITES_PER_IP_HOUR = int(os.environ.get("WRITES_PER_IP_HOUR", "120"))
 PROJECT_WRITES_PER_IP_HOUR = int(os.environ.get("PROJECT_WRITES_PER_IP_HOUR", "20000"))
+LEGACY_PRODUCTS_FILE = os.environ.get("LEGACY_PRODUCTS_FILE", "/var/www/officein/products.json")
+QUOTES_PER_IP_HOUR = int(os.environ.get("QUOTES_PER_IP_HOUR", "60"))
 MAX_BODY = 512 * 1024
 MAX_PROJECT = 24 * 1024 * 1024
 MAX_ASSET = 60 * 1024 * 1024
@@ -152,6 +169,8 @@ CREATE TABLE IF NOT EXISTS catalog_items (
   id TEXT PRIMARY KEY, sku_key TEXT NOT NULL UNIQUE, data TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
   created_at REAL NOT NULL, updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS catalog_skus (sku_key TEXT PRIMARY KEY, item TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS quotes (number TEXT PRIMARY KEY, created_at REAL NOT NULL, project TEXT, data TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS quotes_unchanged BEFORE UPDATE ON quotes BEGIN SELECT RAISE(ABORT, 'A quote is never changed.'); END;
 """
 
 # The categories a new catalogue starts with (editable data: renamed, added to or removed in the library).
@@ -1805,6 +1824,314 @@ def get_asset(digest):
     return r["data"]
 
 
+# ---- Quotations from a plan (Phase 8) ----
+# The editor names what is in the plan; prices come only from here: the Furniture Library (catalog_items), the
+# workstation products saved from the designer (their price when saved, config.priced) and the legacy store product
+# file (LEGACY_PRODUCTS_FILE, the original quote page's products). Nothing is priced from the request, a missing price
+# is never zero, and a confirmed quote is a snapshot that later catalogue changes do not touch.
+
+MAX_QUOTE_ENTRIES = 400
+MAX_QUOTE_BODY = 4 * 1024 * 1024
+MAX_QTY = 10000
+QUOTE_VALID_DAYS = 30
+QUOTE_NUMBER = re.compile(r"^OQ-\d{6}-[0-9A-F]{4,8}$")
+QUOTE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+WORKSTATION_CURRENCY = "INR"   # the designer's cost sheet is in rupees (workstationItem.formatRupees)
+_legacy = {"mtime": None, "data": None}
+
+
+def legacy_products():
+    """The legacy store products by catalog id (planId), the file's currency and price date; reread when it changes.
+    None when there is no such file (then legacy pieces are listed as unavailable, never priced)."""
+    try:
+        mtime = os.path.getmtime(LEGACY_PRODUCTS_FILE)
+    except OSError:
+        return None
+    if _legacy["mtime"] != mtime:
+        try:
+            with open(LEGACY_PRODUCTS_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            by_plan = {p["planId"]: p for p in data.get("products", []) if isinstance(p, dict) and p.get("planId")}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        _legacy.update(mtime=mtime, data={"products": by_plan, "currency": data.get("currency") or "USD",
+                                          "pricesAsOf": data.get("pricesAsOf"), "priceNote": data.get("priceNote")})
+    return _legacy["data"]
+
+
+def priced_amount(v):
+    """A usable price, or None (missing, not a number, negative): a missing price is never taken as zero."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
+        return None
+    return round(float(v), 2)
+
+
+def quote_label(v, most=120):
+    return v.strip()[:most] if isinstance(v, str) and v.strip() else None
+
+
+def canonical_build(build):
+    """A workstation build as compared for identity: its parameters, parts and layout snapshot; not its name nor the
+    configuration's record-keeping (price when saved, customer, …), which do not change what is made."""
+    if not isinstance(build, dict):
+        return None
+    out = {k: v for k, v in build.items() if k not in ("name", "config")}
+    snap = (build.get("config") or {}).get("snapshot") if isinstance(build.get("config"), dict) else None
+    if snap is not None:
+        out["snapshot"] = snap
+    return json.dumps(out, sort_keys=True, separators=(",", ":"))
+
+
+def workstation_spec(build):
+    seats, sides = build.get("seats"), build.get("sides")
+    bits = []
+    if isinstance(seats, int):
+        bits.append(f"{seats}-seat")
+    if sides in ("single", "double"):
+        bits.append(f"{sides}-sided")
+    if build.get("privacy") in ("glass", "fabric"):
+        bits.append(f"{build['privacy']} screen")
+    head = " ".join(bits[:2]) + (f", {bits[2]}" if len(bits) > 2 else "")
+    extras = [label for key, label in (("pedestal", "pedestal"), ("wireTray", "wire tray"), ("flipbox", "flip box"),
+                                       ("namePlate", "name plate")) if build.get(key) is True]
+    dims = build.get("dims") if isinstance(build.get("dims"), dict) else {}
+    size = " × ".join(f"{dims[k]:g} cm" for k in ("seatW", "seatD") if isinstance(dims.get(k), (int, float)))
+    return "; ".join(x for x in (head, ", ".join(extras), f"seat {size}" if size else "") if x)
+
+
+def quote_entries(body):
+    if not isinstance(body, dict):
+        raise ValueError("Send {items}.")
+    items = body.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_QUOTE_ENTRIES:
+        raise ValueError(f"A quote has 1 to {MAX_QUOTE_ENTRIES} entries; the plan has nothing to quote.")
+    out = []
+    for i, it in enumerate(items, 1):
+        if not isinstance(it, dict) or it.get("kind") not in ("plan", "library", "workstation"):
+            raise ValueError(f"Entry {i} is not a plan item, a library product or a workstation.")
+        qty = it.get("qty")
+        if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= MAX_QTY:
+            raise ValueError(f"Entry {i}: the quantity must be a whole number from 1 to {MAX_QTY}.")
+        out.append(it)
+    return out
+
+
+def _line(key, **kw):
+    base = {"key": key, "status": "price_on_request", "name": "", "sku": None, "image": None, "description": "",
+            "qty": 0, "unitPrice": None, "lineTotal": None, "currency": None, "priceSource": None, "priceAsOf": None,
+            "reason": None, "ref": {}, "configuration": None}
+    base.update(kw)
+    return base
+
+
+def _library_line(db, it):
+    pid, vid = it.get("productId"), it.get("variantId")
+    if not isinstance(pid, str) or not ITEM_ID.match(pid) or (vid is not None and (not isinstance(vid, str) or not VARIANT_ID.match(vid))):
+        raise ValueError("A library entry names its product (and variant) by id.")
+    key = f"library:{pid}:{vid or ''}"
+    named = quote_label(it.get("name")) or pid
+    row = db.execute("SELECT * FROM catalog_items WHERE id = ?", (pid,)).fetchone()
+    if not row:
+        return _line(key, status="unavailable", name=named, sku=quote_label(it.get("sku"), 60), reason="deleted",
+                     ref={"kind": "library", "productId": pid, "variantId": vid})
+    item = item_row(row)
+    variant = next((v for v in item.get("variants", []) if v["id"] == vid), None) if vid else None
+    name = item["name"] + (f" – {variant['name']}" if variant else "")
+    ref = {"kind": "library", "productId": pid, "variantId": vid, "category": item.get("category")}
+    picture = (variant or {}).get("image") or item.get("image")
+    common = dict(name=name, sku=(variant or item)["sku"], image={"asset": picture} if picture else None, ref=ref,
+                  description=", ".join(x for x in (item.get("brand"), item.get("type"),
+                                                    *((variant or {}).get(k) or item.get(k) for k in ("material", "finish", "colour")),
+                                                    (variant or {}).get("upholstery")) if x),
+                  configuration={"width": (variant or {}).get("width") or item.get("width"), "depth": (variant or {}).get("depth") or item.get("depth"),
+                                 "height": (variant or {}).get("height") or item.get("height"), "unit": item.get("unit")})
+    if vid and not variant:
+        return _line(key, status="unavailable", reason="variant_gone", **common)
+    if item["status"] != "active":
+        return _line(key, status="unavailable", reason="archived", **common)
+    price = priced_amount((variant or {}).get("price"))
+    if price is None:
+        price = priced_amount(item.get("price"))
+    if price is None or not item.get("currency"):
+        return _line(key, status="price_on_request", reason="no_price", **common)
+    return _line(key, status="priced", unitPrice=price, currency=item["currency"], priceSource="library",
+                 priceAsOf=time.strftime("%Y-%m-%d", time.gmtime(row["updated_at"])), **common)
+
+
+def _workstation_line(db, it):
+    build = it.get("build")
+    canon = canonical_build(build)
+    if canon is None:
+        raise ValueError("A workstation entry carries its build.")
+    key = "workstation:" + hashlib.sha256(canon.encode()).hexdigest()[:24]
+    config = build.get("config") if isinstance(build.get("config"), dict) else {}
+    found, revision = None, None
+    rows = db.execute("SELECT * FROM products").fetchall()
+    # The saved product this is: the one with its configuration id first, then any with the same build.
+    rows.sort(key=lambda r: 0 if config.get("id") and (json.loads(r["build"]).get("config") or {}).get("id") == config.get("id") else 1)
+    for r in rows:
+        if canonical_build(json.loads(r["build"])) == canon:
+            found = r
+            break
+    if found is None and config.get("id"):
+        for r in rows:
+            if (json.loads(r["build"]).get("config") or {}).get("id") != config.get("id"):
+                continue
+            for rv in db.execute("SELECT * FROM product_revisions WHERE product = ? ORDER BY revision DESC", (r["id"],)):
+                if canonical_build(json.loads(rv["build"])) == canon:
+                    found, revision = r, rv
+                    break
+            if found:
+                break
+    spec = workstation_spec(build)
+    if found is None:
+        return _line(key, status="price_on_request", reason="not_saved", name=quote_label(build.get("name"), 80) or "Workstation",
+                     description=spec, ref={"kind": "workstation", "configId": config.get("id")},
+                     configuration={"build": build, "partColors": it.get("partColors") if isinstance(it.get("partColors"), dict) else {}})
+    saved = json.loads((revision or found)["build"])
+    rev_no = revision["revision"] if revision else found["revision"]
+    ref = {"kind": "workstation", "productId": found["id"], "configId": (saved.get("config") or {}).get("id"), "revision": rev_no,
+           "productStatus": found["status"]}
+    common = dict(name=(revision or found)["name"], sku=(saved.get("config") or {}).get("id"), description=spec, ref=ref,
+                  configuration={"build": {**saved, "name": (revision or found)["name"]},
+                                 "partColors": json.loads((revision or found)["part_colors"])})
+    if found["status"] == "archived":
+        return _line(key, status="unavailable", reason="archived", **common)
+    priced = (saved.get("config") or {}).get("priced") or {}
+    price = priced_amount(priced.get("price")) if isinstance(priced, dict) else None
+    if price is None:
+        return _line(key, status="price_on_request", reason="saved_without_price", **common)
+    at = priced.get("at")
+    as_of = time.strftime("%Y-%m-%d", time.gmtime(at / 1000)) if isinstance(at, (int, float)) and at > 0 else None
+    return _line(key, status="priced", unitPrice=price, currency=WORKSTATION_CURRENCY, priceSource="workstation", priceAsOf=as_of, **common)
+
+
+def _legacy_line(legacy, product, it):
+    finish = quote_label(it.get("finish"), 60)
+    key = f"legacy:{product['planId']}:{finish or ''}"
+    variants = [v for v in product.get("variants", []) if isinstance(v, dict)]
+    if finish:
+        variants = [v for v in variants if any(isinstance(o, str) and o.lower() == finish.lower() for o in v.get("options", []))]
+    offered = sorted((v for v in variants if v.get("available", True) and priced_amount(v.get("price")) is not None),
+                     key=lambda v: v["price"])
+    common = dict(name=product.get("name") or product["planId"], image={"url": product["image"]} if isinstance(product.get("image"), str) else None,
+                  description=product.get("vendor") or "",
+                  ref={"kind": "legacy", "catalogId": product["planId"], "productId": product.get("productId"), "code": product.get("code"),
+                       "url": product.get("url"), "finish": finish})
+    if not offered:
+        return _line(key, status="unavailable", reason="finish_unavailable" if finish and not variants else "not_offered",
+                     sku=product.get("code"), **common)
+    v = offered[0]   # the chosen finish's variant, or the cheapest (the "from" price the original quote page starts from)
+    common["ref"]["variantId"] = v.get("id")
+    if v.get("title") and v["title"] != "Default Title":
+        common["configuration"] = {"variant": v["title"]}
+    return _line(key, status="priced", sku=v.get("sku") or product.get("code"), unitPrice=priced_amount(v["price"]),
+                 currency=legacy["currency"], priceSource="legacy", priceAsOf=legacy.get("pricesAsOf"), **common)
+
+
+def price_plan(db, body):
+    """Price what the plan holds, as of now. Lines of the same product (and variant, finish or configuration) are one
+    line with their quantities added; pieces that are no product (a generic desk symbol, a drawn table) are listed
+    apart as not quoted."""
+    legacy = None
+    lines, not_quoted = {}, {}
+    for it in quote_entries(body):
+        if it["kind"] == "library":
+            line = _library_line(db, it)
+        elif it["kind"] == "workstation":
+            line = _workstation_line(db, it)
+        else:
+            cid = it.get("catalogId")
+            if not isinstance(cid, str) or not 0 < len(cid) <= 120:
+                raise ValueError("A plan entry names its catalog id.")
+            if legacy is None:
+                legacy = legacy_products() or {"products": {}, "currency": None}
+            product = legacy["products"].get(cid)
+            if product is None:
+                name = quote_label(it.get("name"), 80) or cid
+                not_quoted[name] = not_quoted.get(name, 0) + it["qty"]
+                continue
+            line = _legacy_line(legacy, product, it)
+        have = lines.get(line["key"])
+        if have:
+            have["qty"] += it["qty"]
+        else:
+            line["qty"] = it["qty"]
+            lines[line["key"]] = line
+    out = list(lines.values())
+    subtotals = {}
+    for l in out:
+        if l["status"] == "priced":
+            l["lineTotal"] = round(l["unitPrice"] * l["qty"], 2)
+            subtotals[l["currency"]] = round(subtotals.get(l["currency"], 0) + l["lineTotal"], 2)
+    order = {"priced": 0, "price_on_request": 1, "unavailable": 2}
+    out.sort(key=lambda l: order[l["status"]])
+    counts = {s: sum(1 for l in out if l["status"] == s) for s in order}
+    return {"lines": out, "notQuoted": [{"name": n, "qty": q} for n, q in sorted(not_quoted.items())],
+            "subtotals": subtotals, "counts": counts,
+            "legacyPriceNote": (legacy or {}).get("priceNote") if any(l["priceSource"] == "legacy" for l in out) else None}
+
+
+def preview_quote(body):
+    with connect() as db:
+        return price_plan(db, body)
+
+
+def create_quote(body):
+    priced = None
+    c = body.get("contact") if isinstance(body, dict) else None
+    if not isinstance(c, dict):
+        raise ValueError("Enter the customer's name and email.")
+    contact = {k: (c.get(k) or "").strip()[:most] if isinstance(c.get(k) or "", str) else ""
+               for k, most in (("name", 100), ("email", 254), ("phone", 30), ("company", 120), ("notes", 1000))}
+    if not contact["name"]:
+        raise ValueError("Enter the customer's name.")
+    if not QUOTE_EMAIL.match(contact["email"]):
+        raise ValueError("Enter a valid email address.")
+    project = body.get("project") if isinstance(body.get("project"), dict) else {}
+    project = {"id": quote_label(project.get("id"), 80), "name": quote_label(project.get("name"), 120)}
+    with _lock, connect() as db:
+        priced = price_plan(db, body)
+        if not priced["lines"]:
+            raise ValueError("Nothing in the plan is a product to quote.")
+        now = time.time()
+        for _ in range(20):
+            number = "OQ-" + time.strftime("%y%m%d", time.gmtime(now)) + "-" + secrets.token_hex(2).upper()
+            if not db.execute("SELECT 1 FROM quotes WHERE number = ?", (number,)).fetchone():
+                break
+        else:
+            raise Conflict("Could not number the quote; try again.")
+        quote = {"number": number, "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+                 "validUntil": time.strftime("%Y-%m-%d", time.gmtime(now + QUOTE_VALID_DAYS * 86400)),
+                 "status": "awaiting_pricing" if priced["counts"]["price_on_request"] else "priced",
+                 "source": "officein-plan", "project": project, "contact": contact, **priced}
+        db.execute("INSERT INTO quotes (number, created_at, project, data) VALUES (?,?,?,?)",
+                   (number, now, project["id"], json.dumps(quote)))
+        record(db, "create", "quote", number, None, {"lines": len(priced["lines"]), "subtotals": priced["subtotals"]})
+    return quote
+
+
+def list_plan_quotes():
+    with connect() as db:
+        out = []
+        for r in db.execute("SELECT data FROM quotes ORDER BY created_at DESC LIMIT 500"):
+            q = json.loads(r["data"])
+            out.append({k: q.get(k) for k in ("number", "createdAt", "validUntil", "status", "project", "subtotals", "counts")}
+                       | {"customer": q["contact"]["name"], "company": q["contact"].get("company", ""),
+                          "items": sum(l["qty"] for l in q["lines"])})
+        return out
+
+
+def get_plan_quote(number):
+    if not QUOTE_NUMBER.match(number):
+        raise NotFound("No such quote.")
+    with connect() as db:
+        r = db.execute("SELECT data FROM quotes WHERE number = ?", (number,)).fetchone()
+    if not r:
+        raise NotFound("No such quote.")
+    return json.loads(r["data"])
+
+
 class Gone(Exception):
     pass
 
@@ -1864,7 +2191,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, catalog(db))
         if path == "/changes":
             return self.send(200, changes())
+        if path == "/quotes":
+            return self.send(200, list_plan_quotes())
         try:
+            m = re.match(r"^/quotes/([A-Za-z0-9-]{1,40})$", path)
+            if m:
+                return self.send(200, get_plan_quote(m.group(1)))
             m = re.match(r"^/products/([A-Za-z0-9-]{1,40})/revisions$", path)
             if m:
                 return self.send(200, product_revisions(m.group(1)))
@@ -1979,6 +2311,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.write(lambda: self.send(200, missing_assets(self.body())), PROJECT_WRITES_PER_IP_HOUR)
         if path == "/projects/assets":
             return self.write(lambda: self.send(200, add_asset(self.raw_body(MAX_ASSET))), PROJECT_WRITES_PER_IP_HOUR)
+        if path == "/quotes/preview":
+            return self.write(lambda: self.send(200, preview_quote(self.body(MAX_QUOTE_BODY))), PROJECT_WRITES_PER_IP_HOUR)
+        if path == "/quotes":
+            return self.write(lambda: self.send(200, create_quote(self.body(MAX_QUOTE_BODY))), QUOTES_PER_IP_HOUR)
         if path == "/parts":
             return self.write(lambda: self.send(200, add_parts(self.body())))
         if path == "/components":
