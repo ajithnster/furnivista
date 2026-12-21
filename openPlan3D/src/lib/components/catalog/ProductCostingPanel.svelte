@@ -112,6 +112,9 @@
     </div>
     <p class="muted st-help">{$t(`costing.statusHelp.${c.status}`)}</p>
     {#each c.warnings as w (w)}<p class="note" data-warning={w}><Icon name="info" size={14} /> {$t(`costing.warn.${w}`)}</p>{/each}
+    {#if c.bomProblems?.length}
+      <ul class="bom-problems" data-testid="costing-bom-problems">{#each c.bomProblems as b, i (i)}<li data-code={b.code}>{b.message}</li>{/each}</ul>
+    {/if}
     <div class="totals" data-testid="costing-totals">
       {#each Object.entries(c.totals) as [cur, tt] (cur)}
         <table class="tt">
@@ -283,6 +286,7 @@
 </div>
 
 <style>
+  .bom-problems { margin: 0 0 10px 22px; padding: 0; font-size: 13px; color: var(--danger, #b42318); }
   .pc { display: flex; flex-direction: column; gap: 12px; }
   .pc-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .pc-head h2 { margin: 0; font-size: 18px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

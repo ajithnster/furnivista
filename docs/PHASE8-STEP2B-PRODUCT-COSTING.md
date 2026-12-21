@@ -104,7 +104,7 @@ Totals are rounded half up to 2 places for display. The exact values are kept be
 
 | Status | When | Total |
 |---|---|---|
-| `incomplete` | any line missing | none. The amounts are "known so far", shown apart |
+| `incomplete` | any line missing, or the BOM has a blocking error that changes what it counts (`unlinked`, `incompatible`, `qty`, `size`, `identity`, `archived`: listed as `bomProblems`, warning `bom_problems`; added in Step 2B.1) | none. The amounts are "known so far", shown apart |
 | `mixed_currency` | all costed, but in more than one currency | none. A subtotal per currency, never added together or converted |
 | `indicative` | all costed, at least one component or additional line only estimated | shown, marked indicative |
 | `complete` | every component cost verified and every additional line actual | shown: a verified baseline |

@@ -2103,6 +2103,12 @@ def cost_line(ln, applying_, uoms, role):
     return out
 
 
+# BOM validation errors that make the BOM's quantities untrustworthy for costing: placed parts left out of the BOM
+# (unlinked), an incompatible combination (e.g. overlapping tops counted twice), or a line without a valid quantity,
+# size or component. Not approval or a missing SKU: they do not change what the product is made of.
+BOM_COST_ERRORS = ("unlinked", "incompatible", "qty", "size", "identity", "archived")
+
+
 def cost_product(db, prod, bom, at):
     """The manufacturing cost of a product from one of its kept BOMs, on a date. Pure reading: nothing is kept."""
     data = json.loads(bom["data"])
@@ -2129,9 +2135,11 @@ def cost_product(db, prod, bom, at):
     for e in extras:
         add(e["currency"], "additional", dec(e["amount"]))
     missing = [c for c in costed if c["state"] == "missing"]
+    problems = [{"code": i.get("code"), "message": i.get("message") or ""} for i in (data.get("validation") or {}).get("errors") or []
+                if isinstance(i, dict) and i.get("code") in BOM_COST_ERRORS]
     estimated = [c for c in costed if c["state"] == "estimated"] + [e for e in extras if e["status"] == "estimated"]
     currencies = sorted(sums)
-    if missing:
+    if missing or problems:
         status = "incomplete"
     elif len(currencies) > 1:
         status = "mixed_currency"
@@ -2153,6 +2161,8 @@ def cost_product(db, prod, bom, at):
         warnings.append("mixed_currency")
     if bom["product_revision"] != prod["revision"]:
         warnings.append("earlier_revision")
+    if problems:
+        warnings.append("bom_problems")
     return {
         "product": prod["id"], "name": prod["name"], "productRevision": bom["product_revision"], "currentRevision": prod["revision"],
         "productStatus": prod["status"], "configId": summary.get("configId") or cfg.get("id") or prod["id"],
@@ -2162,7 +2172,7 @@ def cost_product(db, prod, bom, at):
                 "createdAt": bom["created_at"], "buildSha": bom["build_sha"], "errors": len((data.get("validation") or {}).get("errors") or [])},
         "costingDate": at, "status": status, "currencies": currencies, "currency": single,
         "total": totals[single]["total"] if final else None, "totals": totals, "exact": exact_totals,
-        "lines": costed, "extras": extras,
+        "lines": costed, "extras": extras, "bomProblems": problems,
         "counts": {"lines": len(costed), "verified": sum(c["state"] == "verified" for c in costed),
                    "estimated": sum(c["state"] == "estimated" for c in costed), "missing": len(missing),
                    "excluded": sum(c["state"] == "excluded" for c in costed)},

@@ -247,6 +247,29 @@ class ProductCostingTest(Base):
         ok("POST", f"/costing/{pid}/additional", extra(category="packaging", description="Carton and foam", amount=120.0, status="estimated"))
         self.assertEqual(self.detail(pid)["current"]["status"], "indicative")       # an estimated additional cost is not verified
 
+    def test_a_bom_that_leaves_parts_out_has_no_total(self):
+        # Live (2026-12-21): five configurations have placed parts linked to no component, and two have overlapping
+        # tops. Their BOMs leave parts out or count one twice: even fully costed, they must not give a total.
+        pid = self.product()
+        self.cost_all(status="verified")
+        ok("POST", f"/costing/{pid}/additional", extra())
+        self.assertEqual(self.detail(pid)["current"]["status"], "complete")
+        codes = {i["code"] for i in FIX["four"]["bom"]["validation"]["errors"]}
+        self.assertFalse(codes & set(cat.BOM_COST_ERRORS), codes)        # not approved / no SKU do not block a total
+        bad = json.loads(json.dumps(FIX["four"]["bom"]))
+        bad["validation"]["errors"] += [{"level": "error", "code": "unlinked", "message": "14 placed part(s) match no cost-sheet line: they cannot be counted."},
+                                        {"level": "error", "code": "incompatible", "message": "Incompatible combination: tops-overlap"}]
+        rev = self.detail(pid)["current"]["currentRevision"]
+        ok("POST", "/boms", {"product": pid, "revision": rev, "data": bad})
+        d = self.detail(pid)
+        c = d["current"]
+        self.assertEqual(c["status"], "incomplete")
+        self.assertIsNone(c["total"])
+        self.assertEqual(c["counts"]["missing"], 0)                         # every line is costed: the BOM is the problem
+        self.assertEqual([p["code"] for p in c["bomProblems"]], ["unlinked", "incompatible"])
+        self.assertIn("bom_problems", c["warnings"])
+        self.assertIsNone(ok("POST", f"/costing/{pid}/calculate", {})["total"])
+
     def test_classification_groups_and_assembly(self):
         pid = self.product()
         self.cost_all(status="verified", skip=("b1LegDouble", "tabletop", "pedestal"))

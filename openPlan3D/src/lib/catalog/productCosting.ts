@@ -44,8 +44,10 @@ export interface Calculation {
   /** The total, only when every cost is known and in one currency. */ total: number | null;
   /** Rounded to 2 places per currency; exact beside it. */ totals: Totals; exact: Totals;
   lines: CostedLine[]; extras: ExtraLine[];
+  /** BOM validation errors that make its quantities untrustworthy (parts left out, incompatible combination...): incomplete. */
+  bomProblems?: { code: string; message: string }[];
   counts: { lines: number; verified: number; estimated: number; missing: number; excluded: number };
-  warnings: ('no_additional' | 'mixed_currency' | 'earlier_revision')[];
+  warnings: ('no_additional' | 'mixed_currency' | 'earlier_revision' | 'bom_problems')[];
 }
 export interface Changes {
   costs: { line: string; name: string; from: { unitCost: number | null; currency: string | null; state: LineState }; to: { unitCost: number | null; currency: string | null; state: LineState } }[];
