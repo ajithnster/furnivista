@@ -142,9 +142,8 @@ Sample PDF: `docs/phase8-samples/quote-sample.pdf`.
 
 ## 6. Known limitations
 
-- **5 of the 11 live workstation products still have no saved price** (section 7). Each needs a decision before it
-  is saved in the designer. Until then their lines are **Price on request**: the engine does not recalculate or
-  invent a price.
+- **4 live workstation products have no saved price by decision, and 1 is archived** (section 7). Their lines are
+  **Price on request** (archived: **Unavailable**): the engine does not recalculate or invent a price.
 - A workstation changed in the plan after it was placed (a different build from every saved product and revision) is
   Price on request until it is saved as a product.
 - Prices typed into a piece's Properties (`details.price`) are not used. They have no currency and are not catalogue
@@ -190,11 +189,11 @@ The line records `ref.matchedBy: "layout"`. Placements that have a configuration
 | B12 seater (`wsp-818a71ad16d5`) | 13,063 | Saved. Lines unchanged. 43 placements priced. |
 | new single (`wsp-e9a3ea2ee883`) | 13,328 | Saved. Lines unchanged. |
 | B1 1-seat single, fabric (`wsp-765fb5507c6e`) | 10,537 | Saved. Lines unchanged. |
-| B1 2-seat single, glass (`wsp-e6714b9fca77`) | (17,716) | **Not saved.** Saving asks to add 2 new part sizes to the Parts Library (`flipbox-781x100-791x100`, `glass300-597x300`). Used in 2 live plans (9 placements). |
-| B1 0-seat single, glass (`wsp-dd1135f2ced5`) | (296,323) | **Not saved.** 0 seats, stretched parts far out of range (a 35,593 cm modesty panel), and 9 new part sizes. It looks like a broken or test design. |
-| B1 5-seat double, glass (`wsp-f5e08eaad098`) | (27,628) | **Not saved.** A double-sided build with an odd seat count, which the configurator does not offer, and no glass parts although the name says glass. |
-| B1 6-seat double, glass (`wsp-2d0290a60e0e`) | (31,300) | **Not saved.** No glass, modesty or 746 legs although the name says glass. Used in 2 live plans. |
-| B1 4-seat single, glass (`wsp-4cc7b0c1cc73`) | (28,297) | **Not saved.** No glass parts although the name says glass. Used in 1 live plan. |
+| B1 2-seat single, glass (`wsp-e6714b9fca77`) | (17,716) | **Held, no price.** Saving needs 2 part sizes the Parts Library lacks (below); none added until they are confirmed as real manufacturing sizes. Product and its 9 live placements unchanged. |
+| B1 0-seat single, glass (`wsp-dd1135f2ced5`) | (296,323) | **Archived** (not deleted). 0 seats, stretched parts far out of range (a 35,593 cm modesty panel). |
+| B1 5-seat double, glass (`wsp-f5e08eaad098`) | (27,628) | **Kept as a draft customer-specific configuration** (`config.use: customer`), not approved or published, no price. |
+| B1 6-seat double (`wsp-2d0290a60e0e`) | (31,300) | **Renamed** from "B1 6-seat double, glass" (it has no glass parts). Build untouched; no price. |
+| B1 4-seat single (`wsp-4cc7b0c1cc73`) | (28,297) | **Renamed** from "B1 4-seat single, glass" (it has no glass parts). Build untouched; no price. |
 
 The amounts in brackets are what saving would record. They were not written.
 
@@ -221,3 +220,56 @@ Backup: `/root/p8ws-20261221-064734` (frontend, catalogue server, database, htpa
 
 It is not the same quotation workflow, and the fix would mean replacing the whole service with a month of unrelated
 changes, so it was left unchanged.
+
+### Final decisions on the remaining five (2026-12-21)
+
+Applied through the catalogue API, the same calls the designer and the Configurations page make: a status change for
+the archive, and an in-place update of the draft (revision 1) with the stored build sent back unchanged for the rest.
+Rehearsed first on a copy of the live database. On the live database, a field-by-field comparison before and after
+showed:
+- Builds and part colours of the four changed products are identical. The only additions are the 5-seat
+  configuration record `{id: cfg-mxwm5oyv-tuqwh, use: customer}` and the archived status.
+- The six priced products and B1 2-seat are untouched.
+- Parts, pieces, families, BOMs, revisions, plans, plan details and quotes are unchanged.
+- Only 4 change records were added (121 to 124), each keeping the product as it was before.
+
+| Product | Change | Where it is offered now |
+|---|---|---|
+| B1 0-seat single, glass | Archived (status only). Name, build and revision 1 are kept. It never had a submitted or approved revision. | Not in the editor's Products list or the Furniture Library. Listed as Archived on the Configurations page. Quoted as **Unavailable – archived**, outside the subtotal. It is in no saved plan. |
+| B1 5-seat double, glass | Configuration recorded as a customer design. Still a draft, with no price. | In the editor's Products list (marked Customer design), not in the Furniture Library. Quoted as price on request. It is in no live plan, only in one deleted plan. |
+| B1 6-seat double | Renamed | Quote lines carry the new name. 3 placements in 2 live plans ("LAYOUT PLAN -2", "Untitled Project" `ests3r2u`) are still matched, as price on request. |
+| B1 4-seat single | Renamed | 2 placements in "Untitled Project" `ests3r2u` are still matched, as price on request. |
+
+The plans keep their own copies of these workstations, so a plan's layout list still shows the name the workstation
+had when it was placed. Quotes use the product's current name.
+
+After the changes, all 237 layout-matched placements are still priced, at the same prices. In the 6 live plans
+with workstations, every quote line is the same as before apart from the two new names.
+
+Regression runs:
+- Phase 8 quotes: server 14/14, unit 10/10, browser 27/27
+- Phase 7 BOM: 31/31
+- Phase 6 configurator: 46/46
+- Editor 3D view and selection tint: pass
+
+Backups are in `/root/p8fin-20261221-070159`: `catalog.db`, `catalog-immediately-before.db`, `catalog-after.db` and
+the htpasswd.
+
+#### For review: the two component sizes B1 2-seat single, glass needs
+
+Neither base component has a SKU in the Parts Library. The designer would name the new parts as follows:
+
+| New part (id) | Based on | Base size (standard) | Size in this build | Ratio | Where in the build | Estimated price if added |
+|---|---|---|---|---|---|---|
+| `flipbox-781x100-791x100` | `flipbox-781x100` "Flipbox" (bought, ₹2,530.44) | 781 × 100 mm (pieces: 250 × 100, 781 × 100, 397 × 117) | 791 × 100 × 12 mm | 1.013 | p10, flip box under the top | ₹2,562.84 |
+| `glass300-597x300` | `glass300` "8 mm lacquered glass privacy panel" (bought, ₹1,200 single) | 1200 × 300 mm | 597 × 300 × 8 mm | 0.497 | p14, a side screen turned 270° at the left end | ₹597 |
+
+Affected configurations:
+- Only this product.
+- Its placements in live plans: 2 in "LAYOUT PLAN -1" (`plan-mxq7xdnq-ig09p`) and 7 in "LAYOUT PLAN -2"
+  (`plan-mxq8dh2w-h969k`).
+- 1 placement in a deleted plan.
+
+No other product or plan needs either size. The build also has two tabletops in exactly the same place (p1 and p12,
+both 1200 × 600) and a second wire tray (p13). These look like duplicates, and they would roughly double the top's
+cost in its price.
