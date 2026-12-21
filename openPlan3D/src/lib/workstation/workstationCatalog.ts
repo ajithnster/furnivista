@@ -76,7 +76,8 @@ export async function addParts(list: StretchedPart[]): Promise<void> {
 
 /** A new component (Parts Library): a part bought in at a price or not costed, the size the designer lays it
  *  out at (a piece of a kind) and its description, in one change. Resolves with its part code. */
-export interface NewComponent { name: string; kind: string; w: number; d: number; h: number; make: 'bought' | 'uncosted'; price?: number; info?: Record<string, unknown> }
+export interface NewComponent { name: string; kind: string; w: number; d: number; h: number; make: 'bought' | 'uncosted'; price?: number; info?: Record<string, unknown>;
+  /** Its first cost record (Phase 8 Step 2A), kept with it in one change. */ cost?: Record<string, unknown> }
 export async function addComponent(c: NewComponent): Promise<string> {
   const { added, ...catalog } = await request('/components', { method: 'POST', body: JSON.stringify(c) }) as CatalogResponse & { added: string };
   take(catalog);

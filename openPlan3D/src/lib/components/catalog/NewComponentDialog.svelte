@@ -2,7 +2,7 @@
   /** Add a component to the Parts Library: a part bought in at a price, or not costed separately, that the
    *  workstation designer lays out as one of its kinds of part, at the size given. Its description, picture
    *  and 3D model are added afterwards in its panel. Made parts (cut from board, priced by recipe) stay with
-   *  the cost sheet. */
+   *  the cost sheet. Its cost (Phase 8 Step 2A) may be recorded with it; left out, its cost starts pending. */
   import { t } from '$lib/i18n';
   import { modalDialog } from '$lib/utils/modalDialog';
   import Icon from '$lib/components/shell/Icon.svelte';
@@ -11,6 +11,8 @@
   import { PART_KINDS, type PartKind } from '$lib/workstation/workstationBom';
   import { componentById } from '$lib/catalog/componentLibrary';
   import { SKU_PATTERN } from '$lib/catalog/componentQuery';
+  import { checkCost, costAccess, costBody, costDraft, costsToday, loadCostSummaries, sizeKey, type CostField } from '$lib/catalog/componentCost';
+  import CostFields from './CostFields.svelte';
 
   let { onclose, oncreated }: { onclose: () => void; oncreated: (id: string, message: string) => void } = $props();
 
@@ -18,8 +20,12 @@
   let l = $state<number | null>(null), d = $state<number | null>(null), h = $state<number | null>(null);
   let make = $state<'bought' | 'uncosted'>('bought'), price = $state<number | null>(null);
   let problems = $state<Record<string, string>>({}), error = $state(''), busy = $state(false);
-
   const ok = (v: number | null) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 20000;
+  let withCost = $state(false), cost = $state(costDraft($costsToday)), costProblems = $state<Partial<Record<CostField, string>>>({});
+  const newSize = $derived(ok(l) && ok(d) && ok(h) ? [{ kind, w: l! / 10, d: d! / 10, h: h! / 10 }] : []);
+  $effect(() => { if (withCost && !cost.effectiveFrom && $costsToday) cost.effectiveFrom = $costsToday; });
+  $effect(() => { if (withCost && cost.basis === 'size' && newSize.length) cost.size = sizeKey(newSize[0]); });
+
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -30,12 +36,16 @@
     if (make === 'bought' && !(typeof price === 'number' && price >= 0)) p.price = $t('parts.priceRequired');
     if (sku.trim() && !SKU_PATTERN.test(sku.trim())) p.sku = 'Use 1 to 48 letters, digits, spaces or . _ / # - (starting with a letter or digit).';
     problems = p;
+    costProblems = withCost ? checkCost(cost, { uom: 'pcs', today: $costsToday || cost.effectiveFrom, signedIn: !!$costAccess.user }) : {};
     if (Object.keys(p).length) { document.getElementById(`nc-${Object.keys(p)[0]}`)?.focus(); return; }
+    if (Object.keys(costProblems).length) { document.getElementById(`nc-cost-${Object.keys(costProblems)[0]}`)?.focus(); return; }
     busy = true; error = '';
     try {
       // The designer works in cm; the form in mm.
       const id = await addComponent({ name: name.trim(), kind, w: l! / 10, d: d! / 10, h: h! / 10, make,
-        ...(make === 'bought' ? { price: price! } : {}), info: { ...(sku.trim() ? { sku: sku.trim() } : {}), dimensions: { l: l!, w: d!, h: h! }, unit: 'mm' } });
+        ...(make === 'bought' ? { price: price! } : {}), info: { ...(sku.trim() ? { sku: sku.trim() } : {}), dimensions: { l: l!, w: d!, h: h! }, unit: 'mm' },
+        ...(withCost ? { cost: costBody(cost, newSize) } : {}) });
+      if (withCost) void loadCostSummaries().catch(() => { /* the list shows its own error */ });
       oncreated(id, $t('parts.created', { name: $componentById.get(id)?.name ?? name.trim() }));
     } catch (err) { error = err instanceof Error ? err.message : String(err); }
     finally { busy = false; }
@@ -76,6 +86,14 @@
         <input class="sh-input" id="nc-price" type="number" min="0" step="any" bind:value={price} aria-invalid={!!problems.price} />
         {#if problems.price}<span class="nc-err">{problems.price}</span>{/if}</label>
     {/if}
+    <section class="nc-cost" aria-labelledby="nc-cost-title">
+      <h3 id="nc-cost-title" class="sh-label">{$t('cost.title')}</h3>
+      <label class="nc-toggle"><input type="checkbox" id="nc-cost-toggle" bind:checked={withCost} />{$t('cost.newToggle')}</label>
+      {#if withCost}
+        <CostFields draft={cost} problems={costProblems} uom="pcs" sizes={newSize} prefix="nc-cost" user={$costAccess.user} />
+        <p class="nc-help">{$t('cost.designerPriceNote')}</p>
+      {:else}<p class="nc-help">{$t('cost.newHelp')}</p>{/if}
+    </section>
     {#if error}<p class="sh-alert" role="alert">{error}</p>{/if}
     <div class="nc-foot">
       <button type="button" class="sh-btn" onclick={onclose} disabled={busy}>{$t('cat.cancel')}</button>
@@ -101,5 +119,8 @@
   .nc-make legend { margin-bottom: 4px; }
   .nc-make label { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; }
   .nc-err { font-size: 12.5px; color: #b42318; }
+  .nc-cost { border-top: 1px solid var(--sh-line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .nc-cost h3 { margin: 0; }
+  .nc-body label.nc-toggle { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; }
   .nc-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 </style>

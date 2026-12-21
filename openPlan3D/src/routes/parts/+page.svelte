@@ -7,7 +7,9 @@
   import { base } from '$app/paths';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
-  import { t } from '$lib/i18n';
+  import { t, locale } from '$lib/i18n';
+  import { COST_FILTERS, costSummaries, costText, loadCostSummaries, matchesCostFilter, type CostFilter } from '$lib/catalog/componentCost';
+  import { formatMoney } from '$lib/catalog/catalogueQuery';
   import AppShell from '$lib/components/shell/AppShell.svelte';
   import Icon from '$lib/components/shell/Icon.svelte';
   import ComponentThumb from '$lib/components/catalog/ComponentThumb.svelte';
@@ -25,9 +27,12 @@
   let view = $state<'list' | 'grid'>('list');
   let selectedId = $state<string | null>(null), categoriesOpen = $state(false), newOpen = $state(false), familiesOpen = $state(false);
   let loadState = $state<'loading' | 'ready' | 'error'>('loading'), loadError = $state(''), message = $state('');
+  let costFilter = $state<CostFilter>(''), costError = $state('');
 
   function load(force = false) {
     loadState = 'loading'; loadError = '';
+    costError = '';
+    void loadCostSummaries().catch(e => { costError = e instanceof Error ? e.message : String(e); });
     void loadComponents(force).then(() => {
       loadState = 'ready';
       if (page.url.searchParams.has('id')) replaceState(`${base}/parts`, {});   // the router is up by now
@@ -48,6 +53,7 @@
   const countIn = (id: string) => inStatus.filter(c => c.info.category === id).length;
   const counts = $derived({ active: $components.filter(c => c.status === 'active').length, archived: $components.filter(c => c.status === 'archived').length });
   const shown = $derived(filterComponents($components, { query, status, category: category || undefined, subcategory: subcategory || undefined, withModel }, names, $componentPieces)
+    .filter(c => matchesCostFilter($costSummaries.get(c.id), costFilter))
     .sort((a, b) => (names.get(a.info.category ?? '') ?? '~').localeCompare(names.get(b.info.category ?? '') ?? '~') || a.name.localeCompare(b.name)));
   const selected = $derived(selectedId ? $components.find(c => c.id === selectedId) ?? null : null);
 
@@ -62,7 +68,12 @@
 
   function pickCategory(id: string) { category = category === id ? '' : id; subcategory = ''; }
   function changed(c: Component, text: string) { message = text; selectedId = c.id; }
-  function clearFilters() { query = ''; category = ''; subcategory = ''; withModel = false; status = 'active'; }
+  function clearFilters() { query = ''; category = ''; subcategory = ''; withModel = false; status = 'active'; costFilter = ''; }
+  // Costing at a glance (Phase 8 Step 2A): components with no cost yet, and those only estimated.
+  const costOf = (id: string) => $costSummaries.get(id);
+  const costCounts = $derived({ missing: inStatus.filter(c => (costOf(c.id)?.costStatus ?? 'pending') === 'pending').length,
+    estimated: inStatus.filter(c => costOf(c.id)?.costStatus === 'estimated').length });
+  const costAmount = (id: string) => costText(costOf(id), (a, cur) => formatMoney(a, cur, $locale));
 </script>
 
 <svelte:head><title>{$t('parts.title')} · OfficeIn</title></svelte:head>
@@ -97,6 +108,9 @@
           {#each subs as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
         </select>
       {/if}
+      <select class="sh-select narrow" bind:value={costFilter} aria-label={$t('cost.filter')} data-testid="cost-filter">
+        {#each COST_FILTERS as f (f)}<option value={f}>{f === '' ? `${$t('cost.filter')}: ${$t('cost.filter.all')}` : f.startsWith('status:') || f === 'incomplete' ? $t(`cost.filter.${f}` as 'cost.filter.incomplete') : $t(`cost.class.${f}` as 'cost.class.purchased')}</option>{/each}
+      </select>
       <label class="check" title={$t('parts.withModelHint')}><input type="checkbox" bind:checked={withModel} />{$t('parts.withModel')}</label>
       <div class="views" role="group" aria-label={$t('parts.view')}>
         <button type="button" class:on={view === 'list'} aria-pressed={view === 'list'} onclick={() => setView('list')} title={$t('parts.viewList')} aria-label={$t('parts.viewList')}><Icon name="list" size={16} /></button>
@@ -111,6 +125,13 @@
       {/each}
     </div>
 
+    {#if $costSummaries.size}
+      <p class="cost-glance" data-testid="cost-glance">
+        {#if costCounts.missing}<button type="button" class="sh-link" onclick={() => costFilter = 'status:pending'}><span class="cs-badge cs-pending">{$t('cost.status.pending')}</span> {$t('cost.missingCount', { count: costCounts.missing })}</button>{/if}
+        {#if costCounts.estimated}<button type="button" class="sh-link" onclick={() => costFilter = 'status:estimated'}><span class="cs-badge cs-estimated">{$t('cost.status.estimated')}</span> {$t('cost.estimatedCount', { count: costCounts.estimated })}</button>{/if}
+      </p>
+    {/if}
+    {#if costError}<p class="sh-alert" role="alert">{$t('cost.loadFailed', { reason: costError })}</p>{/if}
     <p class="live" role="status">{message}</p>
     {#if loadState === 'error'}<p class="sh-alert" role="alert">{$t('cat.loadFailed', { reason: loadError })} <button type="button" class="sh-link" onclick={() => load(true)}>{$t('cat.retry')}</button></p>{/if}
 
@@ -126,17 +147,22 @@
             <table class="table">
               <thead><tr>
                 <th scope="col"><span class="sr-only">{$t('cat.picture')}</span></th><th scope="col">{$t('cat.name')}</th><th scope="col">{$t('cat.sku')}</th>
-                <th scope="col">{$t('cat.category')}</th><th scope="col">{$t('parts.sizeLwh')}</th><th scope="col">{$t('parts.materialFinish')}</th>
+                <th scope="col">{$t('cat.category')}</th><th scope="col">{$t('cost.classification')}</th><th scope="col">{$t('cost.col')}</th><th scope="col">{$t('cost.status')}</th>
+                <th scope="col">{$t('parts.sizeLwh')}</th><th scope="col">{$t('parts.materialFinish')}</th>
                 <th scope="col">3D</th><th scope="col">{$t('cat.status')}</th>
               </tr></thead>
               <tbody>
                 {#each shown as c (c.id)}
+                  {@const cs = costOf(c.id)}
                   <tr class:archived={c.status === 'archived'} class:sel={c.id === selectedId}>
                     <td class="t-img"><ComponentThumb component={c} piece={piecesOf(c.id, $componentPieces)[0]} size={44} /></td>
                     <td><button type="button" class="sh-link row-open" onclick={() => selectedId = c.id} aria-current={c.id === selectedId ? 'true' : undefined}>{c.name}</button>
                       <small>{[c.info.manufacturer, c.id].filter(Boolean).join(' · ')}</small></td>
                     <td class="mono">{c.info.sku ?? '—'}</td>
                     <td>{names.get(c.info.category ?? '') ?? $t('parts.uncategorised')}{#if c.info.subcategory}<small>{names.get(c.info.subcategory)}</small>{/if}</td>
+                    <td class:muted={!cs?.classification}>{$t(`cost.class.${cs?.classification ?? 'unclassified'}`)}</td>
+                    <td class="nowrap" data-testid="cost-cell">{costAmount(c.id) || '—'}</td>
+                    <td><span class="cs-badge cs-{cs?.costStatus ?? 'pending'}" data-cost-status={cs?.costStatus ?? 'pending'}>{$t(`cost.status.${cs?.costStatus ?? 'pending'}`)}</span></td>
                     <td class="nowrap">{sizeText(sizeMm(c, $componentPieces)) || '—'}</td>
                     <td>{[c.info.material, c.info.finish].filter(Boolean).join(' · ') || '—'}</td>
                     <td>{#if c.info.model}<span class="yes" title={$t('parts.modelVersionShort', { version: c.info.modelVersion ?? 1 })}>v{c.info.modelVersion ?? 1}</span>{:else}<span class="no" title={$t('parts.noModel')}>—</span>{/if}</td>
@@ -156,6 +182,7 @@
                   <span class="card-name">{c.name}</span>
                   <span class="card-meta mono">{c.info.sku ?? c.id}</span>
                   <span class="card-meta">{sizeText(sizeMm(c, $componentPieces))}</span>
+                  <span><span class="cs-badge cs-{costOf(c.id)?.costStatus ?? 'pending'}">{$t('cost.col')}: {$t(`cost.status.${costOf(c.id)?.costStatus ?? 'pending'}`)}</span></span>
                   {#if c.status === 'archived'}<span class="sh-badge archived">{$t('cat.archived')}</span>{/if}
                 </button>
               </li>
@@ -229,6 +256,14 @@
   .card-tag { font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--sh-accent); }
   .card-name { font-size: 13.5px; font-weight: 600; line-height: 1.3; }
   .card-meta { font-size: 12px; color: var(--sh-muted); }
+  .cost-glance { display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0 0; font-size: 13px; }
+  .cost-glance button { display: inline-flex; gap: 6px; align-items: center; text-decoration: none; color: var(--sh-ink-2); }
+  .cs-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 650; white-space: nowrap; }
+  .cs-pending { background: #fdecea; color: #9f2a1c; }
+  .cs-estimated { background: #fff4d6; color: #7a5300; }
+  .cs-verified { background: #e6f0d9; color: #3d5a1c; }
+  .cs-not_applicable { background: #eeece7; color: #5c5a55; }
+  td.muted { color: var(--sh-muted); }
   .hint { font-size: 12.5px; color: var(--sh-muted); margin-top: 10px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (max-width: 1100px) { .split.open { grid-template-columns: minmax(0, 1fr); } .split.open :global(.cp) { order: -1; } }
