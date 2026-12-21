@@ -288,7 +288,37 @@ Totals are rounded half up to 2 places for display. The exact values are kept be
 
 ## 9. Deployment
 
-Filled in at deployment.
+Deployed to medharank.com on 2026-12-21, from commit `7cb1e78` on `phase-8-product-costing`. Not merged or pushed.
+
+- **Backups:**
+  - `/root/p82b-20261221-065444/` holds:
+    - `catalog.db`, taken with sqlite `.backup` before the restart
+    - the previous `officein_catalog.py`
+    - row count and content hash of every table, before and after (`table-hashes-*.txt`)
+    - hashes of the main API responses, before and after (`api-*.txt`)
+  - Frontend: `/opt/openplan3d-office/build.bak-20261221-065444`.
+- **Catalogue service:** `officein_catalog.py` installed; `officein-catalog` restarted and active.
+  - Every existing table is identical in row count and content to the backup: `boms` 0, `catalog_categories` 38,
+    `catalog_items` 12, `catalog_skus` 16, `changes` 135, `component_costs` 0, `families` 1, `materials` 21, `parts` 43,
+    `pieces` 34, `product_revisions` 0, `products` 11, `project_assets` 39, `project_meta` 4, `projects` 24, `quotes` 0.
+  - `product_extra_costs` and `product_cost_snapshots` were created empty, and are still empty.
+  - `GET /`, `/items`, `/quotes`, `/families` and `/boms` are byte-identical before and after. `GET /` is what the
+    designer and quotes price the 237 placements from.
+  - `/costs` differs in one field: the hardware kit's BOM unit is now `set` (section 1). That is identical to the
+    result of the same comparison on a copy.
+  - There are no confirmed quotes on live (`quotes` 0), and no component cost records.
+- **Frontend:** built with `BASE_PATH=/officein/plan`, then rsynced with the old `_app/immutable` chunks protected,
+  `chown www-data`, and `openplan3d-office` restarted and active.
+  - `/`, `/costing`, `/parts`, `/configurations` and `/library` return 200 on the service.
+  - Through nginx, without the login, the pages and `/officein/api/catalog/costing` return 401.
+  - No new npm dependency, and no nginx change.
+- **Live check:** read-only, in a browser through an SSH tunnel, with every request other than GET blocked (none was
+  attempted):
+  - Product Costing is in the navigation and lists the 11 configurations, all "No BOM" ("11 without a bill of
+    materials").
+  - A product page says there is no BOM and links to Configurations.
+  - No page errors.
+- **Not done on live:** no BOM was generated, and no cost, additional cost or calculation was recorded.
 
 ## 10. Rollback
 
