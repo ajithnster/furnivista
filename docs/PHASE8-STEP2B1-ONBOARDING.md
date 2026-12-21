@@ -93,3 +93,15 @@ Parts Library type ("made" or "bought") is shown only as a hint for the classifi
 5. **Record component costs** from the completed worksheet: priority 1 first, then 2.
 6. **Enter additional costs** (labour, packaging, ...) per product, then **recalculate** in Product Costing and
    compare with Rockworth's own manufacturing estimates.
+
+## 6. Deployment of the costing change
+
+Deployed to medharank.com on 2026-12-21 from commit `3bf47a3`.
+
+- **Backups:** `/root/p82b1-20261221-070539/` (database, previous server file, table and API hashes) and
+  `/opt/openplan3d-office/build.bak-20261221-070539`.
+- **After the restart:**
+  - Every table is identical in row count and content.
+  - `GET /`, `/items`, `/quotes`, `/families`, `/costs` and `/costing` are byte-identical.
+  - The pages return 200 on the service, and 401 through nginx without the login.
+- **Live still has no records:** 0 BOMs, 0 component costs, 0 calculations and 0 additional costs.
