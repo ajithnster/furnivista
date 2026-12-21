@@ -145,7 +145,7 @@ Checked on a copy of the live database:
 
 ```sh
 systemctl stop officein-catalog
-cp /root/p82a-<stamp>/officein_catalog.py /opt/officein-catalog/officein_catalog.py   # previous code
+cp /root/p82a-20261221-044030/officein_catalog.py /opt/officein-catalog/officein_catalog.py   # previous code
 sudo -u www-data sqlite3 /var/lib/officein-catalog/catalog.db \
   "DROP TRIGGER IF EXISTS component_costs_kept; DROP TRIGGER IF EXISTS component_costs_not_deleted;
    DROP INDEX IF EXISTS component_costs_part; DROP TABLE IF EXISTS component_costs;"
@@ -227,7 +227,32 @@ systemctl start officein-catalog
 
 ## 9. Results and deployment
 
-Filled in at deployment: see the commit and the completion report.
+Code: commit `f6babb0` on `phase-8-costing-foundation` (from `a528013`). Not merged, not pushed.
+
+| Suite | Result |
+|---|---|
+| Step 2A server (`tests/test_officein_component_costs.py`) | 14/14 |
+| Step 2A unit (`component-cost.test.ts`) | 15/15 |
+| Server regressions: catalogue, Parts Library (P4), workstation assembly (P5), parametric (P6), BOM (P7), quotes (P8), Furniture Library, showroom quote | all pass |
+| Frontend unit, all files | 2091/2093. The 2 failures are in `ai-furniture.test.ts` and fail the same way without these changes (pre-existing; Hugging Face client mock) |
+| svelte-check | 0 errors; 1 warning, pre-existing (`canvas` not declared with `$state`) |
+| Browser (section 8) | 13/13 |
+| Placements, BOMs, migration (section 8) | 237 priced placements unchanged; 11 BOMs identical; all 15 tables identical |
+
+Deployed 2026-12-21 (04:40 server time) to medharank.com:
+
+- `officein_catalog.py` → `/opt/officein-catalog/`, `officein-catalog` restarted. The table, index and triggers were
+  created on start. A row-by-row hash of all 15 existing tables before and after is identical
+  (`table-hashes-before.txt`, `table-hashes-after.txt` in the backup). `GET /costs`: 43 components, all pending. No
+  cost record was made on the live database.
+- nginx: `proxy_set_header X-Remote-User $remote_user;` added to `/officein/api/catalog/` in
+  `/etc/nginx/sites-available/medharank`; `nginx -t` passed; reloaded.
+- Frontend: `build-officein` → `/opt/openplan3d-office/build` (old `_app/immutable` chunks kept), `openplan3d-office`
+  restarted. Editor, Parts Library, Furniture Library, Configurations and designer answer 200; every `/officein` path,
+  including the cost API, answers 401 without the login.
+
+Backups: `/root/p82a-20261221-044030` (`catalog.db`, `officein_catalog.py`, `nginx-medharank`, `officein.htpasswd`,
+table hashes) and `/opt/openplan3d-office/build.bak-20261221-044030`.
 
 ## 10. Known limitations and decisions for later
 
