@@ -8,7 +8,7 @@
   import { checkCost, costAccess, costBody, costDraft, costsToday, loadComponentCosts, saveComponentCost, sizeKey,
     type ComponentCosts, type CostDraft, type CostField, type CostRecord, type CostSize } from '$lib/catalog/componentCost';
   import type { Component } from '$lib/catalog/componentQuery';
-  import type { Uom } from '$lib/workstation/workstationBom';
+  import { bomUom } from '$lib/workstation/workstationBom';
   import CostFields from './CostFields.svelte';
 
   let { component, sizes, onsaved }: { component: Component; sizes: CostSize[]; onsaved: (message: string) => void } = $props();
@@ -16,7 +16,7 @@
   let costs = $state<ComponentCosts | null>(null), loadError = $state(''), editing = $state(false), busy = $state(false), error = $state('');
   let draft = $state<CostDraft>(costDraft(''));
   let problems = $state<Partial<Record<CostField, string>>>({});
-  const uom = $derived((component.info.uom || 'pcs') as Uom);
+  const uom = $derived(bomUom(component.id));   // as a BOM counts it (hardware: per set)
 
   $effect(() => {
     const id = component.id;

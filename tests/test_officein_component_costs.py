@@ -146,7 +146,9 @@ class ComponentCostsTest(unittest.TestCase):
         self.refused("hardware", est(status="pending"), "no amount")
         self.refused("hardware", est(status="pending", amount=0), "not zero")
         self.refused("hardware", est(amount=0), "zero needs a note")
-        out = self.post("hardware", est(amount=0, notes="Supplied free with the frame by the supplier."))
+        # The hardware kit is counted per set in a bill of materials (Step 2B: the server now knows it), so per set.
+        self.refused("hardware", est(amount=12), "costed per pcs: give how many pcs make one set")
+        out = self.post("hardware", est(amount=0, unit="set", notes="Supplied free with the frame by the supplier."))
         self.assertEqual(out["current"][0]["amount"], 0)
         # Pending is recorded without an amount and stays distinguishable from zero.
         out = self.post("hardware", {"classification": "purchased", "status": "pending", "effectiveFrom": cat.cost_today()})

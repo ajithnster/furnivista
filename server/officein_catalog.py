@@ -113,6 +113,18 @@ that applied on any date can be looked up. A component with no record is pending
                                   supplierSku?, effectiveFrom, effectiveUntil?, notes?, verifiedAt?, verifiedBy?, reason?,
                                   currencyChange?}: record a cost. 200 → as GET
     POST   /components           may carry cost: {...} (as above) to record the first cost with the new component
+
+Product manufacturing cost (Phase 8 Step 2B: internal, behind the /officein login; never in GET /, a quote or a BOM). Worked
+out here from a kept BOM, the component costs that apply on the costing date and the product's additional manufacturing
+cost lines; a kept calculation (snapshot) is never changed or deleted (the database refuses).
+
+    GET    /costing?type=&status=&recalc=1&family=   every configuration with its BOM and latest calculation
+    GET    /costing/<id>?bom=&at=YYYY-MM-DD   the calculation as it would be now (not kept), the latest kept one and what
+                                          differs, every kept one, the BOMs and the additional cost lines
+    POST   /costing/<id>/calculate    {bom?, at?, note?}: calculate and keep a new snapshot. 200 → it, with its changes
+    GET    /costing/snapshots/<id>    one kept calculation, as it was, with what changed from the one before
+    POST   /costing/<id>/additional   {line?, category, description, amount, currency, basis, status, notes?, effectiveFrom,
+                                       reason?, replaces?} or {line, remove: true, effectiveFrom}: an additional cost line
 """
 import base64
 import contextlib
@@ -194,6 +206,20 @@ CREATE TABLE IF NOT EXISTS component_costs (
 CREATE INDEX IF NOT EXISTS component_costs_part ON component_costs (part, size_key, effective_from);
 CREATE TRIGGER IF NOT EXISTS component_costs_kept BEFORE UPDATE ON component_costs BEGIN SELECT RAISE(ABORT, 'A cost record is never changed: record a new one.'); END;
 CREATE TRIGGER IF NOT EXISTS component_costs_not_deleted BEFORE DELETE ON component_costs BEGIN SELECT RAISE(ABORT, 'A cost record is never deleted.'); END;
+CREATE TABLE IF NOT EXISTS product_extra_costs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, product TEXT NOT NULL, line TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL,
+  amount REAL NOT NULL, currency TEXT NOT NULL, basis TEXT NOT NULL, status TEXT NOT NULL, notes TEXT, effective_from TEXT NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0, reason TEXT, changed_by TEXT, created_at REAL NOT NULL, replaces INTEGER);
+CREATE INDEX IF NOT EXISTS product_extra_costs_product ON product_extra_costs (product, line, effective_from);
+CREATE TRIGGER IF NOT EXISTS product_extra_costs_kept BEFORE UPDATE ON product_extra_costs BEGIN SELECT RAISE(ABORT, 'An additional cost record is never changed: record a new one.'); END;
+CREATE TRIGGER IF NOT EXISTS product_extra_costs_not_deleted BEFORE DELETE ON product_extra_costs BEGIN SELECT RAISE(ABORT, 'An additional cost record is never deleted.'); END;
+CREATE TABLE IF NOT EXISTS product_cost_snapshots (
+  id TEXT PRIMARY KEY, product TEXT NOT NULL, product_revision INTEGER NOT NULL, config_id TEXT, bom TEXT NOT NULL, bom_revision INTEGER NOT NULL,
+  costing_date TEXT NOT NULL, status TEXT NOT NULL, currency TEXT, total REAL, data TEXT NOT NULL, inputs TEXT NOT NULL,
+  calculated_by TEXT, note TEXT, created_at REAL NOT NULL, previous TEXT);
+CREATE INDEX IF NOT EXISTS product_cost_snapshots_product ON product_cost_snapshots (product, created_at);
+CREATE TRIGGER IF NOT EXISTS product_cost_snapshots_kept BEFORE UPDATE ON product_cost_snapshots BEGIN SELECT RAISE(ABORT, 'A product cost calculation is never changed: recalculate instead.'); END;
+CREATE TRIGGER IF NOT EXISTS product_cost_snapshots_not_deleted BEFORE DELETE ON product_cost_snapshots BEGIN SELECT RAISE(ABORT, 'A product cost calculation is never deleted.'); END;
 """
 
 # The categories a new catalogue starts with (editable data: renamed, added to or removed in the library).
@@ -1336,6 +1362,14 @@ FINISH_GROUPS = ("wood", "solid", "metal", "glass", "fabric")
 # Phase 7: what a component is in a manufacturing BOM, and the unit it is counted in.
 BOM_ROLES = ("component", "visual", "process")
 UOMS = ("pcs", "set", "pair", "m", "sqm", "kg")
+# As the BOM code has them (workstationBom.ts BOM_DEFAULTS): how the cost sheet's own lines go into a bill of materials
+# where not a physical component counted in pieces. A component's info overrides them.
+BOM_DEFAULTS = {"scallopCut": {"role": "process"}, "hardware": {"uom": "set"}}
+
+
+def bom_uom(pid, info):
+    """The unit a bill of materials counts the component in (what a cost converts to)."""
+    return (info or {}).get("uom") or BOM_DEFAULTS.get(pid, {}).get("uom") or "pcs"
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -1759,7 +1793,7 @@ def cost_summary(part_row_, pieces, current):
     sized = [r for k, r in current.items() if k]
     info = json.loads(part_row_["info"]) if part_row_["info"] else {}
     out = {"part": part_row_["id"], "name": part_row_["name"], "sku": info.get("sku"), "category": info.get("category"),
-           "subcategory": info.get("subcategory"), "partStatus": part_row_["status"], "uom": info.get("uom") or "pcs",
+           "subcategory": info.get("subcategory"), "partStatus": part_row_["status"], "uom": bom_uom(part_row_["id"], info),
            "current": whole, "sizes": sized}
     latest = whole or (max(sized, key=lambda r: (r["effectiveFrom"], r["id"])) if sized else None)
     out["classification"] = latest["classification"] if latest else None
@@ -1864,7 +1898,7 @@ def check_cost(db, part, body, user, today):
         unit = body.get("unit")
         if unit not in COST_UNITS:
             raise ValueError("The cost unit is per pcs, set, pair, m, sqm or kg.")
-        uom, per = info.get("uom") or "pcs", body.get("perBomUnit")
+        uom, per = bom_uom(part["id"], info), body.get("perBomUnit")
         if unit != uom:
             if per in (None, ""):
                 raise ValueError(f"The component is counted in {uom} in a bill of materials and costed per {unit}: give how many {unit} make one {uom}.")
@@ -1950,6 +1984,470 @@ def add_cost(pid, body, user):
     with _lock, connect() as db:
         record_cost(db, existing_part(db, pid), body, user)
     return component_costs(pid)
+
+
+# ---- Product manufacturing cost (Phase 8 Step 2B: internal, behind the /officein login) ----
+#
+# A product's manufacturing cost is worked out here, never in the browser, from a kept bill of materials (the BOM the
+# Phase 7 code generated and the server keeps unchanged), the component costs that apply on the costing date (Step 2A,
+# costs_at) and the product's additional manufacturing cost lines (labour, machine time, packaging, ... entered by
+# hand; no rate is assumed). The BOM is not regenerated or changed: its lines are its quantities and units.
+#
+#   line cost = BOM quantity × cost per BOM unit (the record's amount, × its perBomUnit when it is costed in another unit)
+#   total     = the BOM lines' costs + the additional costs, per currency (never added across currencies)
+#
+# Status: complete (every cost verified or actual), indicative (all costed, some only estimated), incomplete (a cost is
+# missing: pending, no cost for that size, no conversion, ...; the known part is shown, never as the total) or
+# mixed_currency (costed, but in more than one currency: no single total until the currencies are resolved).
+#
+# A calculation that is kept is a snapshot: what was costed (BOM, revision, the cost records used, the amounts) and its
+# totals. A snapshot is never changed (the database refuses); a recalculation is a new one.
+
+EXTRA_CATEGORIES = ("labour", "machine", "assembly", "packaging", "other")
+EXTRA_BASES = ("per_product", "fixed")
+EXTRA_STATUSES = ("estimated", "actual")
+COSTING_STATUSES = ("complete", "indicative", "incomplete", "mixed_currency")
+COST_GROUPS = ("purchased", "manufactured", "custom", "assembly")
+NOT_MANUFACTURING = re.compile(r"\b(transport|freight|shipping|delivery|installation|install|carriage)\b", re.I)
+
+
+def dec(v):
+    from decimal import Decimal
+    return Decimal(repr(v)) if isinstance(v, float) else Decimal(v)
+
+
+def money(v):
+    """A displayed amount: rounded half up to the currency's 2 places (the exact value is kept beside it)."""
+    from decimal import ROUND_HALF_UP
+    return float(dec(v).quantize(dec("0.01"), rounding=ROUND_HALF_UP))
+
+
+def exact(v):
+    return float(v)
+
+
+def extra_row(r):
+    return {"id": r["id"], "product": r["product"], "line": r["line"], "category": r["category"], "description": r["description"],
+            "amount": r["amount"], "currency": r["currency"], "basis": r["basis"], "status": r["status"], "notes": r["notes"],
+            "effectiveFrom": r["effective_from"], "removed": bool(r["removed"]), "reason": r["reason"], "changedBy": r["changed_by"],
+            "createdAt": r["created_at"], "replaces": r["replaces"]}
+
+
+def extra_records(db, pid):
+    return [extra_row(r) for r in db.execute("SELECT * FROM product_extra_costs WHERE product = ? ORDER BY id", (pid,))]
+
+
+def extras_at(records, at):
+    """The additional cost lines that apply on a date: per line, the latest record effective by then, unless it ends the line."""
+    best = {}
+    for r in records:
+        if r["effectiveFrom"] <= at and (r["line"] not in best or (r["effectiveFrom"], r["id"]) > (best[r["line"]]["effectiveFrom"], best[r["line"]]["id"])):
+            best[r["line"]] = r
+    return sorted((r for r in best.values() if not r["removed"]), key=lambda r: r["id"])
+
+
+def _same_size(rec_size, ln):
+    s, k = ln.get("size"), ln.get("kind")
+    return bool(rec_size and s and k and rec_size.get("kind") == k
+                and all(round(rec_size[a] * 10) == s[b] for a, b in (("w", "l"), ("d", "d"), ("h", "h"))))
+
+
+def cost_line(ln, applying_, uoms, role):
+    """One BOM line costed: the record that applies to its component (for its exact size where costed by size), the cost
+    per BOM unit and the line's cost; or why it cannot be costed. Never a cost of 0 for something unknown."""
+    comp = ln.get("component")
+    qty = ln.get("qty") or 0
+    out = {"line": ln.get("id"), "no": ln.get("no"), "component": comp, "sku": ln.get("sku"), "name": ln.get("name"), "kind": ln.get("kind"),
+           "role": role, "qty": qty, "uom": ln.get("uom") or "pcs", "size": ln.get("size"), "sizeText": ln.get("sizeText") or "",
+           "version": ln.get("version"), "record": None, "classification": None, "basis": None, "costStatus": None,
+           "amount": None, "currency": None, "costUnit": None, "perBomUnit": None, "unitCost": None, "lineCost": None,
+           "state": None, "reason": None}
+
+    def unresolved(reason, rec=None):
+        out.update(state="missing", reason=reason)
+        if rec:
+            out.update(record=rec["id"], classification=rec["classification"], basis=rec["basis"], costStatus=rec["status"])
+        return out
+
+    if role == "visual":                 # drawn only, not made: never costed (the BOM does not count it either)
+        out.update(state="excluded", reason="visual")
+        return out
+    if not comp:
+        return unresolved("identity")
+    recs = applying_.get(comp, {})
+    sized = [r for k, r in recs.items() if k and _same_size(r["size"], ln)]
+    rec = sized[0] if sized else recs.get("")
+    if rec is None:
+        return unresolved("no_size_cost" if any(recs) else "no_cost")
+    out.update(record=rec["id"], classification=rec["classification"], basis=rec["basis"], costStatus=rec["status"])
+    if rec["status"] == "pending":
+        return unresolved("pending", rec)
+    if rec["status"] == "not_applicable":
+        if rec["classification"] == "non_costed" and role != "component":
+            out.update(state="excluded", reason="non_costed")
+            return out
+        # A physical component counted in the BOM cannot be left out by calling it non-costed, and an assembly with no
+        # cost of its own has no parts in this BOM to cost it by: both are missing (a real zero is recorded as zero).
+        return unresolved("non_costed_physical" if rec["classification"] == "non_costed" else "assembly_no_cost", rec)
+    unit, uom = rec["unit"], out["uom"]
+    if unit == uom:
+        factor = dec(1)
+    elif rec["perBomUnit"] and uoms.get(comp) == uom:
+        factor = dec(rec["perBomUnit"])
+    else:
+        return unresolved("conversion", rec)
+    per = dec(rec["amount"]) * factor
+    line = per * dec(qty)
+    out.update(amount=rec["amount"], currency=rec["currency"], costUnit=unit, perBomUnit=rec["perBomUnit"],
+               unitCost=exact(per), lineCost=exact(line), state=rec["status"])
+    return out
+
+
+def cost_product(db, prod, bom, at):
+    """The manufacturing cost of a product from one of its kept BOMs, on a date. Pure reading: nothing is kept."""
+    data = json.loads(bom["data"])
+    lines = data.get("lines") or []
+    others = data.get("excluded") or []
+    comps = {ln.get("component") for ln in lines + others if ln.get("component")}
+    applying_ = costs_at(db, at, comps)
+    uoms = {r["id"]: bom_uom(r["id"], json.loads(r["info"]) if r["info"] else {})
+            for r in db.execute("SELECT id, info FROM parts")}
+    costed = [cost_line(ln, applying_, uoms, "component") for ln in lines]
+    costed += [cost_line(ln, applying_, uoms, ln.get("role") or "process") for ln in others]
+    extras = extras_at(extra_records(db, prod["id"]), at)
+
+    sums = {}
+
+    def add(cur, group, v):
+        t = sums.setdefault(cur, {g: dec(0) for g in COST_GROUPS + ("components", "additional")})
+        t[group] += v
+
+    for c in costed:
+        if c["state"] in ("estimated", "verified"):
+            add(c["currency"], c["classification"] if c["classification"] in COST_GROUPS else "manufactured", dec(c["lineCost"]))
+            add(c["currency"], "components", dec(c["lineCost"]))
+    for e in extras:
+        add(e["currency"], "additional", dec(e["amount"]))
+    missing = [c for c in costed if c["state"] == "missing"]
+    estimated = [c for c in costed if c["state"] == "estimated"] + [e for e in extras if e["status"] == "estimated"]
+    currencies = sorted(sums)
+    if missing:
+        status = "incomplete"
+    elif len(currencies) > 1:
+        status = "mixed_currency"
+    elif estimated:
+        status = "indicative"
+    else:
+        status = "complete"
+    totals = {cur: {**{k: money(v) for k, v in t.items()}, "total": money(t["components"] + t["additional"])} for cur, t in sums.items()}
+    exact_totals = {cur: {**{k: exact(v) for k, v in t.items()}, "total": exact(t["components"] + t["additional"])} for cur, t in sums.items()}
+    single = currencies[0] if len(currencies) == 1 else None
+    final = status in ("complete", "indicative") and single is not None
+    summary = data.get("summary") or {}
+    build = json.loads(prod["build"])
+    cfg = build.get("config") or {}
+    warnings = []
+    if not extras:
+        warnings.append("no_additional")
+    if len(currencies) > 1:
+        warnings.append("mixed_currency")
+    if bom["product_revision"] != prod["revision"]:
+        warnings.append("earlier_revision")
+    return {
+        "product": prod["id"], "name": prod["name"], "productRevision": bom["product_revision"], "currentRevision": prod["revision"],
+        "productStatus": prod["status"], "configId": summary.get("configId") or cfg.get("id") or prod["id"],
+        "use": summary.get("use") or cfg.get("use") or "standard", "family": summary.get("family") or cfg.get("family"),
+        "familyName": summary.get("familyName"),
+        "bom": {"id": bom["id"], "revision": bom["revision"], "productRevision": bom["product_revision"], "status": bom["status"],
+                "createdAt": bom["created_at"], "buildSha": bom["build_sha"], "errors": len((data.get("validation") or {}).get("errors") or [])},
+        "costingDate": at, "status": status, "currencies": currencies, "currency": single,
+        "total": totals[single]["total"] if final else None, "totals": totals, "exact": exact_totals,
+        "lines": costed, "extras": extras,
+        "counts": {"lines": len(costed), "verified": sum(c["state"] == "verified" for c in costed),
+                   "estimated": sum(c["state"] == "estimated" for c in costed), "missing": len(missing),
+                   "excluded": sum(c["state"] == "excluded" for c in costed)},
+        "warnings": warnings,
+    }
+
+
+def costing_inputs(calc):
+    """What a calculation was made from: compared to tell whether a product needs recalculating."""
+    return {"bom": calc["bom"]["id"], "productRevision": calc["productRevision"],
+            "lines": {c["line"]: [c["record"], c["qty"], c["unitCost"], c["state"]] for c in calc["lines"]},
+            "extras": sorted(e["id"] for e in calc["extras"])}
+
+
+def compare_costing(prev, cur):
+    """What changed from one calculation to the next: component costs, newly missing costs, BOM quantities and lines,
+    additional costs and the totals."""
+    if not prev:
+        return None
+    pl, cl = {c["line"]: c for c in prev["lines"]}, {c["line"]: c for c in cur["lines"]}
+    out = {"costs": [], "newlyMissing": [], "nowCosted": [], "quantities": [], "added": [], "removed": [], "additional": [], "totals": {}}
+    for k, c in cl.items():
+        p = pl.get(k)
+        if p is None:
+            out["added"].append({"line": k, "name": c["name"], "qty": c["qty"]})
+            continue
+        if p["qty"] != c["qty"]:
+            out["quantities"].append({"line": k, "name": c["name"], "from": p["qty"], "to": c["qty"], "uom": c["uom"]})
+        if c["state"] == "missing" and p["state"] != "missing":
+            out["newlyMissing"].append({"line": k, "name": c["name"], "reason": c["reason"]})
+        elif p["state"] == "missing" and c["state"] != "missing":
+            out["nowCosted"].append({"line": k, "name": c["name"], "state": c["state"]})
+        elif (p["record"], p["unitCost"], p["currency"], p["state"]) != (c["record"], c["unitCost"], c["currency"], c["state"]):
+            out["costs"].append({"line": k, "name": c["name"], "from": {"unitCost": p["unitCost"], "currency": p["currency"], "state": p["state"], "record": p["record"]},
+                                 "to": {"unitCost": c["unitCost"], "currency": c["currency"], "state": c["state"], "record": c["record"]}})
+    for k, p in pl.items():
+        if k not in cl:
+            out["removed"].append({"line": k, "name": p["name"], "qty": p["qty"]})
+    pe, ce = {e["line"]: e for e in prev["extras"]}, {e["line"]: e for e in cur["extras"]}
+    for k in sorted(set(pe) | set(ce)):
+        a, b = pe.get(k), ce.get(k)
+        if a and b and a["id"] == b["id"]:
+            continue
+        out["additional"].append({"line": k, "description": (b or a)["description"],
+                                  "from": None if not a else {"amount": a["amount"], "currency": a["currency"], "status": a["status"]},
+                                  "to": None if not b else {"amount": b["amount"], "currency": b["currency"], "status": b["status"]}})
+    for cur_ in sorted(set(prev["totals"]) | set(cur["totals"])):
+        a, b = (prev["totals"].get(cur_) or {}).get("total"), (cur["totals"].get(cur_) or {}).get("total")
+        if a != b:
+            out["totals"][cur_] = {"from": a, "to": b}
+    out["status"] = {"from": prev["status"], "to": cur["status"]} if prev["status"] != cur["status"] else None
+    out["changed"] = any(out[k] for k in ("costs", "newlyMissing", "nowCosted", "quantities", "added", "removed", "additional", "totals")) or bool(out["status"])
+    return out
+
+
+def snapshot_row(r, with_data=True):
+    out = {"id": r["id"], "product": r["product"], "productRevision": r["product_revision"], "configId": r["config_id"],
+           "bom": r["bom"], "bomRevision": r["bom_revision"], "costingDate": r["costing_date"], "status": r["status"],
+           "currency": r["currency"], "total": r["total"], "calculatedBy": r["calculated_by"], "note": r["note"],
+           "createdAt": r["created_at"], "previous": r["previous"]}
+    data = json.loads(r["data"])
+    out["totals"] = data["totals"]
+    out["counts"] = data["counts"]
+    if with_data:
+        out["data"] = data
+    return out
+
+
+def existing_product(db, pid):
+    prod = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+    if not prod:
+        raise NotFound("No such product.")
+    return prod
+
+
+def default_bom(db, prod):
+    """The BOM a product is costed from unless one is chosen: the latest of its current revision, else its latest."""
+    return (db.execute("SELECT * FROM boms WHERE product = ? AND product_revision = ? ORDER BY revision DESC LIMIT 1", (prod["id"], prod["revision"])).fetchone()
+            or db.execute("SELECT * FROM boms WHERE product = ? ORDER BY revision DESC LIMIT 1", (prod["id"],)).fetchone())
+
+
+def chosen_bom(db, prod, bid):
+    if bid:
+        bom = db.execute("SELECT * FROM boms WHERE id = ? AND product = ?", (bid, prod["id"])).fetchone()
+        if not bom:
+            raise NotFound("No such bill of materials for this product.")
+        return bom
+    bom = default_bom(db, prod)
+    if not bom:
+        raise ValueError("This product has no bill of materials yet: generate one on the Configurations page first.")
+    return bom
+
+
+def latest_snapshot(db, pid):
+    return db.execute("SELECT * FROM product_cost_snapshots WHERE product = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", (pid,)).fetchone()
+
+
+def recalc_reasons(db, prod, snap, today):
+    """Why a product's latest calculation no longer describes it: another BOM or revision, or the costs that apply
+    today, the BOM's quantities or the additional costs are not those it used."""
+    bom = default_bom(db, prod)
+    if not bom:
+        return []
+    if not snap:
+        return ["never"]
+    reasons = []
+    if snap["bom"] != bom["id"]:
+        reasons.append("bom")
+    if snap["product_revision"] != prod["revision"]:
+        reasons.append("revision")
+    now = costing_inputs(cost_product(db, prod, bom, today))
+    then = json.loads(snap["inputs"])
+    if now["lines"] != then["lines"] and "bom" not in reasons:
+        reasons.append("costs")
+    if now["extras"] != then["extras"]:
+        reasons.append("additional")
+    return reasons
+
+
+def product_type(prod):
+    return (json.loads(prod["build"]).get("config") or {}).get("use") or "standard"
+
+
+def list_costing(query, user=None):
+    """GET /costing: every workstation configuration with its BOM and its latest calculation. Filters: ?type=standard|
+    customer, ?status=complete|indicative|incomplete|mixed_currency|not_calculated|no_bom, ?recalc=1, ?family=<id>."""
+    params = urllib.parse.parse_qs(query)
+    want_type, want_status = (params.get("type") or [None])[0], (params.get("status") or [None])[0]
+    want_family = (params.get("family") or [None])[0]
+    if want_type and want_type not in ("standard", "customer"):
+        raise ValueError("Filter by type: standard or customer.")
+    if want_status and want_status not in COSTING_STATUSES + ("not_calculated", "no_bom"):
+        raise ValueError("Filter by costing status: " + ", ".join(COSTING_STATUSES + ("not_calculated", "no_bom")) + ".")
+    today = cost_today()
+    out = []
+    with connect() as db:
+        for prod in db.execute("SELECT * FROM products ORDER BY name_key"):
+            build = json.loads(prod["build"])
+            cfg = build.get("config") or {}
+            bom = default_bom(db, prod)
+            snap = latest_snapshot(db, prod["id"])
+            reasons = recalc_reasons(db, prod, snap, today) if bom else []
+            row = {"product": prod["id"], "name": prod["name"], "configId": cfg.get("id") or prod["id"], "revision": prod["revision"],
+                   "productStatus": prod["status"], "type": cfg.get("use") or "standard", "family": cfg.get("family"),
+                   "sides": build.get("sides"), "seats": build.get("seats"),
+                   "bom": None if not bom else {"id": bom["id"], "revision": bom["revision"], "productRevision": bom["product_revision"], "status": bom["status"]},
+                   "boms": db.execute("SELECT COUNT(*) FROM boms WHERE product = ?", (prod["id"],)).fetchone()[0],
+                   "latest": None if not snap else snapshot_row(snap, False),
+                   "costingStatus": "no_bom" if not bom else (snap["status"] if snap else "not_calculated"),
+                   "needsRecalc": bool(reasons) and reasons != ["never"], "recalcReasons": reasons}
+            out.append(row)
+        families = {r["id"]: r["name"] for r in db.execute("SELECT id, name FROM families")}
+    for r in out:
+        r["familyName"] = families.get(r["family"])
+    if want_type:
+        out = [r for r in out if r["type"] == want_type]
+    if want_status:
+        out = [r for r in out if r["costingStatus"] == want_status]
+    if want_family:
+        out = [r for r in out if r["family"] == want_family]
+    if (params.get("recalc") or ["0"])[0] in ("1", "true"):
+        out = [r for r in out if r["needsRecalc"]]
+    return {"today": today, "user": user, "canEdit": not COST_EDITORS or user in COST_EDITORS, "products": out}
+
+
+def costing_detail(pid, query="", user=None):
+    """GET /costing/<id>?bom=&at=: the calculation as it would be now (not kept), the latest kept one and what differs,
+    every kept calculation, the product's BOMs and its additional cost lines (those applying, and every record)."""
+    params = urllib.parse.parse_qs(query)
+    bid = (params.get("bom") or [None])[0]
+    today = cost_today()
+    at = cost_date((params.get("at") or [today])[0], "The costing date")
+    with connect() as db:
+        prod = existing_product(db, pid)
+        boms = [bom_row(r, False) for r in db.execute("SELECT * FROM boms WHERE product = ? ORDER BY revision DESC", (pid,))]
+        snaps = [snapshot_row(r, False) for r in db.execute("SELECT * FROM product_cost_snapshots WHERE product = ? ORDER BY created_at DESC, rowid DESC", (pid,))]
+        snap = latest_snapshot(db, pid)
+        extras_all = extra_records(db, pid)
+        current = None
+        if boms or bid:
+            current = cost_product(db, prod, chosen_bom(db, prod, bid), at)
+        latest = snapshot_row(snap) if snap else None
+        return {"product": pid, "name": prod["name"], "revision": prod["revision"], "productStatus": prod["status"], "type": product_type(prod),
+                "today": today, "at": at, "user": user, "canEdit": not COST_EDITORS or user in COST_EDITORS,
+                "boms": boms, "current": current, "latest": latest, "snapshots": snaps,
+                "changes": compare_costing(latest["data"] if latest else None, current) if current else None,
+                "recalcReasons": recalc_reasons(db, prod, snap, today),
+                "extras": extras_at(extras_all, at), "extraHistory": list(reversed(extras_all))}
+
+
+def calculate_costing(pid, body, user):
+    """POST /costing/<id>/calculate {bom?, at?, note?}: work out the cost and keep it as a new snapshot (an earlier one
+    is never replaced). 200 → the snapshot, with what changed from the previous one."""
+    may_edit_costs(user)
+    body = body if isinstance(body, dict) else {}
+    at = cost_date(body.get("at") or cost_today(), "The costing date")
+    note = optional_text(body, "note", "The note", 500)
+    with _lock, connect() as db:
+        prod = existing_product(db, pid)
+        bom = chosen_bom(db, prod, body.get("bom"))
+        calc = cost_product(db, prod, bom, at)
+        prev = latest_snapshot(db, pid)
+        sid = f"pcs-{secrets.token_hex(6)}"
+        db.execute("INSERT INTO product_cost_snapshots (id, product, product_revision, config_id, bom, bom_revision, costing_date, status, currency, "
+                   "total, data, inputs, calculated_by, note, created_at, previous) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (sid, pid, calc["productRevision"], calc["configId"], bom["id"], bom["revision"], at, calc["status"], calc["currency"],
+                    calc["total"], json.dumps(calc), json.dumps(costing_inputs(calc)), user, note, time.time(), prev["id"] if prev else None))
+        row = snapshot_row(db.execute("SELECT * FROM product_cost_snapshots WHERE id = ?", (sid,)).fetchone())
+        record(db, "costing", "product", pid, None, {k: row[k] for k in ("id", "productRevision", "bom", "costingDate", "status", "currency", "total")})
+        row["changes"] = compare_costing(json.loads(prev["data"]) if prev else None, calc)
+        return row
+
+
+def get_snapshot(sid):
+    with connect() as db:
+        r = db.execute("SELECT * FROM product_cost_snapshots WHERE id = ?", (sid,)).fetchone()
+        if not r:
+            raise NotFound("No such product cost calculation.")
+        out = snapshot_row(r)
+        prev = db.execute("SELECT * FROM product_cost_snapshots WHERE id = ?", (r["previous"],)).fetchone() if r["previous"] else None
+        out["changes"] = compare_costing(json.loads(prev["data"]) if prev else None, out["data"])
+        return out
+
+
+def add_extra_cost(pid, body, user):
+    """POST /costing/<id>/additional {line?, category, description, amount, currency, basis, status, notes?, effectiveFrom,
+    reason?, replaces?} or {line, remove: true, effectiveFrom, reason?}: a new record for an additional manufacturing cost
+    line (a new line, a change to one, or its end). Records are never changed. 200 → as GET /costing/<id>."""
+    may_edit_costs(user)
+    if not isinstance(body, dict):
+        raise ValueError("Send the cost line: {category, description, amount, currency, basis, status, effectiveFrom}.")
+    with _lock, connect() as db:
+        existing_product(db, pid)
+        line = body.get("line")
+        prev = None
+        if line is not None:
+            if not isinstance(line, str):
+                raise ValueError("A cost line is named by its id.")
+            prev = db.execute("SELECT * FROM product_extra_costs WHERE product = ? AND line = ? ORDER BY effective_from DESC, id DESC LIMIT 1", (pid, line)).fetchone()
+            if not prev:
+                raise NotFound("No such additional cost line for this product.")
+            seen = body.get("replaces")
+            if seen is not None and seen != prev["id"]:
+                raise Conflict("The cost line was changed elsewhere since you opened it. Reload it and make your change again.")
+        frm = cost_date(body.get("effectiveFrom"), "The effective date")
+        if prev and frm < prev["effective_from"]:
+            raise ValueError(f"This line already has a record from {prev['effective_from']}: a change is effective from then or later.")
+        reason = optional_text(body, "reason", "The reason for the change", 500)
+        if body.get("remove") is True:
+            if not prev:
+                raise ValueError("Name the cost line to remove.")
+            if prev["removed"]:
+                raise ValueError("That cost line has already been removed.")
+            rec = {k: prev[k] for k in ("category", "description", "amount", "currency", "basis", "status", "notes")}
+            rec.update(removed=1)
+        else:
+            cat_ = body.get("category")
+            if cat_ not in EXTRA_CATEGORIES:
+                raise ValueError("The category is direct labour, machine or processing, assembly labour, packaging or other manufacturing cost.")
+            desc = text(body.get("description"), "The description", 160)
+            if NOT_MANUFACTURING.search(desc):
+                raise ValueError("Transport, delivery and installation are commercial costs, not manufacturing costs: they are not added here.")
+            amount = body.get("amount")
+            if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount < 0:
+                raise ValueError("A cost cannot be negative.")
+            amount = number(amount, 0, MAX_PRICE, "The amount")
+            notes = optional_text(body, "notes", "The notes", 2000)
+            if amount == 0 and not notes:
+                raise ValueError("A cost of zero needs a note saying why it is zero.")
+            cur = body.get("currency")
+            if not isinstance(cur, str) or cur.strip().upper() not in ISO_CURRENCIES:
+                raise ValueError("Give the currency as an ISO code (e.g. INR).")
+            if body.get("basis") not in EXTRA_BASES:
+                raise ValueError("The basis is per product or a fixed amount.")
+            if body.get("status") not in EXTRA_STATUSES:
+                raise ValueError("Say whether the amount is estimated or actual.")
+            rec = {"category": cat_, "description": desc, "amount": amount, "currency": cur.strip().upper(), "basis": body["basis"],
+                   "status": body["status"], "notes": notes, "removed": 0}
+        rec.update(product=pid, line=line or f"x-{secrets.token_hex(5)}", effective_from=frm, reason=reason, changed_by=user or optional_text(body, "by", "Your name", 80),
+                   created_at=time.time(), replaces=prev["id"] if prev else None)
+        cols = list(rec)
+        cur_ = db.execute(f"INSERT INTO product_extra_costs ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", [rec[c] for c in cols])
+        row = extra_row(db.execute("SELECT * FROM product_extra_costs WHERE id = ?", (cur_.lastrowid,)).fetchone())
+        record(db, "cost", "product_extra", pid, None if prev is None else extra_row(prev), row)
+    return costing_detail(pid, "", user)
 
 
 def category_row(r):
@@ -2606,6 +3104,14 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/parts/([^/]+)/costs$", path)
             if m:
                 return self.send(200, component_costs(urllib.parse.unquote(m.group(1)), self.path.partition("?")[2]))
+            if path == "/costing":
+                return self.send(200, list_costing(self.path.partition("?")[2], self.user()))
+            m = re.match(r"^/costing/snapshots/(pcs-[0-9a-f]{12})$", path)
+            if m:
+                return self.send(200, get_snapshot(m.group(1)))
+            m = re.match(r"^/costing/([A-Za-z0-9-]{1,40})$", path)
+            if m:
+                return self.send(200, costing_detail(m.group(1), self.path.partition("?")[2], self.user()))
         except NotFound as e:
             return self.error(404, str(e))
         except ValueError as e:
@@ -2731,6 +3237,10 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             pid = urllib.parse.unquote(m.group(1))
             return self.write(lambda: self.send(200, add_cost(pid, self.body(), self.user())))
+        m = re.match(r"^/costing/([A-Za-z0-9-]{1,40})/(calculate|additional)$", path)
+        if m:
+            fn = calculate_costing if m.group(2) == "calculate" else add_extra_cost
+            return self.write(lambda: self.send(200, fn(m.group(1), self.body() if int(self.headers.get("Content-Length") or 0) else {}, self.user())))
         if path == "/products":
             return self.write(lambda: self.send(200, save_product(self.body())))
         if path == "/families":
