@@ -31,6 +31,13 @@ async function sha256(text: string): Promise<string> {
 }
 
 const isAsset = (v: unknown): v is string => typeof v === 'string' && v.length >= ASSET_MIN && v.startsWith('data:');
+/** An asset of the plan: a large data URL anywhere, or a large file kept in the project package (imported 3D models,
+ *  stored as bare base64 under projectPackage.assets: without this they went with the plan on every load and save). */
+const assetIn = (project: Project) => {
+  const packaged = project.projectPackage?.assets;
+  return (holder: unknown, v: unknown): v is string =>
+    isAsset(v) || (!!packaged && holder === packaged && typeof v === 'string' && v.length >= ASSET_MIN && !v.startsWith(REF));
+};
 
 export function createServerStore(endpoint: string, browser: DataStore): DataStore {
   const base = endpoint.replace(/\/+$/, '');
@@ -53,7 +60,8 @@ export function createServerStore(endpoint: string, browser: DataStore): DataSto
   /** The plan as JSON with its large data URLs replaced by asset references, uploading new assets first. */
   async function pack(project: Project): Promise<string> {
     const big = new Set<string>();
-    JSON.stringify(project, (_k, v) => { if (isAsset(v)) big.add(v); return v; });
+    const asset = assetIn(project);
+    JSON.stringify(project, function (_k, v) { if (asset(this, v)) big.add(v); return v; });
     if (hashOf.size > 64) for (const data of [...hashOf.keys()]) if (!big.has(data)) hashOf.delete(data);
     for (const data of big) if (!hashOf.has(data)) hashOf.set(data, await sha256(data));
     const hashes = [...new Set([...big].map(data => hashOf.get(data)!))].filter(h => !known.has(h));
@@ -71,7 +79,7 @@ export function createServerStore(endpoint: string, browser: DataStore): DataSto
         known.add(hash);
       }
     }
-    return JSON.stringify(project, (_k, v) => isAsset(v) ? REF + hashOf.get(v) : v);
+    return JSON.stringify(project, function (_k, v) { return asset(this, v) ? REF + hashOf.get(v) : v; });
   }
 
   /** Swap asset references back for their data. */
