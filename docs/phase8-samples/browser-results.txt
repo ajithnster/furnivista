@@ -1,0 +1,27 @@
+PASS  A1 library products were placed through the editor  — P8 Bench desk 1600, P8 Meeting table 2400, P8 Storage cabinet, P8 Lounge chair, P8 Old cabinet, Arden
+PASS  B1 the plan is saved with every kind of piece  — {"rev":14}
+PASS  C1 the quote button says what it does  — Make a quotation from every product in this plan
+PASS  C2 all six Rockworth chairs are priced from the store price list  — Rockworth Aurex:true Rockworth Clutch GT:true Rockworth Ergion:true Rockworth Ergion Mid Back:true Rockworth Poise:true Rockworth Tryst:true
+PASS  C3 Aurex twice at its 'from' price and once in White at the White price  — 	 | Rockworth Aurex | SKU RW-LC-04-BLK · Black | Rockworth | Store price list · price of 2026-11-23 | 	2	₹15,002	₹30,004 ## 	 | Rockworth Aurex | SKU RW-LC-04-WHT · White | Rockworth | Store price list · price of 2026-11-23 | 	1	₹17,002	₹17,002
+PASS  C4 a saved workstation at its designer price, placed twice: one line, qty 2  —  P6 Ergion 1400 Configuration cfg-mxw85gkh-w60js · revision 1 4-seat double-sided, glass screen; pedestal, wire tray, flip box, name plate; seat 140 cm × 70 cm Workstation price saved in the designer · price of 2026-12-20 2 ₹38,040 ₹76,080
+PASS  C5 a different configuration (a later revision) is its own line  —  P7 Acme revised Configuration cfg-ef4df89963 · revision 2 4-seat double-sided, glass screen; pedestal, wire tray, flip box, name plate; seat 160 cm Workstation price saved in the designer · price of 2026-12-20 1 ₹38,050 ₹38,050
+PASS  C6 a workstation saved before prices were kept is price on request  — Price on request | 3 |  | These products have no price in the catalogue yet. They are part of the quotation but not of the subtotal; their price will be confirmed separately. |  | PICTURE | 	ITEM	QTY	UNIT PRICE	TOTAL |  | 	 | P8 Lounge chair | SKU P8-LOUNGE | 
+PASS  C7 a workstation changed in the plan is price on request (not the saved product's price)
+PASS  C8 library desk: three placed, one line at the catalogue price  —  P8 Bench desk 1600 SKU P8-DESK-1600 OfficeIn, Desk, Steel / laminate Furniture Library price · price of 2026-12-21 3 ₹42,000 ₹1,26,000
+PASS  C9 library meeting table  —  P8 Meeting table 2400 SKU P8-MEET-2400 OfficeIn, Table Furniture Library price · price of 2026-12-21 1 ₹88,500 ₹88,500
+PASS  C10 library storage: the product and its Walnut variant are separate lines at their own prices  —  P8 Storage cabinet SKU P8-STORE Unniyarcha, Cabinet Furniture Library price · price of 2026-12-21 1 ₹5,199 ₹5,199 ##  P8 Storage cabinet – Walnut SKU P8-STORE-WAL Unniyarcha, Cabinet Furniture Library price · price of 2026-12-21 2 ₹6,100 ₹12,200
+PASS  C11 a library chair  —  Arden SKU RW-CHAT-01HB Rockworth, Executive chair, Leather, Black Furniture Library price · price of 2026-12-20 1 ₹1,15,000 ₹1,15,000
+PASS  C12 an unpriced library product is price on request, with no amount
+PASS  C13 a product archived after it was placed is unavailable  — Unavailable | 1 | PICTURE | 	ITEM	QTY	UNIT PRICE	TOTAL |  | 	 | P8 Old cabinet | SKU P8-OLD | This product has been archived and is no longer offered. | 	1	Unavailable
+PASS  C14 the subtotal is the priced lines only  — 584033 vs 584033 (14 lines)
+PASS  C15 lines awaiting a price are said to be outside the subtotal  — Awaiting pricing: 3 — not included in the subtotal.
+PASS  C16 generic pieces are listed as not quoted  — Not catalogue products: 3 plan items
+PASS  C17 the customer's name is required
+PASS  C18 the quote is confirmed and numbered  — OQ-261221-C2BF
+PASS  C19 the PDF has the priced lines, the subtotal and the lines awaiting a price  — quote-OQ-261221-C2BF.pdf
+PASS  C20 saved quotes list it with its priced subtotal and the lines awaiting pricing  — OQ-261221-C2BF 2026-12-21 Asha Rao (P8 test) · Acme Ltd Untitled Project 23 ₹5,84,033 3 awaiting pricing
+PASS  C21 reopened after the price changes, the quote is as confirmed  — 584033  P8 Bench desk 1600 SKU P8-DESK-1600 OfficeIn, Desk, Steel / laminate Furniture Library price · price of 2026-12-21 3 ₹42,000 ₹1,26,000
+PASS  C22 a new quote of the plan uses today's prices (the old one is untouched)  — 689950  P8 Bench desk 1600 SKU P8-DESK-1600 OfficeIn, Desk, Steel / laminate Furniture Library price · price of 2026-12-21 3 ₹99,999 ₹2,99,997
+PASS  C23 the dialog closes with Escape
+PASS  D1 an empty plan says there is nothing to quote
+PASS  E1 no page errors

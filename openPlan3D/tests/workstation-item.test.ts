@@ -220,3 +220,17 @@ it('fills every table of a kind with a workstation product, seats towards the ch
   expect(furniture().filter(f => f.catalogId === 'table_spot')).toHaveLength(3);
   expect(swapTablesForWorkstation('t2', one, {}, false)).toBe(1);
 });
+
+it('sends only designs saved in this browser before the database, never its old copy of a database product', async () => {
+  const { onlyInThisBrowser } = await import('$lib/workstation/workstationLibrary');
+  const build = (name: string) => ({ name, sides: 'single', seats: 4, pedestal: true, privacy: 'none', wireTray: false, flipbox: false, namePlate: false }) as never;
+  const product = (id: string, name: string) => ({ id, build: build(name), partColors: {} });
+  const remote = [product('wsp-2d0290a60e0e', 'B1 6-seat double'), product('wsp-4cc7b0c1cc73', 'B1 4-seat single')];
+  const local = [
+    product('wsp-2d0290a60e0e', 'B1 6-seat double, glass'),    // renamed in the database since: its version stands
+    product('wsp-dd1135f2ced5', 'B1 0-seat single, glass'),     // gone from the database's list: not sent back
+    product('wsp-mxq1abc-x1y2', 'B1 4-seat single'),            // same name as a database product: already there
+    product('wsp-mxq1abd-z9z9', 'Made here offline'),           // only here: added to the database
+  ];
+  expect(onlyInThisBrowser(local, remote).map(p => p.id)).toEqual(['wsp-mxq1abd-z9z9']);
+});

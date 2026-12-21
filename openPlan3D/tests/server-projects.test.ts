@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createServerStore } from '$lib/services/serverProjects';
 import { ProjectConflictError, type DataStore } from '$lib/services/datastore';
 import { createDefaultProject } from '$lib/stores/project';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { roomProject } from './fixtures/project';
+import { webToNative } from '$lib/utils/projectPackageBridge';
 
 /** An in-memory stand-in for server/officein_catalog.py's /projects API. */
 function fakeServer() {
@@ -127,5 +131,69 @@ describe('server project library', () => {
     await store.list();
     await createServerStore('/api/projects', browser).list();
     expect(server.calls.filter(c => c.method === 'PUT').length).toBe(puts);
+  });
+});
+
+describe('server project library: imported 3D models', () => {
+  // A real GLB padded past the asset threshold with an extra chunk (glTF readers ignore unknown chunks).
+  const glb = (() => {
+    const base = readFileSync('tests/fixtures/local-model-textured-box.glb');
+    const pad = Buffer.alloc(8 + 120_000, 7);
+    pad.writeUInt32LE(120_000, 0); pad.writeUInt32LE(0x58585858, 4);
+    const out = Buffer.concat([base, pad]);
+    out.writeUInt32LE(out.length, 8);
+    return out;
+  })();
+  function withModel(name: string) {
+    const value = roomProject(), { plan, mapping } = webToNative(value, undefined);
+    value.name = name;
+    value.customModels = [{ id: 'box', name: 'Box', assetName: 'box.glb', sourceFilename: 'box.glb', sha256: createHash('sha256').update(glb).digest('hex'),
+      byteLength: glb.length, width: 100, depth: 75, height: 50 }];
+    value.projectPackage = { version: 1, native: plan, mapping, assets: { 'assets/box.glb': glb.toString('base64') } };
+    return value;
+  }
+  let server: ReturnType<typeof fakeServer>;
+  beforeEach(() => {
+    server = fakeServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const items = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v),
+      removeItem: (k: string) => void items.delete(k), key: () => null, length: 0 });
+    vi.stubGlobal('indexedDB', {});
+  });
+
+  it('sends a packaged model once as an asset: the plan and its autosaves stay small, and it loads back exactly', async () => {
+    const store = createServerStore('/api/projects', emptyBrowser());
+    const project = withModel('With a model');
+    const encoded = project.projectPackage!.assets['assets/box.glb'];
+    expect(encoded.length).toBeGreaterThan(64 * 1024);
+    await store.load(project.id);
+    await store.save(project);
+    project.name = 'With a model, edited';
+    await store.save(project);
+    expect(server.calls.filter(c => c.method === 'POST' && c.path === '/assets')).toHaveLength(1);
+    expect(Math.max(...server.calls.filter(c => c.method === 'PUT').map(c => c.size))).toBeLessThan(50_000);
+    const stored = server.projects.get(project.id)!.data;
+    expect(stored).not.toContain(encoded.slice(0, 200));
+    expect(JSON.parse(stored).projectPackage.assets['assets/box.glb']).toMatch(/^opasset:[0-9a-f]{64}$/);
+
+    const loaded = await createServerStore('/api/projects', emptyBrowser()).load(project.id);
+    expect(loaded?.projectPackage?.assets['assets/box.glb']).toBe(encoded);
+    expect(loaded?.customModels).toEqual(project.customModels);
+  });
+
+  it('keeps small packaged files in the plan, and reads plans saved before with the model inline', async () => {
+    const project = withModel('Inline before');
+    const small = Buffer.alloc(300, 1).toString('base64');
+    project.projectPackage!.assets['assets/note.bin'] = small;
+    // As stored by the earlier client: everything inline.
+    server.projects.set(project.id, { rev: 1, data: JSON.stringify(project), deleted: false });
+    const store = createServerStore('/api/projects', emptyBrowser());
+    const loaded = (await store.load(project.id))!;
+    expect(loaded.projectPackage?.assets['assets/box.glb']).toBe(project.projectPackage!.assets['assets/box.glb']);
+    await store.save(loaded);
+    const stored = JSON.parse(server.projects.get(project.id)!.data);
+    expect(stored.projectPackage.assets['assets/box.glb']).toMatch(/^opasset:/);
+    expect(stored.projectPackage.assets['assets/note.bin']).toBe(small);
   });
 });

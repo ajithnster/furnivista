@@ -39,11 +39,21 @@ export const librarySyncError = writable<string>('');
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** A product id the database gave (wsp- and 12 hex digits): the product was in the database. */
+const DATABASE_ID = /^wsp-[0-9a-f]{12}$/;
+/** The products only this browser has: designs saved here before the database was reached (an id made here, no
+ *  product of the same id or name there). A product the database gave its id to is never sent back from this
+ *  browser's copy: renamed, archived or deleted there since, the database's version stands. (Matching by name only
+ *  sent a renamed product back under its old name on every load, renaming it again.) */
+export function onlyInThisBrowser(local: WorkstationProduct[], remote: WorkstationProduct[]): WorkstationProduct[] {
+  return local.filter(p => !DATABASE_ID.test(p.id) && !remote.some(r => r.id === p.id || sameName(r.build.name, p.build.name)));
+}
+
 // The database's products become the library; ones only this browser has are added to it.
 let merged = false;
 onCatalog(c => {
   const local = get(workstationProducts), remote = (c.products ?? []).filter(valid);
-  const onlyHere = merged ? [] : local.filter(p => !remote.some(r => sameName(r.build.name, p.build.name)));
+  const onlyHere = merged ? [] : onlyInThisBrowser(local, remote);
   merged = true;
   workstationProducts.set([...remote, ...onlyHere]);
   for (const p of onlyHere) push(p);

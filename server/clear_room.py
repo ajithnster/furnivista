@@ -494,7 +494,15 @@ def make_quote(body: dict) -> dict:
                 "variantId": v["id"], "variant": v["title"] if v["title"] != "Default Title" else "",
                 "sku": v.get("sku"), "unitPrice": v["price"], "qty": qty,
                 "lineTotal": round(v["price"] * qty, 2)}
-        finish = clean_finish(it.get("finish"))
+        f = it.get("finish")
+        if isinstance(f, dict) and set(f) == {"option"}:
+            # A real finish chosen in the Workplace / House plan (#items=…:o-<value>): one of the chosen variant's own
+            # option values (so it is what is priced); the label is built here.
+            if not isinstance(f["option"], str) or f["option"] not in v.get("options", []):
+                raise ValueError("Invalid finish.")
+            finish = {"option": f["option"], "label": "Finish: " + f["option"]}
+        else:
+            finish = clean_finish(f)
         if finish:
             line["finish"] = finish
         lines.append(line)
