@@ -131,16 +131,25 @@ describe('components', () => {
 });
 
 describe('designs and component identity', () => {
-  it('keeps a saved part\'s component through stretching, and names the component of an exact size', () => {
+  it('keeps a saved part\'s component through stretching, and infers no identity from a size (Step 2B.1)', () => {
     const top = placePiece([], 'top', 0, 0, 0);
     const stretched = resizePart({ ...top, id: 'p2' }, 'w', 157);
     const plain: FreePart = { id: 'p3', kind: 'b1Leg', x: 0, y: 0, w: 6, d: 108, h: 72.5, rot: 0 };   // an older design's part
-    const [a, b, c, d] = stampParts([top, stretched, plain, { ...plain, id: 'p4', partId: 'stale', partVersion: 9 }]);
+    const stale = { ...plain, id: 'p4', partId: 'stale', partVersion: 9 };
+    const [a, b, c, d] = stampParts([top, stretched, plain, stale]);
     expect(a).toEqual(top);                                                    // unchanged
+    expect(top.confirmed).toBe(true);                                          // placed from the library: chosen explicitly
     expect(b.partId).toBe('tabletop');                                         // stretched from the tabletop (Phase 5: kept)
-    expect(c.partId).toBe(pieceOf(plain).piece.part);                          // an exact size names its component
-    expect(d.partId).toBe(pieceOf(plain).piece.part);                          // a name that is not this size is corrected
+    expect(c).toEqual(plain);                                                  // unnamed stays unnamed: chosen in the identity review
+    expect(d.partId).toBe(pieceOf(plain).piece.part);                          // resized to exactly another component (all 3 sizes)
     expect(d.partVersion).toBeUndefined();
+    expect(d.confirmed).toBeUndefined();                                       // ... and not confirmed
+    // A size matching another component only on its price dimension (a 185 mm deep tray of a 1401 tray's length) is not it.
+    const tray: FreePart = { id: 'p5', kind: 'wireTray', x: 0, y: 0, w: 112, d: 18.5, h: 15, rot: 0, partId: 'wireTraySingle' };
+    expect(stampParts([tray])[0]).toEqual(tray);
+    // A confirmed part keeps its component whatever its size.
+    const kept = { ...stale, partId: 'tabletop', confirmed: true };
+    expect(stampParts([kept])[0]).toEqual(kept);
   });
   it('places a piece with its component id and the model version it was placed with', () => {
     const before = placePiece([], 'top', 0, 0, 0);

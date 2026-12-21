@@ -97,21 +97,30 @@ export function duplicateOf(p: FreePart, id: string): FreePart {
  *  version, SKU). */
 export function placePiece(parts: FreePart[], kind: PartKind, piece: number, x: number, y: number): FreePart {
   const i = Math.min(piece, PIECES[kind].length - 1);
-  return { ...newPart(kind, nextId(parts), x, y, 0, i), ...componentIdentity(PIECES[kind][i].part) };
+  return { ...newPart(kind, nextId(parts), x, y, 0, i), ...componentIdentity(PIECES[kind][i].part), confirmed: true };
 }
 
 /** Parts as a design is saved with them. A part keeps the component it was placed or replaced as (and the
  *  model version and SKU it had then) while it is at one of that component's sizes, or stretched from one.
- *  A part at exactly another component's size (resized to a standard size, or a stretched size since kept as a
- *  part of its own) becomes that component, as it is now; so does a part that names none yet. */
+ *  Step 2B.1: a size is not proof of what a part physically is, so saving infers no identity:
+ *  - a part whose component was chosen explicitly (confirmed) is never re-linked;
+ *  - a part that names no component stays unnamed (its component is chosen in the configuration's identity review);
+ *  - only a part that names a component and has since been resized to exactly another component's size, in all
+ *    three dimensions (not only the ones its price follows), becomes that component, unconfirmed. */
 export function stampParts(parts: FreePart[]): FreePart[] {
   return parts.map(p => {
-    const { piece, ratio } = pieceOf(p);
-    const exact = ratio === 1 && PARTS[piece.part] ? piece.part : null;
-    if (!exact || exact === p.partId) return p;
+    if (p.confirmed || !p.partId) return p;
+    const exact = exactPieces(p);
+    if (exact.length !== 1 || exact[0] === p.partId || exact.includes(p.partId)) return p;
     const { partId: _id, partVersion: _v, sku: _s, ...rest } = p;
-    return { ...rest, ...componentIdentity(exact) };
+    return { ...rest, ...componentIdentity(exact[0]) };
   });
+}
+
+/** The components with a size exactly this part's in all three dimensions (cm, to 0.05). */
+export function exactPieces(p: Pick<FreePart, 'kind' | 'w' | 'd' | 'h'>): string[] {
+  const same = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  return [...new Set((PIECES[p.kind] ?? []).filter(q => same(q.w, p.w) && same(q.d, p.d) && same(q.h, p.h) && PARTS[q.part]).map(q => q.part))];
 }
 
 /** The part under a point, the one drawn last first; thin parts get a wider margin (tol, cm). */

@@ -1,0 +1,20 @@
+{
+ "b1LegDouble": "Step 2B.1: 50 mm wide in one product, 60 in others; one record covers 2 sizes (60x480x725; 60x1080x725): one SKU per orderable size, or confirm it is one product cut to size",
+ "b1LegDouble-1496-deep": "Step 2B.1: 95 / 96 mm wide",
+ "b1LegDouble-746-deep": "Step 2B.1: 95 / 96 mm wide",
+ "fabricPrivacy": "Step 2B.1: one record covers 2 sizes (1200x25x300; 1200x25x350): one SKU per orderable size, or confirm it is one product cut to size",
+ "flipbox-781x100-397x117": "Step 2B.1: 25 mm thick vs 12 mm for other flipboxes",
+ "glass350-1400x350-1352x360": "Step 2B.1: 29 mm \"thickness\" of 8 mm glass",
+ "modestyDouble-1356x56": "Step 2B.1: 1356 x 1 x 56 mm",
+ "modestyDouble-1356x56-1306x56": "Step 2B.1: 1306 x 1 x 56 mm",
+ "modestyDouble-345x1": "Step 2B.1: 345 x 10 x 1 mm",
+ "modestySingle-1321x735": "Step 2B.1: 735 mm high",
+ "wireTrayDouble-1401": "Step 2B.1: linked trays 185 and 393 mm deep",
+ "wireTraySingle-397": "Step 2B.1: may be a flipbox (397 x 131 x 26)",
+ "glass300": "Step 2B.1: Length to confirm: cost sheet 1050 mm, layout 1200 mm (the SKU carries the sheet size until confirmed)",
+ "glass350": "Step 2B.1: Length to confirm: cost sheet 1050 mm, layout 1200 mm (the SKU carries the sheet size until confirmed)",
+ "modestyDouble": "Step 2B.1: Length to confirm: cost sheet 1050 mm, layout 1120 mm (the SKU carries the sheet size until confirmed)",
+ "modestySingle": "Step 2B.1: Length to confirm: cost sheet 1050 mm, layout 1120 mm (the SKU carries the sheet size until confirmed)",
+ "wireTrayDouble": "Step 2B.1: Length to confirm: cost sheet 1200 mm, layout 1120 mm (the SKU carries the sheet size until confirmed)",
+ "wireTraySingle": "Step 2B.1: Length to confirm: cost sheet 1200 mm, layout 1120 mm (the SKU carries the sheet size until confirmed)"
+}

@@ -249,8 +249,8 @@ export function checkAssembly(parts: FreePart[], catalogue = true): Issue[] {
  *  edge its kind anchors (a top's back edge) stays where it was; identity (id, model version, SKU) of the new
  *  component as it is now. */
 export function replacePart(p: FreePart, kind: PartKind, piece: Piece): FreePart {
-  const { partId: _i, partVersion: _v, sku: _s, ...rest } = p;
-  const next: FreePart = { ...rest, kind, w: piece.w, d: piece.d, h: piece.h, ...(PARTS[piece.part] ? componentIdentity(piece.part) : {}) };
+  const { partId: _i, partVersion: _v, sku: _s, confirmed: _c, ...rest } = p;
+  const next: FreePart = { ...rest, kind, w: piece.w, d: piece.d, h: piece.h, ...(PARTS[piece.part] ? { ...componentIdentity(piece.part), confirmed: true } : {}) };
   if (ATTACH[kind].anchor === 'back') {
     const c = toPlan(p, 0, (piece.d - p.d) / 2);
     next.x = r1(c.x); next.y = r1(c.y);

@@ -95,7 +95,10 @@ export type NumText = string | number | null;
 
 /** The form's fields, as text where the user types. */
 export interface ComponentDraft {
-  name: string; sku: string; manufacturer: string; category: string; subcategory: string; description: string;
+  name: string; sku: string; manufacturer: string; category: string;
+  /** Step 2B.1: Rockworth's official SKU (mapped onto the internal one when known), the manufacturer's own code, and
+   *  whether its physical dimensions are confirmed for manufacturing ('' : not said), with the reason. */
+  officialSku: string; manufacturerSku: string; dimensionStatus: '' | 'verified' | 'pending'; dimensionNote: string; subcategory: string; description: string;
   material: string; finish: string; colour: string; unit: ComponentUnit; l: NumText; w: NumText; h: NumText;
   weight: NumText; unitPrice: NumText; currency: string; image: string | null; model: ComponentModel | null;
   /** Assembly (Phase 5): how its model may be sized and turned, how it is fixed, where it mounts, and the
@@ -128,7 +131,8 @@ const cmToMm = (v: number | undefined) => v === undefined ? undefined : Math.rou
 export function draftOf(c: Component): ComponentDraft {
   const i = c.info;
   return {
-    name: c.name, sku: i.sku ?? '', manufacturer: i.manufacturer ?? '', category: i.category ?? '', subcategory: i.subcategory ?? '',
+    name: c.name, sku: i.sku ?? '', manufacturer: i.manufacturer ?? '',
+    officialSku: i.officialSku ?? '', manufacturerSku: i.manufacturerSku ?? '', dimensionStatus: i.dimensionStatus ?? '', dimensionNote: i.dimensionNote ?? '', category: i.category ?? '', subcategory: i.subcategory ?? '',
     description: i.description ?? '', material: i.material ?? '', finish: i.finish ?? '', colour: i.colour ?? '', unit: i.unit ?? 'mm',
     l: str(i.dimensions?.l), w: str(i.dimensions?.w), h: str(i.dimensions?.h), weight: str(i.weight), unitPrice: str(i.unitPrice),
     currency: i.currency ?? '', image: i.image ?? null, model: i.model ?? null,
@@ -158,6 +162,12 @@ export function checkComponent(d: ComponentDraft, cats: CatalogueCategory[], tak
     if (!SKU_PATTERN.test(d.sku.trim())) e.sku = 'Use 1 to 48 letters, digits, spaces or . _ / # - (starting with a letter or digit).';
     else if (taken.has(d.sku.trim().toLowerCase())) e.sku = 'Another component already has this SKU.';
   }
+  if (d.officialSku.trim()) {
+    if (!SKU_PATTERN.test(d.officialSku.trim())) e.officialSku = 'Use 1 to 48 letters, digits, spaces or . _ / # - (starting with a letter or digit).';
+    else if (taken.has(d.officialSku.trim().toLowerCase())) e.officialSku = 'Another component already has this SKU.';
+  }
+  if (d.manufacturerSku.trim().length > 60) e.manufacturerSku = 'Use at most 60 characters.';
+  if (d.dimensionNote.length > 500) e.dimensionNote = 'Use at most 500 characters.';
   const top = cats.find(c => c.id === d.category && !c.parent);
   if (d.category && !top) e.category = 'Choose a component category.';
   if (d.subcategory && (!d.category || cats.find(c => c.id === d.subcategory)?.parent !== d.category)) e.subcategory = 'The subcategory must belong to the category.';
@@ -198,9 +208,10 @@ export function checkComponent(d: ComponentDraft, cats: CatalogueCategory[], tak
 /** What the server is sent for a draft (blank fields left out). */
 export function infoOf(d: ComponentDraft): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const k of ['sku', 'manufacturer', 'category', 'subcategory', 'description', 'material', 'finish', 'colour'] as const) {
+  for (const k of ['sku', 'officialSku', 'manufacturerSku', 'manufacturer', 'category', 'subcategory', 'description', 'material', 'finish', 'colour', 'dimensionNote'] as const) {
     const v = d[k].trim(); if (v) out[k] = v;
   }
+  if (d.dimensionStatus) out.dimensionStatus = d.dimensionStatus;
   const dims = Object.fromEntries((['l', 'w', 'h'] as const).map(k => [k, num(d[k])]).filter(([, v]) => v !== undefined));
   if (Object.keys(dims).length) { out.dimensions = dims; out.unit = d.unit; }
   const weight = num(d.weight), price = num(d.unitPrice);

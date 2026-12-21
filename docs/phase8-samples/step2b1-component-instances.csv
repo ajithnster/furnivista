@@ -1,0 +1,164 @@
+Product,Product ID,Status,Part,Kind,"Size (mm, w x d x h)",x (cm),y (cm),Rotation,Linkage,Linked / proposed component,Review note
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p1,modesty,8788 x 762 x 318,-3691.9,0,90,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p2,modesty,991 x 51 x 229,-3611.9,515.1,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p3,modesty,991 x 51 x 229,-3611.9,1262.9,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p4,modesty,495 x 152 x 495,-3678.6,-285.8,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p5,modesty,495 x 152 x 495,-3678.6,285.7,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p6,modesty,203 x 203 x 508,-3661.4,285.7,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p7,modesty,203 x 203 x 508,-3661.4,-285.8,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p8,modesty,991 x 51 x 229,-3611.9,-515.1,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p9,modesty,991 x 51 x 229,-3611.9,-1262.9,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p10,modesty,35593 x 9970 x 2464,-1904.9,0,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p11,modesty,35593 x 9970 x 2464,1905.1,0,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p12,wireTray,8763 x 259 x 20,-3672.6,0,90,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p13,wireTray,8763 x 259 x 20,3672.6,0,90,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p14,modesty,8788 x 762 x 318,3691.9,0,90,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p15,modesty,991 x 51 x 229,3611.9,515.1,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p16,modesty,991 x 51 x 229,3611.9,1262.9,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p17,modesty,495 x 152 x 495,3678.6,-285.8,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p18,modesty,495 x 152 x 495,3678.6,285.7,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p19,modesty,203 x 203 x 508,3661.4,285.7,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p20,modesty,203 x 203 x 508,3661.4,-285.8,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p21,modesty,991 x 51 x 229,3611.9,-515.1,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p22,modesty,991 x 51 x 229,3611.9,-1262.9,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p23,midLeg,4953 x 25309 x 18923,0,0,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p24,wireTray,2692 x 1473 x 76,-3449.3,197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p25,wireTray,2692 x 1473 x 76,-360.6,197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p26,wireTray,2692 x 1473 x 76,3449.4,197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p27,wireTray,2692 x 1473 x 76,360.7,197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p28,wireTray,2692 x 1473 x 76,-3449.3,-197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p29,wireTray,2692 x 1473 x 76,-360.6,-197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p30,wireTray,2692 x 1473 x 76,3449.4,-197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p31,wireTray,2692 x 1473 x 76,360.7,-197.4,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p32,flipbox,10086 x 2974 x 635,-1905,280.7,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p33,flipbox,10086 x 2974 x 635,1905,280.7,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p34,flipbox,10086 x 2974 x 635,-1905,-280.7,0,unlinked (archived: kept as is),,
+"B1 0-seat single, glass",wsp-dd1135f2ced5,archived,p35,flipbox,10086 x 2974 x 635,1905,-280.7,0,unlinked (archived: kept as is),,
+"B1 1-seat single, glass",wsp-a34db7d06452,draft,p1,top,1400 x 700 x 25,0,0,0,linked,tabletop-1400x700,
+"B1 1-seat single, glass",wsp-a34db7d06452,draft,p3,b1Leg,50 x 480 x 725,-61.5,0,0,"linked, size not one of its pieces (stretched)",b1LegDouble,
+"B1 1-seat single, glass",wsp-a34db7d06452,draft,p4,b1Leg,50 x 480 x 725,61.5,0,0,"linked, size not one of its pieces (stretched)",b1LegDouble,
+"B1 1-seat single, glass",wsp-a34db7d06452,draft,p5,pedestal,450 x 450 x 650,35,0,0,linked,pedestal,
+"B1 1-seat single, glass",wsp-a34db7d06452,draft,p6,glass,1200 x 8 x 350,1.5,-34.6,0,linked,glass350,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p1,top,1200 x 600 x 25,-0.4,-0.02,0,"unlinked: exact size match, one component",tabletop,"DUPLICATE: same kind, size and position as p12"
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p2,endPanel,25 x 600 x 750,-60.1,-0.02,0,"unlinked: exact size match, one component",endPanel600,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p3,endPanel,25 x 600 x 750,60.85,-0.02,0,"unlinked: exact size match, one component",endPanel600,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p4,b1Leg,60 x 480 x 725,-53.4,-0.02,0,"unlinked: exact size match, one component",b1LegDouble,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p5,b1Leg,60 x 480 x 725,52.6,-0.02,0,"unlinked: exact size match, one component",b1LegDouble,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p6,glass,1200 x 8 x 300,-0.4,-29.62,0,"unlinked: exact size match, one component",glass300,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p7,modesty,1120 x 18 x 450,-0.4,-29.02,0,"unlinked: exact size match, one component",modestySingle,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p8,wireTray,1120 x 120 x 60,-0.4,-22.02,0,"unlinked: exact size match, one component",wireTraySingle,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p9,pedestal,450 x 450 x 650,34.1,-4.52,0,"unlinked: exact size match, one component",pedestal,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p10,flipbox,791 x 100 x 12,-16.9,-21.02,0,"unlinked: NO exact match, manual choice","nearest: flipbox-781x100 (781x100x12), flipbox-781x100-397x117 (397x117x25), flipbox (250x100x12)",791 x 100: 10 mm longer than flipbox-781x100. Manufacturing size unconfirmed (held since Phase 8 quotes)
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p11,namePlate,200 x 15 x 60,39.6,-27.77,0,"unlinked: exact size match, one component",namePlate,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p12,top,1200 x 600 x 25,-0.4,-0.02,0,"unlinked: exact size match, one component",tabletop,"DUPLICATE: same kind, size and position as p1"
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p13,wireTray,1120 x 120 x 60,-0.4,-0.02,0,"unlinked: exact size match, one component",wireTraySingle,
+"B1 2-seat single, glass",wsp-e6714b9fca77,draft,p14,glass,597 x 8 x 300,-61.7,0.18,270,"unlinked: NO exact match, manual choice","nearest: glass300 (1200x8x300), glass350 (1200x8x350), glass350-1400x350 (1400x8x350)","597 x 300 side screen, turned 270 at the left end: cut-to-size glass? Unconfirmed (held since Phase 8 quotes)"
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p1,top,1500 x 750 x 25,-150,37.4,0,linked,tabletop-1400x700-1500x750,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p2,top,1500 x 750 x 25,-150,-37.6,180,linked,tabletop-1400x700-1500x750,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p3,top,1500 x 750 x 25,150,37.6,0,linked,tabletop-1400x700-1500x750,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p4,top,1500 x 750 x 25,150,-37.4,180,linked,tabletop-1400x700-1500x750,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p5,wireTray,1402 x 395 x 97,-150,-0.1,0,"linked, size not one of its pieces (stretched)",wireTrayDouble-1401,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p6,modesty,345 x 10 x 1,-219.6,-0.1,90,linked,modestyDouble-345x1,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p7,b1Leg,96 x 1496 x 732,-220.1,-0.1,0,linked,b1LegDouble-1496-deep,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p8,flipbox,397 x 117 x 25,-150,11,0,linked,flipbox-781x100-397x117,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p9,flipbox,397 x 117 x 25,0,11,0,linked,flipbox-781x100-397x117,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p10,flipbox,397 x 117 x 25,-150,-11.1,0,linked,flipbox-781x100-397x117,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p11,wireTray,1401 x 185 x 150,0,10.3,0,"linked, size not one of its pieces (stretched)",wireTrayDouble-1401,"185 mm deep, 150 high: neither the single (120 deep) nor the double (393 deep) tray. Price-dimension match would link it to wireTrayDouble-1401 by length only: manual choice"
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p12,b1Leg,96 x 746 x 732,-80,-37.6,0,"linked, size not one of its pieces (stretched)",b1LegDouble-746-deep,"96 mm wide; the linked 746-deep piece is 95 mm: 1 mm difference, same depth. Probably the same leg: confirm"
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p13,midLeg,195 x 496 x 732,-75,24.8,0,linked,midLegSingle-496-deep,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p14,wireTray,1402 x 396 x 97,150,0.1,0,"linked, size not one of its pieces (stretched)",wireTrayDouble-1401,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p15,modesty,345 x 10 x 1,219.6,0.1,90,linked,modestyDouble-345x1,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p16,b1Leg,97 x 1496 x 732,220,0.1,0,"linked, size not one of its pieces (stretched)",b1LegDouble-1496-deep,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p17,flipbox,397 x 117 x 25,150,11.1,0,linked,flipbox-781x100-397x117,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p18,flipbox,397 x 117 x 25,150,-11,0,linked,flipbox-781x100-397x117,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p19,b1Leg,96 x 746 x 732,80,-37.5,0,"linked, size not one of its pieces (stretched)",b1LegDouble-746-deep,"96 mm wide; the linked 746-deep piece is 95 mm: 1 mm difference, same depth. Probably the same leg: confirm"
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p20,midLeg,195 x 496 x 732,75,24.9,0,linked,midLegSingle-496-deep,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p21,glass,1352 x 29 x 360,-150.1,0,0,linked,glass350-1400x350-1352x360,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p22,glass,1352 x 29 x 360,0,0,0,linked,glass350-1400x350-1352x360,
+"B1 4-seat double, glass",wsp-c9342f7402d4,draft,p23,glass,1352 x 29 x 360,149.9,0,0,linked,glass350-1400x350-1352x360,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p1,top,1500 x 750 x 25,-225,1.1,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p2,top,1500 x 750 x 25,-75,1.1,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p3,top,1500 x 750 x 25,225,1.1,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p4,top,1500 x 750 x 25,75,1.1,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p5,wireTray,1401 x 185 x 150,-225,-26.1,0,"unlinked: NO exact match, manual choice","nearest: wireTrayDouble-1401 (1401x393x97), wireTrayDouble (1120x240x60), wireTraySingle (1120x120x60)","185 mm deep, 150 high: neither the single (120 deep) nor the double (393 deep) tray. Price-dimension match would link it to wireTrayDouble-1401 by length only: manual choice"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p6,b1Leg,96 x 746 x 732,-295,1.1,0,"unlinked: NO exact match, manual choice","nearest: b1LegDouble-746-deep (95x746x732), b1LegDouble-1496-deep (96x1496x732), b1LegDouble (60x1080x725)","96 mm wide; the linked 746-deep piece is 95 mm: 1 mm difference, same depth. Probably the same leg: confirm"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p7,midLeg,195 x 496 x 732,0,-11.4,0,"unlinked: exact size match, one component",midLegSingle-496-deep,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p8,modesty,1356 x 1 x 56,-225,-34.1,0,"unlinked: exact size match, one component",modestyDouble-1356x56,"1 mm thick, 56 mm high: looks like a line from an imported drawing, not a modesty panel as built. Physical size pending"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p9,wireTray,1401 x 185 x 150,-75,-26.1,0,"unlinked: NO exact match, manual choice","nearest: wireTrayDouble-1401 (1401x393x97), wireTrayDouble (1120x240x60), wireTraySingle (1120x120x60)","185 mm deep, 150 high: neither the single (120 deep) nor the double (393 deep) tray. Price-dimension match would link it to wireTrayDouble-1401 by length only: manual choice"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p10,midLeg,195 x 496 x 732,-150,-11.4,0,"unlinked: exact size match, one component",midLegSingle-496-deep,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p11,modesty,1356 x 1 x 56,-75,-34.1,0,"unlinked: exact size match, one component",modestyDouble-1356x56,"1 mm thick, 56 mm high: looks like a line from an imported drawing, not a modesty panel as built. Physical size pending"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p12,wireTray,1401 x 185 x 150,225,-26.1,0,"unlinked: NO exact match, manual choice","nearest: wireTrayDouble-1401 (1401x393x97), wireTrayDouble (1120x240x60), wireTraySingle (1120x120x60)","185 mm deep, 150 high: neither the single (120 deep) nor the double (393 deep) tray. Price-dimension match would link it to wireTrayDouble-1401 by length only: manual choice"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p13,b1Leg,95 x 746 x 732,295,1.1,0,"unlinked: exact size match, one component",b1LegDouble-746-deep,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p14,modesty,1356 x 1 x 56,225,-34.1,0,"unlinked: exact size match, one component",modestyDouble-1356x56,"1 mm thick, 56 mm high: looks like a line from an imported drawing, not a modesty panel as built. Physical size pending"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p15,wireTray,1401 x 185 x 150,75,-26.1,0,"unlinked: NO exact match, manual choice","nearest: wireTrayDouble-1401 (1401x393x97), wireTrayDouble (1120x240x60), wireTraySingle (1120x120x60)","185 mm deep, 150 high: neither the single (120 deep) nor the double (393 deep) tray. Price-dimension match would link it to wireTrayDouble-1401 by length only: manual choice"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p16,midLeg,195 x 496 x 732,150,-11.4,0,"unlinked: exact size match, one component",midLegSingle-496-deep,
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p17,modesty,1356 x 1 x 56,75,-34.1,0,"unlinked: exact size match, one component",modestyDouble-1356x56,"1 mm thick, 56 mm high: looks like a line from an imported drawing, not a modesty panel as built. Physical size pending"
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p18,modesty,1321 x 22 x 735,-225,-37.5,0,"unlinked: exact size match, one component",modestySingle-1321x735,735 mm high modesty at the rear: plausible full-height modesty; size pending confirmation
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p19,modesty,1321 x 22 x 735,-75,-37.5,0,"unlinked: exact size match, one component",modestySingle-1321x735,735 mm high modesty at the rear: plausible full-height modesty; size pending confirmation
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p20,modesty,1321 x 22 x 735,225,-37.5,0,"unlinked: exact size match, one component",modestySingle-1321x735,735 mm high modesty at the rear: plausible full-height modesty; size pending confirmation
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p21,modesty,1321 x 22 x 735,75,-37.5,0,"unlinked: exact size match, one component",modestySingle-1321x735,735 mm high modesty at the rear: plausible full-height modesty; size pending confirmation
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p22,wireTray,397 x 131 x 26,-225,-25.4,0,"unlinked: exact size match, one component",wireTraySingle-397,Same 397 mm length and position as the 4-seat double's flipboxes (397 x 117 x 25): probably a flipbox saved as a wire tray. Changing the part type changes geometry: decision needed
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p23,wireTray,397 x 131 x 26,-75,-25.4,0,"unlinked: exact size match, one component",wireTraySingle-397,Same 397 mm length and position as the 4-seat double's flipboxes (397 x 117 x 25): probably a flipbox saved as a wire tray. Changing the part type changes geometry: decision needed
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p24,wireTray,397 x 131 x 26,227.5,-27.9,0,"unlinked: exact size match, one component",wireTraySingle-397,Same 397 mm length and position as the 4-seat double's flipboxes (397 x 117 x 25): probably a flipbox saved as a wire tray. Changing the part type changes geometry: decision needed
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p25,wireTray,397 x 131 x 26,75,-25.4,0,"unlinked: exact size match, one component",wireTraySingle-397,Same 397 mm length and position as the 4-seat double's flipboxes (397 x 117 x 25): probably a flipbox saved as a wire tray. Changing the part type changes geometry: decision needed
+B1 4-seat single,wsp-4cc7b0c1cc73,draft,p26,wireTray,397 x 131 x 26,225,-25.4,0,"unlinked: exact size match, one component",wireTraySingle-397,Same 397 mm length and position as the 4-seat double's flipboxes (397 x 117 x 25): probably a flipbox saved as a wire tray. Changing the part type changes geometry: decision needed
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p1,top,1500 x 750 x 25,0,37.5,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p2,top,1500 x 750 x 25,-150,37.5,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p3,top,1500 x 750 x 25,-150,-37.5,180,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p4,top,1500 x 750 x 25,150,37.5,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p5,top,1500 x 750 x 25,150,-37.5,180,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p6,wireTray,1401 x 393 x 97,150,0,0,"unlinked: exact size match, one component",wireTrayDouble-1401,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p7,wireTray,1401 x 393 x 97,-150,0,0,"unlinked: exact size match, one component",wireTrayDouble-1401,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p8,b1Leg,96 x 1496 x 732,-220,0,0,"unlinked: exact size match, one component",b1LegDouble-1496-deep,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p9,b1Leg,96 x 1496 x 732,220,0,0,"unlinked: exact size match, one component",b1LegDouble-1496-deep,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p10,wireTray,1401 x 186 x 150,0,10.3,0,"unlinked: NO exact match, manual choice","nearest: wireTrayDouble-1401 (1401x393x97), wireTrayDouble (1120x240x60), wireTraySingle (1120x120x60)",as above (186 mm deep)
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p11,midLeg,195 x 496 x 732,-75,25,0,"unlinked: exact size match, one component",midLegSingle-496-deep,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p12,modesty,1356 x 1 x 56,0,2.3,0,"unlinked: exact size match, one component",modestyDouble-1356x56,"1 mm thick, 56 mm high: looks like a line from an imported drawing, not a modesty panel as built. Physical size pending"
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p13,b1Leg,95 x 746 x 732,-80,-37.5,0,"unlinked: exact size match, one component",b1LegDouble-746-deep,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p14,midLeg,195 x 496 x 732,75,25,0,"unlinked: exact size match, one component",midLegSingle-496-deep,
+"B1 5-seat double, glass",wsp-f5e08eaad098,draft,p15,b1Leg,95 x 746 x 732,80,-37.5,0,"unlinked: exact size match, one component",b1LegDouble-746-deep,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p1,top,1500 x 750 x 25,0,37.5,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p2,top,1500 x 750 x 25,0,-37.5,180,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p3,top,1500 x 750 x 25,150,37.5,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p4,top,1500 x 750 x 25,150,-37.5,180,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p5,top,1500 x 750 x 25,-150,37.5,0,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p6,top,1500 x 750 x 25,-150,-37.5,180,"unlinked: exact size match, one component",tabletop-1400x700-1500x750,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p7,b1Leg,95 x 1496 x 732,-220,0,0,"unlinked: NO exact match, manual choice","nearest: b1LegDouble-1496-deep (96x1496x732), b1LegDouble (60x1080x725), b1LegDouble-746-deep (95x746x732)",95 mm wide; the 1496-deep piece is 96 mm: probably the same leg: confirm
+B1 6-seat double,wsp-2d0290a60e0e,draft,p8,wireTray,1401 x 393 x 97,0,0,0,"unlinked: exact size match, one component",wireTrayDouble-1401,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p9,wireTray,1401 x 393 x 97,150,0,0,"unlinked: exact size match, one component",wireTrayDouble-1401,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p10,b1Leg,95 x 1496 x 732,220,0,0,"unlinked: NO exact match, manual choice","nearest: b1LegDouble-1496-deep (96x1496x732), b1LegDouble (60x1080x725), b1LegDouble-746-deep (95x746x732)",95 mm wide; the 1496-deep piece is 96 mm: probably the same leg: confirm
+B1 6-seat double,wsp-2d0290a60e0e,draft,p11,wireTray,1401 x 393 x 97,-150,0,0,"unlinked: exact size match, one component",wireTrayDouble-1401,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p12,midLeg,195 x 996 x 732,-75,0,0,"unlinked: exact size match, one component",midLegSingle-496-deep-996-deep,
+B1 6-seat double,wsp-2d0290a60e0e,draft,p13,midLeg,195 x 996 x 732,75,0,0,"unlinked: exact size match, one component",midLegSingle-496-deep-996-deep,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p1,modesty,1120 x 18 x 450,0,-29,0,linked,modestySingle,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p2,flipbox,250 x 100 x 12,0,-21,0,linked,flipbox,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p3,top,1200 x 600 x 25,0,0,0,linked,tabletop,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p4,endPanel,25 x 600 x 750,-61.25,0,0,linked,endPanel600,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p5,endPanel,25 x 600 x 750,61.25,0,0,linked,endPanel600,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p6,glass,1200 x 8 x 300,0,-29.6,0,linked,glass300,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p7,wireTray,1120 x 120 x 60,0,-22,0,linked,wireTraySingle,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p8,namePlate,200 x 15 x 60,40,-27.75,0,linked,namePlate,
+B11 Single Seat Glass Top,wsp-f3c2073dfde8,draft,p9,pedestal,450 x 450 x 650,34.5,-4.5,0,linked,pedestal,
+B12 seater,wsp-818a71ad16d5,draft,p1,top,1200 x 600 x 25,0,0,0,linked,tabletop,"DUPLICATE: same kind, size and position as p12"
+B12 seater,wsp-818a71ad16d5,draft,p2,endPanel,25 x 600 x 750,-61.25,0,0,linked,endPanel600,
+B12 seater,wsp-818a71ad16d5,draft,p3,endPanel,25 x 600 x 750,61.25,0,0,linked,endPanel600,
+B12 seater,wsp-818a71ad16d5,draft,p4,b1Leg,60 x 480 x 725,-53,0,0,linked,b1LegDouble,
+B12 seater,wsp-818a71ad16d5,draft,p5,b1Leg,60 x 480 x 725,53,0,0,linked,b1LegDouble,
+B12 seater,wsp-818a71ad16d5,draft,p9,pedestal,450 x 450 x 650,34.5,-4.5,0,linked,pedestal,
+B12 seater,wsp-818a71ad16d5,draft,p11,namePlate,200 x 15 x 60,40,-27.75,0,linked,namePlate,
+B12 seater,wsp-818a71ad16d5,draft,p12,top,1200 x 600 x 25,0,0,0,linked,tabletop,"DUPLICATE: same kind, size and position as p1"
+B12 seater,wsp-818a71ad16d5,draft,p13,endPanel,25 x 600 x 750,0,0,0,linked,endPanel600,
+B12 seater,wsp-818a71ad16d5,draft,p18,fabric,1200 x 25 x 350,0,-28.1,0,linked,fabricPrivacy,
+B12 seater,wsp-818a71ad16d5,draft,p19,flipbox,250 x 100 x 12,0,0,0,linked,flipbox,
+B12 seater,wsp-818a71ad16d5,draft,p20,wireTray,1120 x 240 x 60,-1.3,17,0,linked,wireTrayDouble,
+new single,wsp-e9a3ea2ee883,draft,p1,top,1200 x 600 x 25,0,0,0,linked,tabletop,
+new single,wsp-e9a3ea2ee883,draft,p2,endPanel,25 x 600 x 750,-61.25,0,0,linked,endPanel600,
+new single,wsp-e9a3ea2ee883,draft,p3,endPanel,25 x 600 x 750,61.25,0,0,linked,endPanel600,
+new single,wsp-e9a3ea2ee883,draft,p4,b1Leg,60 x 480 x 725,-53,0,0,linked,b1LegDouble,
+new single,wsp-e9a3ea2ee883,draft,p5,b1Leg,60 x 480 x 725,53,0,0,linked,b1LegDouble,
+new single,wsp-e9a3ea2ee883,draft,p6,glass,1200 x 8 x 300,0,-29.6,0,linked,glass300,
+new single,wsp-e9a3ea2ee883,draft,p7,modesty,1120 x 18 x 450,0,-29,0,linked,modestySingle,
+new single,wsp-e9a3ea2ee883,draft,p8,wireTray,1120 x 120 x 60,0,-22,0,linked,wireTraySingle,
+new single,wsp-e9a3ea2ee883,draft,p9,pedestal,450 x 450 x 650,34.5,-4.5,0,linked,pedestal,
+new single,wsp-e9a3ea2ee883,draft,p10,flipbox,781 x 100 x 12,1,-21,0,linked,flipbox-781x100,
+new single,wsp-e9a3ea2ee883,draft,p11,namePlate,200 x 15 x 60,40,-27.75,0,linked,namePlate,

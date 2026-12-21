@@ -72,7 +72,10 @@
   const rows = $derived.by((): Row[] => {
     const i = component.info, out: Row[] = [{ label: $t('parts.code'), value: component.id, mono: true }];
     out.push({ label: $t('cat.sku'), value: i.sku ?? '—', mono: !!i.sku });
+    out.push({ label: $t('parts.officialSku'), value: i.officialSku ?? $t('parts.officialSkuNone'), mono: !!i.officialSku });
     if (i.manufacturer) out.push({ label: $t('parts.manufacturer'), value: i.manufacturer });
+    if (i.manufacturerSku) out.push({ label: $t('parts.manufacturerSku'), value: i.manufacturerSku, mono: true });
+    out.push({ label: $t('parts.dimensionStatus'), value: (i.dimensionStatus ? $t(`parts.dimension.${i.dimensionStatus}`) : $t('parts.dimension.unset')) + (i.dimensionNote ? ` · ${i.dimensionNote}` : '') });
     out.push({ label: $t('cat.category'), value: [i.category && cats.get(i.category), i.subcategory && cats.get(i.subcategory)].filter(Boolean).join(' › ') || $t('parts.uncategorised') });
     const s = sizeMm(component, $componentPieces);
     if (s) out.push({ label: $t('parts.sizeLwh'), value: sizeText(s) + (i.dimensions ? '' : ` (${$t('parts.fromLayout')})`) });
@@ -142,7 +145,7 @@
       && (!q || [c.name, c.id, c.info.sku].some(v => v?.toLowerCase().includes(q))));
   });
   function toggleFits(id: string) { draft.fitsWith = draft.fitsWith.includes(id) ? draft.fitsWith.filter(f => f !== id) : [...draft.fitsWith, id]; }
-  const taken = $derived(new Set($components.filter(c => c.id !== component.id && c.info.sku).map(c => c.info.sku!.toLowerCase())));
+  const taken = $derived(new Set($components.filter(c => c.id !== component.id).flatMap(c => [c.info.sku, c.info.officialSku]).filter((v): v is string => !!v).map(v => v.toLowerCase())));
 
   async function pickImage(e: Event) {
     const input = e.currentTarget as HTMLInputElement, file = input.files?.[0];
@@ -365,8 +368,18 @@
       <div class="cp-grid">
         <label><span class="sh-label">{$t('cat.sku')}</span>
           <input class="sh-input mono" id="cp-sku" bind:value={draft.sku} maxlength="48" autocomplete="off" spellcheck="false" aria-invalid={!!p('sku')} aria-describedby={p('sku') ? 'cp-sku-err' : undefined} />{@render err('sku')}</label>
+        <label><span class="sh-label">{$t('parts.officialSku')}</span>
+          <input class="sh-input mono" id="cp-officialSku" bind:value={draft.officialSku} maxlength="48" autocomplete="off" spellcheck="false" aria-invalid={!!p('officialSku')} />{@render err('officialSku')}</label>
         <label><span class="sh-label">{$t('parts.manufacturer')}</span>
           <input class="sh-input" id="cp-manufacturer" bind:value={draft.manufacturer} maxlength="80" aria-invalid={!!p('manufacturer')} />{@render err('manufacturer')}</label>
+        <label><span class="sh-label">{$t('parts.manufacturerSku')}</span>
+          <input class="sh-input mono" id="cp-manufacturerSku" bind:value={draft.manufacturerSku} maxlength="60" autocomplete="off" spellcheck="false" aria-invalid={!!p('manufacturerSku')} />{@render err('manufacturerSku')}</label>
+        <label><span class="sh-label">{$t('parts.dimensionStatus')}</span>
+          <select class="sh-select" id="cp-dimensionStatus" bind:value={draft.dimensionStatus}>
+            <option value="">{$t('parts.dimension.unset')}</option><option value="verified">{$t('parts.dimension.verified')}</option><option value="pending">{$t('parts.dimension.pending')}</option>
+          </select></label>
+        <label><span class="sh-label">{$t('parts.dimensionNote')}</span>
+          <input class="sh-input" id="cp-dimensionNote" bind:value={draft.dimensionNote} maxlength="500" aria-invalid={!!p('dimensionNote')} />{@render err('dimensionNote')}</label>
         <label><span class="sh-label">{$t('cat.category')}</span>
           <select class="sh-select" id="cp-category" bind:value={draft.category} onchange={() => draft.subcategory = ''} aria-invalid={!!p('category')}>
             <option value="">{$t('parts.uncategorised')}</option>
