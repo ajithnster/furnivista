@@ -56,6 +56,8 @@ The furniture catalogue (the Furniture Library: products of any manufacturer, wi
 Pictures and GLB models are kept in the plan assets below (sent there first; an item names them by hash).
 
     GET    /items                    {items, categories}: every catalogue product (archived ones too)
+    POST   /parts/skus               {field: sku | officialSku | manufacturerSku, map: {component: code}, replace?, dryRun?}:
+                                     set codes on many components at once (Step 2B.1), all or nothing, history kept
     POST   /items                    {item}: add a product. 409 when its SKU (or a variant's) is taken
     PUT    /items/<id>               {item, updatedAt}: change it; updatedAt is the version edited, so a product
                                      changed elsewhere since is refused (409) instead of overwritten
@@ -1352,6 +1354,7 @@ def item_row(r):
 COMPONENT_TEXT = {"manufacturer": ("The manufacturer", 80), "description": ("The description", 2000),
                   "material": ("The material", 80), "finish": ("The finish", 80), "colour": ("The colour", 60)}
 COMPONENT_UNITS = ("mm", "cm", "m", "in")
+DIMENSION_STATUSES = ("verified", "pending")
 # Phase 5: how a component's 3D model may be sized in an assembly, and how the component attaches.
 MODEL_FITS = ("fixed", "uniform", "stretch")
 CONNECTIONS = ("bolt", "clamp", "bracket", "cutout", "clip", "freestanding")
@@ -1407,12 +1410,30 @@ def check_component(db, pid, body, old_info):
     if not isinstance(body, dict):
         raise ValueError("Send {info, updatedAt}.")
     out = {}
-    if body.get("sku") not in (None, ""):
-        out["sku"] = sku(body["sku"], "The SKU")
-        clash = next((r["id"] for r in db.execute("SELECT id, info FROM parts WHERE id != ? AND info IS NOT NULL", (pid,))
-                      if (json.loads(r["info"]).get("sku") or "").lower() == out["sku"].lower()), None)
-        if clash:
-            raise Conflict(f"Another component ({clash}) already has the SKU {out['sku']}.")
+    # Step 2B.1: the internal SKU (sku) and Rockworth's official SKU (officialSku, mapped onto it when known) are both
+    # unique across components, and neither may be another component's SKU of either kind. The manufacturer's or
+    # supplier's own code (manufacturerSku) is kept apart and is not unique.
+    others = {}
+    for r in db.execute("SELECT id, info FROM parts WHERE id != ? AND info IS NOT NULL", (pid,)):
+        i = json.loads(r["info"])
+        for k in ("sku", "officialSku"):
+            if i.get(k):
+                others.setdefault(i[k].lower(), r["id"])
+    for key, what in (("sku", "The SKU"), ("officialSku", "The Rockworth SKU")):
+        if body.get(key) not in (None, ""):
+            out[key] = sku(body[key], what)
+            if out[key].lower() in others:
+                raise Conflict(f"Another component ({others[out[key].lower()]}) already has the SKU {out[key]}.")
+    if body.get("manufacturerSku") not in (None, ""):
+        out["manufacturerSku"] = text(body["manufacturerSku"], "The manufacturer's SKU", 60)
+    # Step 2B.1: whether its physical dimensions are confirmed for manufacturing (pending: kept as recorded, not used
+    # as verified), with the reason.
+    if body.get("dimensionStatus") not in (None, ""):
+        if body["dimensionStatus"] not in DIMENSION_STATUSES:
+            raise ValueError("The dimensions are verified or pending.")
+        out["dimensionStatus"] = body["dimensionStatus"]
+    if body.get("dimensionNote") not in (None, ""):
+        out["dimensionNote"] = text(body["dimensionNote"], "The note on its dimensions", 500)
     for key, (what, most) in COMPONENT_TEXT.items():
         v = optional_text(body, key, what, most)
         if v is not None:
@@ -1591,6 +1612,60 @@ def update_component(pid, body):
         row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
         record(db, "update", "component", pid, part_row(old), row)
         return row
+
+
+SKU_FIELDS = {"sku": "internal SKU", "officialSku": "Rockworth SKU", "manufacturerSku": "manufacturer's SKU"}
+
+
+def map_skus(body):
+    """Step 2B.1: set one kind of SKU on many components at once ({field, map: {component: code}, replace?, dryRun?}):
+    internal SKUs now, Rockworth's official ones when they are known. All or nothing; each change is recorded with the
+    component as it was. A component that already has a different code keeps it unless replace is true."""
+    if not isinstance(body, dict) or body.get("field") not in SKU_FIELDS or not isinstance(body.get("map"), dict):
+        raise ValueError("Send {field: sku | officialSku | manufacturerSku, map: {component: code}}.")
+    field, mapping, replace = body["field"], body["map"], body.get("replace") is True
+    if not 0 < len(mapping) <= 500:
+        raise ValueError("Map 1 to 500 components.")
+    now = time.time()
+    with _lock, connect() as db:
+        rows = {r["id"]: r for r in db.execute("SELECT * FROM parts")}
+        unknown = [k for k in mapping if k not in rows]
+        if unknown:
+            raise NotFound(f"No such component: {unknown[0]}.")
+        codes = {}
+        for pid, code in mapping.items():
+            code = text(code, f"{pid}: the {SKU_FIELDS[field]}", 60) if field == "manufacturerSku" else sku(code, f"{pid}: the {SKU_FIELDS[field]}")
+            codes[pid] = code
+        if field != "manufacturerSku":
+            lower = [c.lower() for c in codes.values()]
+            twice = next((c for c in codes.values() if lower.count(c.lower()) > 1), None)
+            if twice:
+                raise Conflict(f"The SKU {twice} is given to more than one component.")
+        out, unchanged, refused = [], [], []
+        for pid, code in codes.items():
+            info = json.loads(rows[pid]["info"]) if rows[pid]["info"] else {}
+            have = info.get(field)
+            if have == code:
+                unchanged.append(pid)
+            elif have and not replace:
+                refused.append({"component": pid, "has": have, "given": code})
+        if refused:
+            raise Conflict(f"{refused[0]['component']} already has the {SKU_FIELDS[field]} {refused[0]['has']}: send replace to change it.")
+        for pid, code in codes.items():
+            if pid in unchanged:
+                continue
+            old = rows[pid]
+            info = json.loads(old["info"]) if old["info"] else {}
+            new_info = check_component(db, pid, {**info, field: code}, info)
+            out.append({"component": pid, "from": info.get(field), "to": code})
+            if body.get("dryRun") is True:
+                continue
+            stamp = max(now, old["updated_at"] + 0.001)
+            db.execute("UPDATE parts SET info = ?, updated_at = ? WHERE id = ?", (json.dumps(new_info), stamp, pid))
+            record(db, "update", "component", pid, part_row(old), part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone()))
+        if body.get("dryRun") is True:
+            db.rollback()
+        return {"field": field, "changed": out, "unchanged": unchanged, "dryRun": body.get("dryRun") is True}
 
 
 def change_piece(pid, body, remove=False):
@@ -3241,6 +3316,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.write(lambda: self.send(200, create_quote(self.body(MAX_QUOTE_BODY))), QUOTES_PER_IP_HOUR)
         if path == "/parts":
             return self.write(lambda: self.send(200, add_parts(self.body())))
+        if path == "/parts/skus":
+            return self.write(lambda: self.send(200, map_skus(self.body())))
         if path == "/components":
             return self.write(lambda: self.send(200, add_component(self.body(), self.user())))
         m = re.match(r"^/parts/([^/]+)/costs$", path)

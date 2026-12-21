@@ -126,6 +126,17 @@ function takeProduct(p: StoredProduct) {
   catalogData.update(c => c && { ...c, products: c.products.some(q => q.id === p.id) ? c.products.map(q => q.id === p.id ? p : q) : [...c.products, p] });
   for (const fn of listeners) { const c = get(catalogData); if (c) fn(c); }
 }
+/** Step 2B.1: save a configuration's reviewed component identities (only the parts' identity changes). A draft's
+ *  revision is first submitted, so it is kept exactly as it was (submitting does not approve it), and the identities are
+ *  saved as its next revision, a draft; a submitted, approved or superseded one gets its next revision directly. */
+export async function saveIdentities(p: StoredProduct | { id: string; status?: ConfigStatus; build: WorkstationBuild; partColors: Record<string, string> },
+  build: WorkstationBuild, by?: string): Promise<StoredProduct> {
+  if (p.status === 'archived') throw new Error('An archived configuration is kept as it is.');
+  if ((p.status ?? 'draft') === 'draft') await setProductStatus(p.id, 'submitted', { by, note: 'Kept as it was before its component identities were reviewed (Step 2B.1).' });
+  const saved: StoredProduct = await saveProductRemote({ id: p.id, name: build.name ?? "", build, partColors: p.partColors, newRevision: true });
+  takeProduct(saved);
+  return saved;
+}
 /** Move a configuration through its lifecycle (submit, approve, return to draft, supersede, archive, restore). */
 export async function setProductStatus(productId: string, status: ConfigStatus | 'restore', o: { by?: string; note?: string; revision?: number } = {}): Promise<StoredProduct> {
   const p: StoredProduct = await request(`/products/${id(productId)}/status`, { method: 'POST', body: JSON.stringify({ status, ...o }) });

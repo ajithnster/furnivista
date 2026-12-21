@@ -7,6 +7,8 @@
   import { t, type TranslationKey } from '$lib/i18n';
   import Icon from '$lib/components/shell/Icon.svelte';
   import BomView from './BomView.svelte';
+  import BomReadinessPanel from './BomReadinessPanel.svelte';
+  import ComponentIdentityReview from './ComponentIdentityReview.svelte';
   import { cloneProduct, finaliseBom, listBoms, productFamilies, productRevisions, saveBom, setProductStatus,
     type ConfigStatus, type ProductRevision, type StoredBom } from '$lib/workstation/workstationCatalog';
   import { isFrozen, workstationProductThumbnail, type WorkstationProduct } from '$lib/workstation/workstationLibrary';
@@ -234,6 +236,9 @@
       </table>
     </section>
   {/if}
+
+  <BomReadinessPanel {product} {family} />
+  {#if (product.build as WorkstationConfig).parts?.length}<ComponentIdentityReview {product} {who} />{/if}
 
   <section class="sh-card boms" aria-labelledby="cd-boms">
     <h3 id="cd-boms">{$t('bom.titlePlural')}</h3>

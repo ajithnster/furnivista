@@ -58,7 +58,11 @@ export interface Part {
  *  fits an assembly. The full description is componentQuery's ComponentInfo. */
 export interface PartModel { hash: string; filename: string; bytes: number; width?: number; depth?: number; height?: number }
 export interface PartInfo {
-  sku?: string; model?: PartModel; modelVersion?: number; modelHistory?: (PartModel & { version: number; replacedAt: number })[];
+  sku?: string;
+  /** Step 2B.1: Rockworth's official SKU (mapped onto the internal sku when known; both unique), the manufacturer's own
+   *  code (not unique), and whether its physical dimensions are confirmed for manufacturing, with the reason. */
+  officialSku?: string; manufacturerSku?: string; dimensionStatus?: 'verified' | 'pending'; dimensionNote?: string;
+  model?: PartModel; modelVersion?: number; modelHistory?: (PartModel & { version: number; replacedAt: number })[];
   /** How its model may be sized in an assembly: fixed (its own size only), uniform (scaled, proportions kept),
    *  stretch (along the sizes its kind stretches); and a turn for a model drawn facing another way. */
   modelFit?: 'fixed' | 'uniform' | 'stretch'; modelTurn?: 90 | 180 | 270;
@@ -201,6 +205,9 @@ export interface FreePart {
    *  last replaced (Phase 4/5). Kept through moves, turns and copies; older designs have none. Costing takes
    *  the size (pieceOf), and the component where two components share a size. */
   partId?: string; partVersion?: number; sku?: string;
+  /** Step 2B.1: its component was chosen explicitly (placed or replaced from the Parts Library, or confirmed in a
+   *  configuration's component identity review), not inferred from its size. Saving never re-links such a part. */
+  confirmed?: boolean;
   /** The standard frame's slot it was put down in (top:f:0, end:L, spine:1, seat:b:0, …): a standard build's
    *  parts have one; parts laid out freely have none. */
   slot?: string;
