@@ -99,6 +99,20 @@ Environment:
     PROJECT_WRITES_PER_IP_HOUR  default 20000 (autosaves; an office may share one address)
     LEGACY_PRODUCTS_FILE  default /var/www/officein/products.json (the store products of the original quote page)
     QUOTES_PER_IP_HOUR    default 60
+    COST_EDITORS          optional: login names (comma separated) allowed to record component costs. Unset: anyone
+                          behind the /officein login (nginx passes the login name as X-Remote-User)
+
+Component costs (Phase 8 Step 2A: internal, behind the /officein login; never in GET /, a quote or a BOM). What a
+component costs to buy or make is kept apart from the designer's part prices, a Furniture Library price and a quote.
+Each change is a new effective-dated record; a record is never changed or deleted (the database refuses), so the cost
+that applied on any date can be looked up. A component with no record is pending: never counted as zero.
+
+    GET    /costs?classification=&status=&incomplete=1   every component with its current cost (filters optional)
+    GET    /parts/<id>/costs?at=YYYY-MM-DD  {current, scheduled, history}: the cost that applies (today, or on that date)
+    POST   /parts/<id>/costs     {classification, basis?, status, amount?, currency?, unit?, perBomUnit?, size?, supplier?,
+                                  supplierSku?, effectiveFrom, effectiveUntil?, notes?, verifiedAt?, verifiedBy?, reason?,
+                                  currencyChange?}: record a cost. 200 → as GET
+    POST   /components           may carry cost: {...} (as above) to record the first cost with the new component
 """
 import base64
 import contextlib
@@ -171,6 +185,15 @@ CREATE TABLE IF NOT EXISTS catalog_items (
 CREATE TABLE IF NOT EXISTS catalog_skus (sku_key TEXT PRIMARY KEY, item TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS quotes (number TEXT PRIMARY KEY, created_at REAL NOT NULL, project TEXT, data TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS quotes_unchanged BEFORE UPDATE ON quotes BEGIN SELECT RAISE(ABORT, 'A quote is never changed.'); END;
+CREATE TABLE IF NOT EXISTS component_costs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, part TEXT NOT NULL, size_key TEXT NOT NULL DEFAULT '', size TEXT,
+  classification TEXT NOT NULL, basis TEXT, status TEXT NOT NULL, amount REAL, currency TEXT, unit TEXT, per_bom_unit REAL,
+  supplier TEXT, supplier_sku TEXT, effective_from TEXT NOT NULL, effective_until TEXT, notes TEXT,
+  verified_at TEXT, verified_by TEXT, reason TEXT, changed_by TEXT, created_at REAL NOT NULL,
+  replaces INTEGER, prev_amount REAL, prev_currency TEXT, prev_status TEXT);
+CREATE INDEX IF NOT EXISTS component_costs_part ON component_costs (part, size_key, effective_from);
+CREATE TRIGGER IF NOT EXISTS component_costs_kept BEFORE UPDATE ON component_costs BEGIN SELECT RAISE(ABORT, 'A cost record is never changed: record a new one.'); END;
+CREATE TRIGGER IF NOT EXISTS component_costs_not_deleted BEFORE DELETE ON component_costs BEGIN SELECT RAISE(ABORT, 'A cost record is never deleted.'); END;
 """
 
 # The categories a new catalogue starts with (editable data: renamed, added to or removed in the library).
@@ -1572,12 +1595,14 @@ def component_id(db, name):
     return pid
 
 
-def add_component(body):
+def add_component(body, user=None):
     """A new component: the part (bought in at a price, or not costed), the standard size the designer lays it out
     at (a piece of a part kind) and its library description, in one change. Cost-sheet (made) parts and their
-    recipes stay with the sheet."""
+    recipes stay with the sheet. With cost: {...}, its first cost record too (Step 2A), checked as POST /parts/<id>/costs."""
     if not isinstance(body, dict):
         raise ValueError("Send {name, kind, w, d, h, make, price?, info?}.")
+    if body.get("cost") is not None:
+        may_edit_costs(user)
     name = text(body.get("name"), "The component name", 120)
     kind = body.get("kind")
     if kind not in PART_KINDS:
@@ -1605,8 +1630,11 @@ def add_component(body):
                 "labour": None, "other": None, "priceDouble": price, "priceSingle": price, "basedOn": None}
         insert_part(db, part, "library", info)
         db.execute("INSERT OR IGNORE INTO pieces (part, kind, w, d, h) VALUES (?,?,?,?,?)", (pid, kind, dims["w"], dims["d"], dims["h"]))
-        row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
+        raw = db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone()
+        row = part_row(raw)
         record(db, "add", "component", pid, None, {**row, "piece": {"kind": kind, **dims}})
+        if body.get("cost") is not None:
+            record_cost(db, raw, body["cost"], user)   # a refused cost refuses the component too (one transaction)
         out = catalog(db)
         out["added"] = pid
         return out
@@ -1620,6 +1648,308 @@ def set_component_status(pid, status):
         row = part_row(db.execute("SELECT * FROM parts WHERE id = ?", (pid,)).fetchone())
         record(db, "archive" if status == "archived" else "restore", "component", pid, part_row(old), row)
         return row
+
+
+# ---- Component costs (Phase 8 Step 2A) ----
+# What a component costs the business, kept apart from what the designer prices it at (parts.price_double/single), its
+# supplier list price (info.unitPrice), a Furniture Library price and a quote: none of those is read or changed here.
+# Every change is a new record, effective from a date; records are never changed or deleted (triggers refuse), and
+# the record that applies on a date is the latest one effective by then. A component without one is pending: never 0.
+
+COST_CLASSES = ("purchased", "manufactured", "custom", "assembly", "non_costed")
+COST_BASES = ("fixed", "size", "quoted")
+COST_STATUSES = ("pending", "estimated", "verified", "not_applicable")
+COST_UNITS = UOMS
+COST_TIMEZONE = os.environ.get("COST_TIMEZONE", "Asia/Kolkata")
+COST_EDITORS = {u.strip() for u in os.environ.get("COST_EDITORS", "").split(",") if u.strip()}
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# ISO 4217 codes in use (no automatic conversion between them: costs in different currencies stay apart).
+ISO_CURRENCIES = set("""AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD
+CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG
+HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK
+MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD
+SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV
+WST XAF XCD XOF XPF YER ZAR ZMW ZWL""".split())
+
+
+class Forbidden(Exception):
+    pass
+
+
+def cost_today():
+    """Today's date where the business is (records are effective from a calendar date, not a moment)."""
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime
+        return datetime.datetime.now(ZoneInfo(COST_TIMEZONE)).strftime("%Y-%m-%d")
+    except Exception:   # no time zone data: the server's own date
+        return time.strftime("%Y-%m-%d")
+
+
+def cost_date(v, what, optional=False):
+    if v in (None, "") and optional:
+        return None
+    import datetime
+    try:
+        if not isinstance(v, str) or not DATE.match(v):
+            raise ValueError
+        d = datetime.date.fromisoformat(v)
+    except ValueError:
+        raise ValueError(f"{what} must be a date (YYYY-MM-DD).") from None
+    if not datetime.date(2000, 1, 1) <= d <= datetime.date(2100, 12, 31):
+        raise ValueError(f"{what} must be between 2000 and 2100.")
+    return v
+
+
+def size_key(size):
+    return "" if not size else f"{size['kind']}:{size['w']:g}x{size['d']:g}x{size['h']:g}"
+
+
+def cost_row(r):
+    out = {"id": r["id"], "part": r["part"], "size": json.loads(r["size"]) if r["size"] else None,
+           "classification": r["classification"], "basis": r["basis"], "status": r["status"], "amount": r["amount"],
+           "currency": r["currency"], "unit": r["unit"], "perBomUnit": r["per_bom_unit"], "supplier": r["supplier"],
+           "supplierSku": r["supplier_sku"], "effectiveFrom": r["effective_from"], "effectiveUntil": r["effective_until"],
+           "notes": r["notes"], "verifiedAt": r["verified_at"], "verifiedBy": r["verified_by"], "reason": r["reason"],
+           "changedBy": r["changed_by"], "createdAt": r["created_at"], "replaces": r["replaces"]}
+    if r["replaces"] is not None:
+        out["previous"] = {"amount": r["prev_amount"], "currency": r["prev_currency"], "status": r["prev_status"]}
+    return out
+
+
+def cost_records(db, part=None):
+    q, args = "SELECT * FROM component_costs", ()
+    if part is not None:
+        q, args = q + " WHERE part = ?", (part,)
+    return [cost_row(r) for r in db.execute(q + " ORDER BY id", args)]
+
+
+def applying(records, at):
+    """The records that apply on a date, one per size (the component as a whole is size ""): the latest effective by
+    then (a later record for the same date corrects an earlier one); none when it had expired by then."""
+    best = {}
+    for r in records:
+        if r["effectiveFrom"] > at:
+            continue
+        k = size_key(r["size"])
+        if k not in best or (r["effectiveFrom"], r["id"]) > (best[k]["effectiveFrom"], best[k]["id"]):
+            best[k] = r
+    return {k: r for k, r in best.items() if not r["effectiveUntil"] or r["effectiveUntil"] >= at}
+
+
+def costs_at(db, at=None, parts=None):
+    """For costing code (Step 2B): {part: {size key: record}} of the costs that apply on a date (default today).
+    A part or size missing from it has no cost then (pending), which is not zero."""
+    at = at or cost_today()
+    by_part = {}
+    for r in cost_records(db):
+        if parts is None or r["part"] in parts:
+            by_part.setdefault(r["part"], []).append(r)
+    return {p: applying(rs, at) for p, rs in by_part.items()}
+
+
+COST_RANK = {"pending": 0, "estimated": 1, "verified": 2, "not_applicable": 2}
+
+
+def cost_summary(part_row_, pieces, current):
+    """What the Parts Library shows for a component: its classification, the status of its cost as a whole (a
+    size-based cost is as complete as its least complete size; a size without a cost is pending) and whether it
+    still needs costing."""
+    whole = current.get("")
+    sized = [r for k, r in current.items() if k]
+    info = json.loads(part_row_["info"]) if part_row_["info"] else {}
+    out = {"part": part_row_["id"], "name": part_row_["name"], "sku": info.get("sku"), "category": info.get("category"),
+           "subcategory": info.get("subcategory"), "partStatus": part_row_["status"], "uom": info.get("uom") or "pcs",
+           "current": whole, "sizes": sized}
+    latest = whole or (max(sized, key=lambda r: (r["effectiveFrom"], r["id"])) if sized else None)
+    out["classification"] = latest["classification"] if latest else None
+    if whole and whole["basis"] != "size":
+        status = whole["status"]
+    elif latest:
+        keys = {size_key({"kind": p["kind"], "w": p["w"], "d": p["d"], "h": p["h"]}) for p in pieces}
+        statuses = [current[k]["status"] if k in current else "pending" for k in keys] or [latest["status"]]
+        status = min(statuses, key=lambda s: COST_RANK[s])
+    else:
+        status = "pending"
+    out["costStatus"] = status
+    out["incomplete"] = out["classification"] is None or status in ("pending", "estimated")
+    return out
+
+
+def list_costs(query, user=None):
+    """GET /costs: every component with its current cost; ?classification= (or unclassified), ?status=, ?incomplete=1.
+    With the login name (who a verified cost will be recorded as) and whether that login may record costs."""
+    params = urllib.parse.parse_qs(query)
+    want_class, want_status = (params.get("classification") or [None])[0], (params.get("status") or [None])[0]
+    if want_class and want_class not in COST_CLASSES + ("unclassified",):
+        raise ValueError("Filter by a cost classification: " + ", ".join(COST_CLASSES + ("unclassified",)) + ".")
+    if want_status and want_status not in COST_STATUSES:
+        raise ValueError("Filter by a cost status: " + ", ".join(COST_STATUSES) + ".")
+    with connect() as db:
+        current = costs_at(db)
+        pieces = {}
+        for p in db.execute("SELECT * FROM pieces"):
+            pieces.setdefault(p["part"], []).append(p)
+        out = [cost_summary(r, pieces.get(r["id"], []), current.get(r["id"], {}))
+               for r in db.execute("SELECT * FROM parts ORDER BY created_at, rowid")]
+    if want_class:
+        out = [c for c in out if (c["classification"] or "unclassified") == want_class]
+    if want_status:
+        out = [c for c in out if c["costStatus"] == want_status]
+    if (params.get("incomplete") or ["0"])[0] in ("1", "true"):
+        out = [c for c in out if c["incomplete"]]
+    return {"today": cost_today(), "user": user, "canEdit": not COST_EDITORS or user in COST_EDITORS, "components": out}
+
+
+def component_costs(pid, query=""):
+    """GET /parts/<id>/costs: the costs that apply (today or ?at=), those effective later, and every record."""
+    at = (urllib.parse.parse_qs(query).get("at") or [None])[0]
+    today = cost_today()
+    at = cost_date(at, "The date") if at else today
+    with connect() as db:
+        part = existing_part(db, pid)
+        records = cost_records(db, pid)
+        pieces = list(db.execute("SELECT * FROM pieces WHERE part = ?", (pid,)))
+        current = applying(records, at)
+        return {"part": pid, "at": at, "today": today, "summary": cost_summary(part, pieces, applying(records, today)),
+                "current": sorted(current.values(), key=lambda r: size_key(r["size"])),
+                "scheduled": [r for r in records if r["effectiveFrom"] > today],
+                "history": list(reversed(records))}
+
+
+def check_cost(db, part, body, user, today):
+    """A cost record as sent, checked against the rules: a pending or not-applicable cost has no amount; an estimated
+    or verified one has an amount, a currency and a unit (and how its unit converts to the BOM's unit when they
+    differ); zero only with a note saying why; a verified cost has its verification date and who verified it."""
+    if not isinstance(body, dict):
+        raise ValueError("Send the cost: {classification, status, amount?, currency?, unit?, effectiveFrom, ...}.")
+    info = json.loads(part["info"]) if part["info"] else {}
+    out = {"part": part["id"]}
+    cls = body.get("classification")
+    if cls not in COST_CLASSES:
+        raise ValueError("Choose how the component is procured: purchased, manufactured, custom manufactured, assembly or non-costed.")
+    status = body.get("status")
+    if status not in COST_STATUSES:
+        raise ValueError("Choose the cost status: pending, estimated, verified or not applicable.")
+    if cls == "non_costed" and status != "not_applicable":
+        raise ValueError("A non-costed component has no cost of its own: its cost status is not applicable.")
+    if status == "not_applicable" and cls not in ("non_costed", "assembly"):
+        raise ValueError("Only a non-costed component or an assembly has no cost of its own. Use pending until the cost is known.")
+    basis = body.get("basis") or None
+    if basis is not None and basis not in COST_BASES:
+        raise ValueError("The cost basis is fixed, size-based or manually quoted.")
+    amount = body.get("amount")
+    if status in ("pending", "not_applicable"):
+        if amount not in (None, ""):
+            raise ValueError("A pending or not-applicable cost has no amount (it is not zero): leave the amount empty.")
+        amount = None
+        for k in ("currency", "unit", "perBomUnit"):
+            if body.get(k) not in (None, ""):
+                raise ValueError("A cost without an amount has no currency or unit.")
+    else:
+        if amount in (None, ""):
+            raise ValueError("An estimated or verified cost needs its amount.")
+        if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount < 0:
+            raise ValueError("A cost cannot be negative.")
+        amount = number(amount, 0, MAX_PRICE, "The cost")
+        if basis is None:
+            raise ValueError("Choose the cost basis: fixed, size-based or manually quoted.")
+    notes = optional_text(body, "notes", "The cost notes", 2000)
+    if amount == 0 and not notes:
+        raise ValueError("A cost of zero needs a note saying why it is zero.")
+    if amount is not None:
+        cur = body.get("currency")
+        if not isinstance(cur, str) or cur.strip().upper() not in ISO_CURRENCIES:
+            raise ValueError("Give the cost's currency as an ISO code (e.g. INR).")
+        unit = body.get("unit")
+        if unit not in COST_UNITS:
+            raise ValueError("The cost unit is per pcs, set, pair, m, sqm or kg.")
+        uom, per = info.get("uom") or "pcs", body.get("perBomUnit")
+        if unit != uom:
+            if per in (None, ""):
+                raise ValueError(f"The component is counted in {uom} in a bill of materials and costed per {unit}: give how many {unit} make one {uom}.")
+            per = number(per, 1e-6, 1e6, f"The {unit} in one {uom}")
+        elif per not in (None, "", 1, 1.0):
+            raise ValueError("The cost is in the BOM's own unit: there is nothing to convert.")
+        else:
+            per = None
+        out.update(currency=cur.strip().upper(), unit=unit, per_bom_unit=per)
+    else:
+        out.update(currency=None, unit=None, per_bom_unit=None)
+    size = body.get("size")
+    if size not in (None, {}):
+        if not isinstance(size, dict):
+            raise ValueError("A size is {kind, w, d, h} (cm), one of the component's sizes.")
+        if basis != "size":
+            raise ValueError("Only a size-based cost is for one size.")
+        size = {"kind": size.get("kind"), **{k: number(size.get(k), 0.1, 2000, f"The size's {k}") for k in ("w", "d", "h")}}
+        if not db.execute("SELECT 1 FROM pieces WHERE part = ? AND kind = ? AND w = ? AND d = ? AND h = ?",
+                          (part["id"], size["kind"], size["w"], size["d"], size["h"])).fetchone():
+            raise ValueError("The size must be one of the component's predefined sizes.")
+    else:
+        size = None
+        if basis == "size" and amount is not None:
+            raise ValueError("A size-based cost is for one of the component's predefined sizes: choose the size.")
+    frm = cost_date(body.get("effectiveFrom"), "The effective date")
+    until = cost_date(body.get("effectiveUntil"), "The expiry date", optional=True)
+    if until and until < frm:
+        raise ValueError("The expiry date is before the effective date.")
+    verified_at = verified_by = None
+    if status == "verified":
+        verified_at = cost_date(body.get("verifiedAt"), "The verification date")
+        if verified_at > today:
+            raise ValueError("The verification date cannot be in the future.")
+        verified_by = user or optional_text(body, "verifiedBy", "Who verified it", 80)
+        if not verified_by:
+            raise ValueError("A verified cost needs who verified it.")
+    elif body.get("verifiedAt") or body.get("verifiedBy"):
+        raise ValueError("Only a verified cost has a verification date and verifier.")
+    out.update(size_key=size_key(size), size=None if size is None else json.dumps(size), classification=cls, basis=basis,
+               status=status, amount=amount, supplier=optional_text(body, "supplier", "The supplier", 120),
+               supplier_sku=optional_text(body, "supplierSku", "The supplier SKU", 60), effective_from=frm, effective_until=until,
+               notes=notes, verified_at=verified_at, verified_by=verified_by,
+               reason=optional_text(body, "reason", "The reason for the change", 500),
+               changed_by=user or optional_text(body, "by", "Your name", 80))
+    return out
+
+
+def record_cost(db, part, body, user):
+    """Keep a new cost record for a component (never changing one kept before) and note it in the change log."""
+    today = cost_today()
+    rec = check_cost(db, part, body, user, today)
+    prev = db.execute("SELECT * FROM component_costs WHERE part = ? AND size_key = ? ORDER BY effective_from DESC, id DESC LIMIT 1",
+                      (part["id"], rec["size_key"])).fetchone()
+    seen = body.get("replaces")
+    if prev is not None:
+        if seen is not None and seen != prev["id"]:
+            raise Conflict("The cost was changed elsewhere since you opened it. Reload it and make your change again.")
+        if rec["effective_from"] < prev["effective_from"]:
+            raise ValueError(f"A cost is already recorded from {prev['effective_from']}: a new one is effective from then or later "
+                             "(earlier costs are kept as they were).")
+        if prev["currency"] and rec["currency"] and prev["currency"] != rec["currency"] and body.get("currencyChange") is not True:
+            raise ValueError(f"The currency changes from {prev['currency']} to {rec['currency']}: confirm the change "
+                             "(costs are not converted between currencies).")
+    elif seen is not None:
+        raise Conflict("The cost was changed elsewhere since you opened it. Reload it and make your change again.")
+    rec.update(created_at=time.time(), replaces=prev["id"] if prev else None, prev_amount=prev["amount"] if prev else None,
+               prev_currency=prev["currency"] if prev else None, prev_status=prev["status"] if prev else None)
+    cols = list(rec)
+    cur = db.execute(f"INSERT INTO component_costs ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", [rec[c] for c in cols])
+    row = cost_row(db.execute("SELECT * FROM component_costs WHERE id = ?", (cur.lastrowid,)).fetchone())
+    record(db, "cost", "component", part["id"], None if prev is None else cost_row(prev), row)
+    return row
+
+
+def may_edit_costs(user):
+    if COST_EDITORS and user not in COST_EDITORS:
+        raise Forbidden("Only the people allowed to keep component costs can change them.")
+
+
+def add_cost(pid, body, user):
+    may_edit_costs(user)
+    with _lock, connect() as db:
+        record_cost(db, existing_part(db, pid), body, user)
+    return component_costs(pid)
 
 
 def category_row(r):
@@ -2270,6 +2600,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, get_bom(m.group(1)))
         except NotFound as e:
             return self.error(404, str(e))
+        try:
+            if path == "/costs":
+                return self.send(200, list_costs(self.path.partition("?")[2], self.user()))
+            m = re.match(r"^/parts/([^/]+)/costs$", path)
+            if m:
+                return self.send(200, component_costs(urllib.parse.unquote(m.group(1)), self.path.partition("?")[2]))
+        except NotFound as e:
+            return self.error(404, str(e))
+        except ValueError as e:
+            return self.error(400, str(e))
         if path == "/items":
             return self.send(200, list_items())
         if path == "/categories":
@@ -2290,8 +2630,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(404, str(e))
         except Gone as e:
             return self.error(410, str(e))
+        except Forbidden as e:
+            return self.error(403, str(e))
         except ValueError as e:
             return self.error(400, str(e))
+
+    def user(self):
+        """The /officein login name nginx passes (X-Remote-User, set by nginx from $remote_user and so never the
+        browser's own); None when there is none (a test or a local run)."""
+        v = (self.headers.get("X-Remote-User") or "").strip()
+        return v[:80] or None
 
     def raw_body(self, most):
         n = int(self.headers.get("Content-Length") or 0)
@@ -2378,7 +2726,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/parts":
             return self.write(lambda: self.send(200, add_parts(self.body())))
         if path == "/components":
-            return self.write(lambda: self.send(200, add_component(self.body())))
+            return self.write(lambda: self.send(200, add_component(self.body(), self.user())))
+        m = re.match(r"^/parts/([^/]+)/costs$", path)
+        if m:
+            pid = urllib.parse.unquote(m.group(1))
+            return self.write(lambda: self.send(200, add_cost(pid, self.body(), self.user())))
         if path == "/products":
             return self.write(lambda: self.send(200, save_product(self.body())))
         if path == "/families":

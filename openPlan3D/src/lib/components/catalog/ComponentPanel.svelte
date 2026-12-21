@@ -8,6 +8,7 @@
   import { t, locale } from '$lib/i18n';
   import Icon from '$lib/components/shell/Icon.svelte';
   import ComponentThumb from './ComponentThumb.svelte';
+  import ComponentCostSection from './ComponentCostSection.svelte';
   import { checkModelFile, imageSrc, IMAGE_TYPES, prepareImage, previewModel, uploadImage, type CheckedModel } from '$lib/catalog/furnitureCatalogue';
   import { componentCategories, componentPieces, components, setComponentArchived, updateComponent } from '$lib/catalog/componentLibrary';
   import { checkComponent, COMPONENT_UNITS, CONNECTIONS, MODEL_FITS, MODEL_TURNS, MOUNTINGS, draftOf, kindsOf, piecesOf, sizeMm, sizeText, type Component, type ComponentDraft, type ComponentField } from '$lib/catalog/componentQuery';
@@ -291,6 +292,8 @@
       <dl class="cp-rows">
         {#each rows as r (r.label)}<div><dt>{r.label}</dt><dd class:mono={r.mono}>{r.value}</dd></div>{/each}
       </dl>
+
+      <ComponentCostSection {component} sizes={pieces.map(pc => ({ kind: pc.kind, w: pc.w, d: pc.d, h: pc.h }))} onsaved={m => onchanged(component, m)} />
 
       <section class="cp-sec">
         <h3>{$t('parts.layoutSizes')}</h3>
